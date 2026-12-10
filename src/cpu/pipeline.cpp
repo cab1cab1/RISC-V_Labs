@@ -132,6 +132,7 @@ void PipelineCPU::tick() {
     }
 
     bool redirect = false;
+    bool squash_younger = false;
     address_t redirect_target = 0;
 
     // EX: resolve operands with EX/MEM then MEM/WB forwarding.
@@ -195,7 +196,7 @@ void PipelineCPU::tick() {
             next_ex_mem.store_value = store_value;
             break;
         case Opcode::Fence: break;
-        case Opcode::Ebreak: next_ex_mem.halt = true; stop_fetch_ = true; break;
+        case Opcode::Ebreak: next_ex_mem.halt = true; stop_fetch_ = true; squash_younger = true; break;
         case Opcode::Ecall: throw Error(ErrorCode::IllegalOperation, "ECALL requires an execution environment");
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
@@ -220,9 +221,9 @@ void PipelineCPU::tick() {
                 (uses_rs2(op) && consumer.rs2 == id_ex_.instruction.rd);
     }
 
-    if (redirect) {
-        // Both younger instructions are discarded. Fetch resumes at the target.
-        fetch_pc_ = redirect_target;
+    if (redirect || squash_younger) {
+        // Both younger instructions are discarded on a taken control transfer or halt.
+        if (redirect) fetch_pc_ = redirect_target;
         next_if_id = {};
         next_id_ex = {};
     } else if (stall) {
