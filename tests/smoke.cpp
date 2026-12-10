@@ -4,6 +4,7 @@
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/gpu/gpu.hpp"
+#include "rvlabs/gpu/instruction.hpp"
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/memory/cache.hpp"
 #include "rvlabs/simulation/scheduler.hpp"
@@ -308,6 +309,31 @@ int main() {
     gpu.tick();
     CHECK(gpu.warp_count() == 2 && gpu.cycles() == 1);
     CHECK(config::DEFAULT_GPU.datapath_width == 128);
+    // Two resident warps execute a 32-bit SIMT program in lockstep.
+    gpu::GPU compute_gpu(2);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+        compute_gpu.warp(0).lane(lane).write_register(1, static_cast<u32>(lane));
+        compute_gpu.warp(1).lane(lane).write_register(1, static_cast<u32>(lane * 2U));
+    }
+    compute_gpu.warp(0).set_active(3, false);
+    const std::vector<gpu::Instruction> gpu_program{
+        {gpu::Opcode::AddImmediate, 2, 1, 0, 10},
+        {gpu::Opcode::Multiply, 3, 1, 2, 0},
+        {gpu::Opcode::MoveImmediate, 0, 0, 0, 99}, // x0 remains immutable.
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    compute_gpu.run(gpu_program, 8);
+    CHECK(compute_gpu.cycles() == 4);
+    CHECK(compute_gpu.statistics().instructions == 4);
+    CHECK(compute_gpu.statistics().active_lane_operations == 252);
+    CHECK(compute_gpu.warp(0).lane(31).read_register(2) == 41);
+    CHECK(compute_gpu.warp(0).lane(31).read_register(3) == 1271);
+    CHECK(compute_gpu.warp(1).lane(31).read_register(2) == 72);
+    CHECK(compute_gpu.warp(1).lane(31).read_register(3) == 4464);
+    CHECK(compute_gpu.warp(0).lane(3).read_register(2) == 0); // Inactive lane did not execute.
+    CHECK(compute_gpu.warp(0).lane(0).read_register(0) == 0);
+    CHECK(compute_gpu.warp(1).complete());
+
 
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
