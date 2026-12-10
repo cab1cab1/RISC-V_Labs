@@ -4,7 +4,8 @@
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/gpu/gpu.hpp"
-#include "rvlabs/memory/memory.hpp"\n#include "rvlabs/memory/cache.hpp"
+#include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/cache.hpp"
 #include "rvlabs/simulation/scheduler.hpp"
 
 #include <array>
@@ -278,11 +279,13 @@ int main() {
     CHECK(coverage_pipeline.read_register(15) == 1);  // BGE not taken
     CHECK(coverage_pipeline.read_register(16) == 1);  // BLTU not taken
     CHECK(coverage_pipeline.read_register(17) == 0);  // BGEU taken
-    CHECK(coverage_pipeline.read_register(18) != 0); // JAL link\n    CHECK(coverage_pipeline.read_register(19) == 0);  // JAL flush
+    CHECK(coverage_pipeline.read_register(18) != 0); // JAL link
+    CHECK(coverage_pipeline.read_register(19) == 0);  // JAL flush
     CHECK(coverage_pipeline.read_register(20) == 7);
     CHECK(coverage_pipeline.read_register(23) != 0);  // JALR link
     CHECK(coverage_pipeline.read_register(24) == 0);  // JALR flush
-    CHECK(coverage_pipeline.read_register(25) == 42);\n    CHECK(coverage_pipeline.read_register(26) == 0x12345000ULL); // LUI
+    CHECK(coverage_pipeline.read_register(25) == 42);
+    CHECK(coverage_pipeline.read_register(26) == 0x12345000ULL); // LUI
     for (address_t offset = 512; offset < 528; ++offset)
         CHECK(pipeline_memory.read8(offset) == reference_memory.read8(offset));
 
