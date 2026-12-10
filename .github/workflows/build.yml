@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest pending validation for a branch or tag.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build (${{ matrix.os }})
