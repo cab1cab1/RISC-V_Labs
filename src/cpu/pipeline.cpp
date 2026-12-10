@@ -19,6 +19,9 @@ namespace {
 
 PipelineCPU::PipelineCPU(memory::Memory& memory) : memory_(memory) { reset(); }
 
+PipelineCPU::PipelineCPU(memory::Memory& memory, memory::Cache& data_cache)
+    : memory_(memory), data_cache_(&data_cache) { reset(); }
+
 void PipelineCPU::reset() {
     registers_.reset();
     fetch_pc_ = 0;
@@ -30,6 +33,8 @@ void PipelineCPU::reset() {
     id_ex_ = {};
     ex_mem_ = {};
     mem_wb_ = {};
+    pending_mem_wb_ = {};
+    memory_wait_cycles_ = 0;
 }
 
 bool PipelineCPU::uses_rs1(Opcode op) noexcept {
@@ -94,7 +99,8 @@ u64 PipelineCPU::writeback_value(const Latch& latch) const {
 }
 
 bool PipelineCPU::drained() const noexcept {
-    return !if_id_.valid && !id_ex_.valid && !ex_mem_.valid && !mem_wb_.valid;
+    return !if_id_.valid && !id_ex_.valid && !ex_mem_.valid && !mem_wb_.valid &&
+        !pending_mem_wb_.valid && memory_wait_cycles_ == 0;
 }
 
 void PipelineCPU::tick() {
@@ -108,28 +114,82 @@ void PipelineCPU::tick() {
         ++stats_.retired;
     }
 
+    // A variable-latency data access freezes the pipeline behind MEM.
+    if (memory_wait_cycles_ != 0) {
+        --memory_wait_cycles_;
+        ++stats_.memory_stall_cycles;
+        if (memory_wait_cycles_ == 0) {
+            mem_wb_ = pending_mem_wb_;
+            pending_mem_wb_ = {};
+            ex_mem_ = {};
+        } else {
+            mem_wb_ = {};
+        }
+        return;
+    }
+
     Latch next_mem_wb{};
     Latch next_ex_mem{};
     Latch next_id_ex{};
     Latch next_if_id{};
 
-    // MEM: perform data access for the instruction leaving EX/MEM.
+    // MEM: access backing memory directly, or use the configured data cache.
     if (ex_mem_.valid) {
         next_mem_wb = ex_mem_;
         const address_t address = ex_mem_.address;
+        cycle_t access_latency = 1;
         switch (ex_mem_.instruction.opcode) {
-        case Opcode::Lb: next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(address)))); break;
-        case Opcode::Lh: next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(address)))); break;
-        case Opcode::Lw: next_mem_wb.result = signed_word(memory_.read32(address)); break;
-        case Opcode::Ld: next_mem_wb.result = memory_.read64(address); break;
-        case Opcode::Lbu: next_mem_wb.result = memory_.read8(address); break;
-        case Opcode::Lhu: next_mem_wb.result = memory_.read16(address); break;
-        case Opcode::Lwu: next_mem_wb.result = memory_.read32(address); break;
-        case Opcode::Sb: memory_.write8(address, static_cast<u8>(ex_mem_.store_value)); break;
-        case Opcode::Sh: memory_.write16(address, static_cast<u16>(ex_mem_.store_value)); break;
-        case Opcode::Sw: memory_.write32(address, static_cast<u32>(ex_mem_.store_value)); break;
-        case Opcode::Sd: memory_.write64(address, ex_mem_.store_value); break;
+        case Opcode::Lb:
+            if (data_cache_) { const auto r = data_cache_->read8(address); next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(r.value))); access_latency = r.latency; }
+            else next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(address))));
+            break;
+        case Opcode::Lh:
+            if (data_cache_) { const auto r = data_cache_->read16(address); next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(r.value))); access_latency = r.latency; }
+            else next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(address))));
+            break;
+        case Opcode::Lw:
+            if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = signed_word(r.value); access_latency = r.latency; }
+            else next_mem_wb.result = signed_word(memory_.read32(address));
+            break;
+        case Opcode::Ld:
+            if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
+            else next_mem_wb.result = memory_.read64(address);
+            break;
+        case Opcode::Lbu:
+            if (data_cache_) { const auto r = data_cache_->read8(address); next_mem_wb.result = r.value; access_latency = r.latency; }
+            else next_mem_wb.result = memory_.read8(address);
+            break;
+        case Opcode::Lhu:
+            if (data_cache_) { const auto r = data_cache_->read16(address); next_mem_wb.result = r.value; access_latency = r.latency; }
+            else next_mem_wb.result = memory_.read16(address);
+            break;
+        case Opcode::Lwu:
+            if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = r.value; access_latency = r.latency; }
+            else next_mem_wb.result = memory_.read32(address);
+            break;
+        case Opcode::Sb:
+            if (data_cache_) access_latency = data_cache_->write8(address, static_cast<u8>(ex_mem_.store_value));
+            else memory_.write8(address, static_cast<u8>(ex_mem_.store_value));
+            break;
+        case Opcode::Sh:
+            if (data_cache_) access_latency = data_cache_->write16(address, static_cast<u16>(ex_mem_.store_value));
+            else memory_.write16(address, static_cast<u16>(ex_mem_.store_value));
+            break;
+        case Opcode::Sw:
+            if (data_cache_) access_latency = data_cache_->write32(address, static_cast<u32>(ex_mem_.store_value));
+            else memory_.write32(address, static_cast<u32>(ex_mem_.store_value));
+            break;
+        case Opcode::Sd:
+            if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
+            else memory_.write64(address, ex_mem_.store_value);
+            break;
         default: break;
+        }
+        if (data_cache_ && access_latency > 1) {
+            pending_mem_wb_ = next_mem_wb;
+            memory_wait_cycles_ = access_latency - 1;
+            mem_wb_ = {};
+            return;
         }
     }
 
