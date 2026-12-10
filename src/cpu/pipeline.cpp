@@ -230,7 +230,6 @@ void PipelineCPU::tick() {
         ++stats_.data_stalls;
         next_id_ex = {};
         next_if_id = if_id_;
-        fetch_pc_ = fetch_pc_;
     } else {
         if (if_id_.valid) {
             const Instruction ins = decoder_.decode(if_id_.instruction.raw);
