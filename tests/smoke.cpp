@@ -205,7 +205,7 @@ int main() {
         encode_i(99, 0, 0, 19),                   // flushed
         encode_i(7, 0, 0, 20),
         encode_u(0, 22, 0x17),                    // AUIPC x22, 0
-        encode_i(8, 22, 0, 22),                   // target is two instructions ahead
+        encode_i(16, 22, 0, 22),                  // target skips the following instruction
         encode_i(0, 22, 0, 23, 0x67),             // JALR
         encode_i(99, 0, 0, 24),                   // flushed
         encode_i(42, 0, 0, 25),
