@@ -31,6 +31,7 @@ public:
     [[nodiscard]] bool halted() const noexcept { return halted_; }
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
+    [[nodiscard]] const BranchPredictor::Statistics& predictor_statistics() const noexcept { return predictor_.statistics(); }
 
 private:
     struct Latch {
