@@ -333,6 +333,10 @@ int main() {
     CHECK(compute_gpu.warp(0).lane(3).read_register(2) == 0); // Inactive lane did not execute.
     CHECK(compute_gpu.warp(0).lane(0).read_register(0) == 0);
     CHECK(compute_gpu.warp(1).complete());
+    compute_gpu.reset();
+    check_error([&] { compute_gpu.run(gpu_program, 1); });
+    CHECK(compute_gpu.cycles() == 1); // A cycle limit stops before the next issue.
+
 
 
     if (failures != 0) {
