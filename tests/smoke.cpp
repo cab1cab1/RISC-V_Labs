@@ -201,6 +201,35 @@ int main() {
     CHECK(pipeline.statistics().control_flushes >= 1);
     CHECK(pipeline.statistics().retired == 9);
 
+    // Cache miss latency is reflected as real pipeline stall cycles.
+    memory::Memory cached_program_memory(256);
+    const std::array<u32, 5> cached_program{
+        encode_i(42, 0, 0, 1),
+        encode_s(128, 1, 0, 2),
+        encode_i(128, 0, 2, 2, 0x03),
+        encode_i(1, 2, 0, 3),
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < cached_program.size(); ++i)
+        cached_program_memory.write32(static_cast<address_t>(i * 4U), cached_program[i]);
+    memory::CacheConfig pipeline_cache_config;
+    pipeline_cache_config.capacity_bytes = 32;
+    pipeline_cache_config.line_size = 16;
+    pipeline_cache_config.associativity = 1;
+    pipeline_cache_config.hit_latency = 1;
+    pipeline_cache_config.miss_latency = 10;
+    memory::Cache pipeline_data_cache(cached_program_memory, pipeline_cache_config,
+        memory::CachePolicy::DirectMapped, memory::ReplacementPolicy::LRU);
+    cpu::PipelineCPU cached_pipeline(cached_program_memory, pipeline_data_cache);
+    cached_pipeline.run(500);
+    CHECK(cached_pipeline.halted() && cached_pipeline.drained());
+    CHECK(cached_pipeline.read_register(2) == 42);
+    CHECK(cached_pipeline.read_register(3) == 43);
+    CHECK(cached_program_memory.read32(128) == 42);
+    CHECK(cached_pipeline.statistics().memory_stall_cycles >= 18);
+    CHECK(cached_pipeline.statistics().data_stalls >= 1);
+    CHECK(pipeline_data_cache.statistics().misses >= 2);
+
     // Differential RV64I pipeline coverage: run the same straight-line program
     // through the reference interpreter and the five-stage pipeline.
     memory::Memory reference_memory(2048);
