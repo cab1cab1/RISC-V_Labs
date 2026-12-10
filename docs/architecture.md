@@ -21,6 +21,14 @@ processor or GPU.
 Memory regions and permission metadata are declared as interfaces but are not
 yet enforced by the flat memory implementation.
 
+A standalone configurable cache wraps the backing memory. It supports direct-
+mapped, set-associative, and fully-associative organizations; LRU, FIFO, and
+deterministic pseudo-random replacement; explicit hit/miss latency; and a
+write-through, no-write-allocate write policy. Access results report modeled
+latency and statistics track requests, line hits/misses, and evictions. The
+cache is currently an independently testable component: the CPU pipeline does
+not yet stall on cache latency, and there is no multi-level coherence model.
+
 ### CPU
 
 - 32 integer registers; x0 always reads as zero and ignores writes.
@@ -55,7 +63,7 @@ make CPU or GPU execution cycle-accurate.
 ## Planned implementation sequence
 
 1. Expand decoder legality and architectural corner-case tests; add precise trap state.
-2. Add deterministic cache and variable-latency memory models to the in-order pipeline.
+2. Connect cache access latency to pipeline stalls and add deterministic variable-latency memory completion.
 3. Add GPU instruction execution and SIMT scheduling.
 4. Add profiling, benchmarks, and trace output.
 5. Consider speculative/out-of-order and multicore models after the in-order
