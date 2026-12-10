@@ -123,7 +123,8 @@ with the generated platform packages attached.
 - [ ] Precise architectural exception/trap handling
 - [ ] Cycle-accurate component timing
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
-- [ ] Integrate cache latency into CPU pipeline and add branch prediction
+- [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
+- [ ] Integrate cache latency into CPU pipeline
 - [ ] SIMT branch divergence/reconvergence, GPU memory instructions, and coalescing
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
