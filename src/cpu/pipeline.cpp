@@ -1,0 +1,269 @@
+#include "rvlabs/cpu/pipeline.hpp"
+#include "rvlabs/common/errors.hpp"
+#include "rvlabs/cpu/alu.hpp"
+
+#include <bit>
+#include <cstdint>
+#include <stdexcept>
+
+namespace rvlabs::cpu {
+namespace {
+[[nodiscard]] u64 signed_word(u32 value) noexcept {
+    return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
+}
+[[nodiscard]] u64 immediate_bits(i64 value) noexcept {
+    return std::bit_cast<u64>(value);
+}
+}
+
+PipelineCPU::PipelineCPU(memory::Memory& memory) : memory_(memory) { reset(); }
+
+void PipelineCPU::reset() {
+    registers_.reset();
+    fetch_pc_ = 0;
+    halted_ = false;
+    stats_ = {};
+    if_id_ = {};
+    id_ex_ = {};
+    ex_mem_ = {};
+    mem_wb_ = {};
+}
+
+bool PipelineCPU::uses_rs1(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
+    case Opcode::Blt: case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu:
+    case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
+    case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
+    case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+    case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu:
+    case Opcode::Xori: case Opcode::Ori: case Opcode::Andi:
+    case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
+    case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
+    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
+    case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
+    case Opcode::Or: case Opcode::And:
+    case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
+        return true;
+    default: return false;
+    }
+}
+bool PipelineCPU::uses_rs2(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
+    case Opcode::Bltu: case Opcode::Bgeu:
+    case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
+    case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
+    case Opcode::Or: case Opcode::And:
+    case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
+        return true;
+    default: return false;
+    }
+}
+bool PipelineCPU::writes_register(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::Lui: case Opcode::Auipc: case Opcode::Jal: case Opcode::Jalr:
+    case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
+    case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
+    case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu:
+    case Opcode::Xori: case Opcode::Ori: case Opcode::Andi:
+    case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
+    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
+    case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
+    case Opcode::Or: case Opcode::And:
+    case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
+    case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
+        return true;
+    default: return false;
+    }
+}
+bool PipelineCPU::is_load(Opcode op) noexcept {
+    return op == Opcode::Lb || op == Opcode::Lh || op == Opcode::Lw ||
+        op == Opcode::Ld || op == Opcode::Lbu || op == Opcode::Lhu || op == Opcode::Lwu;
+}
+bool PipelineCPU::is_store(Opcode op) noexcept {
+    return op == Opcode::Sb || op == Opcode::Sh || op == Opcode::Sw || op == Opcode::Sd;
+}
+
+u64 PipelineCPU::writeback_value(const Latch& latch) const {
+    return latch.result;
+}
+
+bool PipelineCPU::drained() const noexcept {
+    return !if_id_.valid && !id_ex_.valid && !ex_mem_.valid && !mem_wb_.valid;
+}
+
+void PipelineCPU::tick() {
+    if (halted_ && drained()) return;
+    ++stats_.cycles;
+
+    // WB: architectural register updates happen only at the end of the pipeline.
+    if (mem_wb_.valid) {
+        if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
+        if (mem_wb_.halt) halted_ = true;
+        ++stats_.retired;
+    }
+
+    Latch next_mem_wb{};
+    Latch next_ex_mem{};
+    Latch next_id_ex{};
+    Latch next_if_id{};
+
+    // MEM: perform data access for the instruction leaving EX/MEM.
+    if (ex_mem_.valid) {
+        next_mem_wb = ex_mem_;
+        const address_t address = ex_mem_.address;
+        switch (ex_mem_.instruction.opcode) {
+        case Opcode::Lb: next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(address)))); break;
+        case Opcode::Lh: next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(address)))); break;
+        case Opcode::Lw: next_mem_wb.result = signed_word(memory_.read32(address)); break;
+        case Opcode::Ld: next_mem_wb.result = memory_.read64(address); break;
+        case Opcode::Lbu: next_mem_wb.result = memory_.read8(address); break;
+        case Opcode::Lhu: next_mem_wb.result = memory_.read16(address); break;
+        case Opcode::Lwu: next_mem_wb.result = memory_.read32(address); break;
+        case Opcode::Sb: memory_.write8(address, static_cast<u8>(ex_mem_.store_value)); break;
+        case Opcode::Sh: memory_.write16(address, static_cast<u16>(ex_mem_.store_value)); break;
+        case Opcode::Sw: memory_.write32(address, static_cast<u32>(ex_mem_.store_value)); break;
+        case Opcode::Sd: memory_.write64(address, ex_mem_.store_value); break;
+        default: break;
+        }
+    }
+
+    bool redirect = false;
+    address_t redirect_target = 0;
+
+    // EX: resolve operands with EX/MEM then MEM/WB forwarding.
+    if (id_ex_.valid) {
+        next_ex_mem = id_ex_;
+        const Opcode op = id_ex_.instruction.opcode;
+        u64 lhs = id_ex_.lhs;
+        u64 rhs_reg = id_ex_.rhs;
+        u64 store_value = id_ex_.store_value;
+        const u8 rs1 = id_ex_.instruction.rs1;
+        const u8 rs2 = id_ex_.instruction.rs2;
+
+        if (uses_rs1(op) && rs1 != 0) {
+            if (ex_mem_.valid && ex_mem_.writes_rd && !ex_mem_.is_load &&
+                ex_mem_.instruction.rd == rs1) lhs = ex_mem_.result;
+            else if (mem_wb_.valid && mem_wb_.writes_rd &&
+                     mem_wb_.instruction.rd == rs1) lhs = writeback_value(mem_wb_);
+        }
+        if (uses_rs2(op) && rs2 != 0) {
+            if (ex_mem_.valid && ex_mem_.writes_rd && !ex_mem_.is_load &&
+                ex_mem_.instruction.rd == rs2) rhs_reg = ex_mem_.result;
+            else if (mem_wb_.valid && mem_wb_.writes_rd &&
+                     mem_wb_.instruction.rd == rs2) rhs_reg = writeback_value(mem_wb_);
+            store_value = rhs_reg;
+        }
+
+        const u64 imm = immediate_bits(id_ex_.instruction.immediate);
+        const u64 rhs = uses_rs2(op) ? rhs_reg : imm;
+        u64 result = 0;
+        switch (op) {
+        case Opcode::Lui: result = imm; break;
+        case Opcode::Auipc: result = id_ex_.pc + imm; break;
+        case Opcode::Jal: result = id_ex_.pc + 4U; redirect = true; redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Jalr: result = id_ex_.pc + 4U; redirect = true; redirect_target = (lhs + imm) & ~u64{1}; break;
+        case Opcode::Beq: redirect = lhs == rhs_reg; redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Bne: redirect = lhs != rhs_reg; redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Blt: redirect = std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs_reg); redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Bge: redirect = std::bit_cast<i64>(lhs) >= std::bit_cast<i64>(rhs_reg); redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Bltu: redirect = lhs < rhs_reg; redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Bgeu: redirect = lhs >= rhs_reg; redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
+        case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
+            result = ALU::execute(op, lhs, imm); break;
+        case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
+        case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
+        case Opcode::Or: case Opcode::And:
+            result = ALU::execute(op, lhs, rhs_reg); break;
+        case Opcode::Addiw: result = signed_word(static_cast<u32>(lhs + imm)); break;
+        case Opcode::Slliw: result = signed_word(static_cast<u32>(lhs) << (imm & 31U)); break;
+        case Opcode::Srliw: result = signed_word(static_cast<u32>(lhs) >> (imm & 31U)); break;
+        case Opcode::Sraiw: result = signed_word(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (imm & 31U))); break;
+        case Opcode::Addw: result = signed_word(static_cast<u32>(lhs + rhs_reg)); break;
+        case Opcode::Subw: result = signed_word(static_cast<u32>(lhs - rhs_reg)); break;
+        case Opcode::Sllw: result = signed_word(static_cast<u32>(lhs) << (rhs_reg & 31U)); break;
+        case Opcode::Srlw: result = signed_word(static_cast<u32>(lhs) >> (rhs_reg & 31U)); break;
+        case Opcode::Sraw: result = signed_word(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (rhs_reg & 31U))); break;
+        case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
+        case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
+        case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+            next_ex_mem.address = lhs + imm;
+            next_ex_mem.store_value = store_value;
+            break;
+        case Opcode::Fence: break;
+        case Opcode::Ebreak: next_ex_mem.halt = true; break;
+        case Opcode::Ecall: throw Error(ErrorCode::IllegalOperation, "ECALL requires an execution environment");
+        case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
+        }
+        next_ex_mem.result = result;
+        next_ex_mem.writes_rd = writes_register(op);
+        next_ex_mem.is_load = is_load(op);
+        next_ex_mem.is_store = is_store(op);
+        if (redirect) {
+            if ((redirect_target & 3U) != 0)
+                throw MemoryError(ErrorCode::MemoryAlignmentError, "Pipeline control target is not 4-byte aligned");
+            ++stats_.control_flushes;
+        }
+    }
+
+    // ID: detect the classic load-use dependency; one bubble is inserted.
+    bool stall = false;
+    if (if_id_.valid && id_ex_.valid && is_load(id_ex_.instruction.opcode) &&
+        id_ex_.instruction.rd != 0) {
+        const auto op = decoder_.decode(if_id_.instruction.raw).opcode;
+        const auto& consumer = if_id_.instruction;
+        stall = (uses_rs1(op) && consumer.rs1 == id_ex_.instruction.rd) ||
+                (uses_rs2(op) && consumer.rs2 == id_ex_.instruction.rd);
+    }
+
+    if (redirect) {
+        // Both younger instructions are discarded. Fetch resumes at the target.
+        fetch_pc_ = redirect_target;
+        next_if_id = {};
+        next_id_ex = {};
+    } else if (stall) {
+        ++stats_.data_stalls;
+        next_id_ex = {};
+        next_if_id = if_id_;
+        fetch_pc_ = fetch_pc_;
+    } else {
+        if (if_id_.valid) {
+            const Instruction ins = decoder_.decode(if_id_.instruction.raw);
+            if (!ins.valid()) throw DecodeError("Illegal instruction in pipeline");
+            next_id_ex.valid = true;
+            next_id_ex.instruction = ins;
+            next_id_ex.pc = if_id_.pc;
+            next_id_ex.lhs = registers_.read(ins.rs1);
+            next_id_ex.rhs = registers_.read(ins.rs2);
+            next_id_ex.store_value = next_id_ex.rhs;
+        }
+        if (!halted_) {
+            if ((fetch_pc_ & 3U) != 0)
+                throw MemoryError(ErrorCode::MemoryAlignmentError, "Instruction fetch address is not aligned");
+            next_if_id.valid = true;
+            next_if_id.pc = fetch_pc_;
+            next_if_id.instruction.raw = memory_.read32(fetch_pc_);
+            fetch_pc_ += 4U;
+        }
+    }
+
+    mem_wb_ = next_mem_wb;
+    ex_mem_ = next_ex_mem;
+    id_ex_ = next_id_ex;
+    if_id_ = next_if_id;
+}
+
+void PipelineCPU::run(cycle_t max_cycles) {
+    cycle_t elapsed = 0;
+    while ((!halted_ || !drained()) && (max_cycles == 0 || elapsed < max_cycles)) {
+        tick();
+        ++elapsed;
+    }
+    if (max_cycles != 0 && (!halted_ || !drained()))
+        throw Error(ErrorCode::SimulationError, "Pipeline cycle limit reached before completion");
+}
+
+} // namespace rvlabs::cpu
