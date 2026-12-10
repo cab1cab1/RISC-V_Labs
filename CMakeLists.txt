@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(RISCV_Labs VERSION 0.1.0
-    DESCRIPTION "Cycle-accurate CPU and GPU architecture simulator"
+    DESCRIPTION "CPU and GPU architecture simulator"
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
