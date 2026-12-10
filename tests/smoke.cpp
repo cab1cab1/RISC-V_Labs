@@ -306,6 +306,9 @@ int main() {
     CHECK(coverage_pipeline.read_register(24) == 0);  // JALR flush
     CHECK(coverage_pipeline.read_register(25) == 42);
     CHECK(coverage_pipeline.read_register(26) == 0x12345000ULL); // LUI
+    CHECK(coverage_pipeline.predictor_statistics().predictions >= 6);
+    CHECK(coverage_pipeline.predictor_statistics().correct > 0);
+    CHECK(coverage_pipeline.predictor_statistics().incorrect > 0);
     for (address_t offset = 512; offset < 528; ++offset)
         CHECK(pipeline_memory.read8(offset) == reference_memory.read8(offset));
 
