@@ -1,0 +1,72 @@
+#pragma once
+
+#include "rvlabs/common/types.hpp"
+#include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/cpu/registers.hpp"
+#include "rvlabs/memory/memory.hpp"
+
+namespace rvlabs::cpu {
+
+// A five-stage, single-issue, in-order pipeline. This first version models
+// integer ALU/control-flow instructions plus loads/stores; unsupported decoded
+// instructions fault rather than silently behaving as NOPs.
+class PipelineCPU {
+public:
+    struct Statistics {
+        cycle_t cycles = 0;
+        u64 retired = 0;
+        u64 data_stalls = 0;
+        u64 control_flushes = 0;
+    };
+
+    explicit PipelineCPU(memory::Memory& memory);
+
+    void reset();
+    void tick();
+    void run(cycle_t max_cycles = 0);
+
+    [[nodiscard]] u64 read_register(u8 index) const { return registers_.read(index); }
+    [[nodiscard]] address_t fetch_pc() const noexcept { return fetch_pc_; }
+    [[nodiscard]] bool halted() const noexcept { return halted_; }
+    [[nodiscard]] bool drained() const noexcept;
+    [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
+
+private:
+    struct Latch {
+        bool valid = false;
+        Instruction instruction{};
+        address_t pc = 0;
+        u64 lhs = 0;
+        u64 rhs = 0;
+        u64 result = 0;
+        u64 store_value = 0;
+        address_t address = 0;
+        bool writes_rd = false;
+        bool is_load = false;
+        bool is_store = false;
+        bool is_branch = false;
+        bool branch_taken = false;
+        address_t branch_target = 0;
+        bool halt = false;
+    };
+
+    memory::Memory& memory_;
+    Registers registers_{};
+    Decoder decoder_{};
+    address_t fetch_pc_ = 0;
+    bool halted_ = false;
+    Statistics stats_{};
+    Latch if_id_{};
+    Latch id_ex_{};
+    Latch ex_mem_{};
+    Latch mem_wb_{};
+
+    [[nodiscard]] static bool uses_rs1(Opcode opcode) noexcept;
+    [[nodiscard]] static bool uses_rs2(Opcode opcode) noexcept;
+    [[nodiscard]] static bool writes_register(Opcode opcode) noexcept;
+    [[nodiscard]] static bool is_load(Opcode opcode) noexcept;
+    [[nodiscard]] static bool is_store(Opcode opcode) noexcept;
+    [[nodiscard]] u64 writeback_value(const Latch& latch) const;
+};
+
+} // namespace rvlabs::cpu
