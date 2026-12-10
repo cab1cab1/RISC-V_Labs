@@ -112,6 +112,7 @@ with the generated platform packages attached.
 - [x] Initial little-endian memory implementation
 - [x] Basic simulation clock and scheduler
 - [x] Initial GPU warp/lane bookkeeping
+- [x] Experimental 32-bit SIMT integer instruction execution across resident warps
 - [x] Automated memory, decoder, CPU-program, scheduler, and GPU bookkeeping tests
 - [x] Cross-platform CI packaging
 - [x] RV64I instruction decoder (RV64I integer instruction subset implemented; legality tests expanding)
@@ -123,7 +124,7 @@ with the generated platform packages attached.
 - [ ] Cycle-accurate component timing
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [ ] Integrate cache latency into CPU pipeline and add branch prediction
-- [ ] GPU instruction execution and SIMT scheduling
+- [ ] SIMT branch divergence/reconvergence, GPU memory instructions, and coalescing
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
 - [ ] Performance visualization
