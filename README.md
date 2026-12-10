@@ -112,9 +112,10 @@ with the generated platform packages attached.
 - [x] Initial little-endian memory implementation
 - [x] Basic simulation clock and scheduler
 - [x] Initial GPU warp/lane bookkeeping
-- [x] Smoke test and cross-platform CI packaging
-- [ ] RV64I instruction decoder
-- [ ] RV64I instruction execution
+- [x] Automated memory, decoder, CPU-program, scheduler, and GPU bookkeeping tests
+- [x] Cross-platform CI packaging
+- [x] RV64I instruction decoder (RV64I integer instruction subset implemented; legality tests expanding)
+- [x] Functional RV64I instruction execution (single-step interpreter; no pipeline timing)
 - [ ] Five-stage CPU pipeline
 - [ ] Pipeline hazards, forwarding, and stalls
 - [ ] Cycle-accurate component timing
