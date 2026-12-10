@@ -160,7 +160,6 @@ void PipelineCPU::tick() {
         }
 
         const u64 imm = immediate_bits(id_ex_.instruction.immediate);
-        const u64 rhs = uses_rs2(op) ? rhs_reg : imm;
         u64 result = 0;
         switch (op) {
         case Opcode::Lui: result = imm; break;
@@ -234,7 +233,10 @@ void PipelineCPU::tick() {
     } else {
         if (if_id_.valid) {
             const Instruction ins = decoder_.decode(if_id_.instruction.raw);
-            if (!ins.valid()) throw DecodeError("Illegal instruction in pipeline");
+            if (!ins.valid()) {
+                throw DecodeError("Illegal instruction at PC " + std::to_string(if_id_.pc) +
+                    " (raw=0x" + std::to_string(if_id_.instruction.raw) + ")");
+            }
             next_id_ex.valid = true;
             next_id_ex.instruction = ins;
             next_id_ex.pc = if_id_.pc;
