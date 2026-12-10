@@ -4,7 +4,7 @@
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/gpu/gpu.hpp"
-#include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/memory.hpp"\n#include "rvlabs/memory/cache.hpp"
 #include "rvlabs/simulation/scheduler.hpp"
 
 #include <array>
@@ -80,6 +80,37 @@ int main() {
     CHECK(mem.read32(24) == 0x00030201U);
     check_throws([&] { (void)mem.read64(60); });
     check_throws([&] { mem.write8(64, 0); });
+
+    // Deterministic write-through, no-write-allocate cache behavior.
+    memory::Memory cache_backing(128);
+    cache_backing.write32(0, 0x11223344U);
+    memory::CacheConfig cache_config;
+    cache_config.capacity_bytes = 32;
+    cache_config.line_size = 16;
+    cache_config.associativity = 1;
+    cache_config.hit_latency = 1;
+    cache_config.miss_latency = 10;
+    memory::Cache cache(cache_backing, cache_config,
+        memory::CachePolicy::DirectMapped, memory::ReplacementPolicy::LRU);
+    const auto first_read = cache.read32(0);
+    CHECK(first_read.value == 0x11223344U && first_read.latency == 10);
+    const auto second_read = cache.read32(0);
+    CHECK(second_read.value == 0x11223344U && second_read.latency == 1);
+    CHECK(cache.write32(4, 0xAABBCCDDU) == 1);
+    CHECK(cache_backing.read32(4) == 0xAABBCCDDU);
+    CHECK(cache.read32(4).value == 0xAABBCCDDU);
+    (void)cache.read32(32); // Same set as line zero: evicts it.
+    CHECK(cache.statistics().evictions == 1);
+    CHECK(cache.read32(0).latency == 10);
+    CHECK(cache.statistics().hits >= 2);
+    CHECK(cache.statistics().misses >= 3);
+    cache.reset();
+    CHECK(cache.statistics().reads == 0 && cache.statistics().misses == 0);
+    check_throws([&] {
+        memory::Cache invalid(cache_backing,
+            memory::CacheConfig{30, 16, 1, 1, 10});
+        (void)invalid;
+    });
 
     // Architectural register zero is immutable.
     cpu::Registers regs;
