@@ -1,0 +1,81 @@
+#pragma once
+
+#include "rvlabs/common/types.hpp"
+
+namespace rvlabs::cpu {
+
+enum class Opcode : u8 {
+    Invalid,
+
+    Lui,
+    Auipc,
+    Jal,
+    Jalr,
+
+    Beq,
+    Bne,
+    Blt,
+    Bge,
+    Bltu,
+    Bgeu,
+
+    Lb,
+    Lh,
+    Lw,
+    Ld,
+    Lbu,
+    Lhu,
+    Lwu,
+
+    Sb,
+    Sh,
+    Sw,
+    Sd,
+
+    Addi,
+    Slti,
+    Sltiu,
+    Xori,
+    Ori,
+    Andi,
+    Slli,
+    Srli,
+    Srai,
+
+    Add,
+    Sub,
+    Sll,
+    Slt,
+    Sltu,
+    Xor,
+    Srl,
+    Sra,
+    Or,
+    And,
+
+    Fence,
+    Ecall,
+    Ebreak
+};
+
+struct Instruction {
+    u32 raw = 0;
+
+    Opcode opcode = Opcode::Invalid;
+
+    u8 rd = 0;
+    u8 rs1 = 0;
+    u8 rs2 = 0;
+
+    i64 immediate = 0;
+
+    u8 funct3 = 0;
+    u8 funct7 = 0;
+
+    [[nodiscard]]
+    constexpr bool valid() const noexcept {
+        return opcode != Opcode::Invalid;
+    }
+};
+
+} // namespace rvlabs::cpu
