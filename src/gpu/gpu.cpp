@@ -3,6 +3,13 @@
 
 namespace rvlabs::gpu {
 
+Warp::Warp() {
+    for (std::size_t index = 0; index < SIZE; ++index) {
+        lanes_[index].id = static_cast<u32>(index);
+        set_active(index, true);
+    }
+}
+
 Lane& Warp::lane(std::size_t index) {
     if (index >= SIZE) throw std::out_of_range("Warp lane index out of range");
     return lanes_[index];
