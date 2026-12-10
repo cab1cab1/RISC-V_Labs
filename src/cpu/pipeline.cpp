@@ -22,6 +22,7 @@ void PipelineCPU::reset() {
     registers_.reset();
     fetch_pc_ = 0;
     halted_ = false;
+    stop_fetch_ = false;
     stats_ = {};
     if_id_ = {};
     id_ex_ = {};
@@ -194,7 +195,7 @@ void PipelineCPU::tick() {
             next_ex_mem.store_value = store_value;
             break;
         case Opcode::Fence: break;
-        case Opcode::Ebreak: next_ex_mem.halt = true; break;
+        case Opcode::Ebreak: next_ex_mem.halt = true; stop_fetch_ = true; break;
         case Opcode::Ecall: throw Error(ErrorCode::IllegalOperation, "ECALL requires an execution environment");
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
@@ -214,7 +215,7 @@ void PipelineCPU::tick() {
     if (if_id_.valid && id_ex_.valid && is_load(id_ex_.instruction.opcode) &&
         id_ex_.instruction.rd != 0) {
         const auto op = decoder_.decode(if_id_.instruction.raw).opcode;
-        const auto& consumer = if_id_.instruction;
+        const Instruction consumer = decoder_.decode(if_id_.instruction.raw);
         stall = (uses_rs1(op) && consumer.rs1 == id_ex_.instruction.rd) ||
                 (uses_rs2(op) && consumer.rs2 == id_ex_.instruction.rd);
     }
@@ -240,7 +241,7 @@ void PipelineCPU::tick() {
             next_id_ex.rhs = registers_.read(ins.rs2);
             next_id_ex.store_value = next_id_ex.rhs;
         }
-        if (!halted_) {
+        if (!halted_ && !stop_fetch_) {
             if ((fetch_pc_ & 3U) != 0)
                 throw MemoryError(ErrorCode::MemoryAlignmentError, "Instruction fetch address is not aligned");
             next_if_id.valid = true;
