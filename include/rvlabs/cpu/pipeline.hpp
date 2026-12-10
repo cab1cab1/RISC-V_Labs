@@ -2,6 +2,7 @@
 
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/memory/memory.hpp"
 
@@ -47,12 +48,14 @@ private:
         bool is_branch = false;
         bool branch_taken = false;
         address_t branch_target = 0;
+        address_t predicted_next_pc = 0;
         bool halt = false;
     };
 
     memory::Memory& memory_;
     Registers registers_{};
     Decoder decoder_{};
+    BranchPredictor predictor_{};
     address_t fetch_pc_ = 0;
     bool halted_ = false;
     bool stop_fetch_ = false;
