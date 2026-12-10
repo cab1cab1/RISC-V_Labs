@@ -29,7 +29,9 @@ BranchPrediction BranchPredictor::predict(address_t pc) {
     return {taken && target_valid, target_valid, entry.target};
 }
 
-void BranchPredictor::update(address_t pc, bool taken, address_t target) {
+void BranchPredictor::update(address_t pc, bool taken, address_t target, bool prediction_correct) {
+    if (prediction_correct) ++stats_.correct;
+    else ++stats_.incorrect;
     Entry& entry = entries_[index(pc)];
     if (!entry.valid || entry.tag != pc) {
         entry = {};
