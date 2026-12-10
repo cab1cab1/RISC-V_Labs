@@ -44,11 +44,16 @@ compressed instructions, and vector extensions are not implemented.
 ### GPU
 
 - Configurable number of 32-lane warps at construction.
-- Lane identifiers and active masks.
-- Cycle counter.
+- Per-lane 32-entry 32-bit register files with immutable register zero.
+- Warp-synchronous 32-bit integer ALU execution across active lanes.
+- Multiple resident warps issue the same program in lockstep.
+- Instruction and active-lane-operation counters; inactive lanes are masked.
+- Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
+  shifts, signed/unsigned less-than, NOP, and HALT.
 
-There is no GPU instruction set, issue logic, SIMT divergence/reconvergence,
-register file, memory coalescer, or compute-unit timing model yet.
+This is an experimental SIMT execution foundation, not a complete GPU. It does
+not yet implement per-lane control flow, divergence/reconvergence, GPU memory
+instructions, coalescing, independent warp scheduling, or compute-unit timing.
 
 ### Simulation
 
