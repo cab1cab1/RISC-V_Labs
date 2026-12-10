@@ -7,10 +7,11 @@ in C++23. It is intended as an experimental environment for instruction-set
 simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
-> **Development status:** Early functional CPU stage. The repository includes
-> an RV64I integer interpreter and an initial five-stage in-order pipeline.
-> Pipeline support is exercised against the interpreter by differential tests;
-> precise architectural traps and detailed component timing remain future work.
+> **Development status:** Functional CPU/GPU foundations with an initial
+> five-stage in-order CPU pipeline, bimodal branch prediction, optional
+> variable-latency data-cache integration, and a small warp-synchronous SIMT
+> instruction engine. Privilege/trap support, advanced ISA extensions,
+> divergence, out-of-order execution, and multicore coherence remain future work.
 
 ## Architecture goals
 
@@ -124,7 +125,7 @@ with the generated platform packages attached.
 - [ ] Cycle-accurate component timing
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
-- [ ] Integrate cache latency into CPU pipeline
+- [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
 - [ ] SIMT branch divergence/reconvergence, GPU memory instructions, and coalescing
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
