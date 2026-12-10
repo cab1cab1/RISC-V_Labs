@@ -2,6 +2,7 @@
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/gpu/gpu.hpp"
 #include "rvlabs/gpu/instruction.hpp"
@@ -134,6 +135,24 @@ int main() {
     CHECK(decoder.decode(encode_i(0x407, 1, 5, 2)).opcode == cpu::Opcode::Srai);
     CHECK(decoder.decode(0x00000073U).opcode == cpu::Opcode::Ecall);
     CHECK(!decoder.decode(0xFFFFFFFFU).valid());
+
+    // Bimodal predictor learns taken branches and their targets.
+    cpu::BranchPredictor predictor({cpu::PredictorKind::Bimodal, 16});
+    auto prediction = predictor.predict(0x100);
+    CHECK(!prediction.taken);
+    predictor.update(0x100, true, 0x180, false);
+    prediction = predictor.predict(0x100);
+    CHECK(!prediction.taken);
+    predictor.update(0x100, true, 0x180, false);
+    prediction = predictor.predict(0x100);
+    CHECK(prediction.taken && prediction.target_valid && prediction.target == 0x180);
+    predictor.update(0x100, true, 0x180, true);
+    CHECK(predictor.statistics().predictions == 3);
+    CHECK(predictor.statistics().correct == 1);
+    CHECK(predictor.statistics().incorrect == 2);
+    predictor.reset();
+    CHECK(predictor.statistics().predictions == 0);
+    check_error([&] { cpu::BranchPredictor invalid({cpu::PredictorKind::Bimodal, 12}); });
 
     // Execute a small program: x1=7, x2=35, x3=42, then EBREAK.
     memory::Memory program(64);
