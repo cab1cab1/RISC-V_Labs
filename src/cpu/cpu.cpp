@@ -125,11 +125,11 @@ Instruction Decoder::decode(u32 raw) const {
         case 6: out.opcode = Opcode::Ori; break;
         case 7: out.opcode = Opcode::Andi; break;
         case 1:
-            if (out.funct7 == 0) out.opcode = Opcode::Slli;
+            if (bits(raw, 31, 26) == 0) out.opcode = Opcode::Slli;
             break;
         case 5:
-            if (out.funct7 == 0) out.opcode = Opcode::Srli;
-            else if (out.funct7 == 0x20) out.opcode = Opcode::Srai;
+            if (bits(raw, 31, 26) == 0) out.opcode = Opcode::Srli;
+            else if (bits(raw, 31, 26) == 0x10) out.opcode = Opcode::Srai;
             break;
         default: break;
         }
