@@ -169,12 +169,15 @@ void PipelineCPU::tick() {
         case Opcode::Jal:
             result = id_ex_.pc + 4U;
             redirect_target = id_ex_.pc + imm;
-            predictor_.update(id_ex_.pc, true, redirect_target, id_ex_.predicted_next_pc == redirect_target);
+            if ((redirect_target & 3U) != 0)
+                throw MemoryError(ErrorCode::MemoryAlignmentError, "JAL target is not 4-byte aligned");
             redirect = id_ex_.predicted_next_pc != redirect_target;
             break;
         case Opcode::Jalr:
             result = id_ex_.pc + 4U;
             redirect_target = (lhs + imm) & ~u64{1};
+            if ((redirect_target & 3U) != 0)
+                throw MemoryError(ErrorCode::MemoryAlignmentError, "JALR target is not 4-byte aligned");
             predictor_.update(id_ex_.pc, true, redirect_target, id_ex_.predicted_next_pc == redirect_target);
             redirect = id_ex_.predicted_next_pc != redirect_target;
             break;
@@ -188,6 +191,8 @@ void PipelineCPU::tick() {
             else if (op == Opcode::Bltu) taken = lhs < rhs_reg;
             else taken = lhs >= rhs_reg;
             const address_t target = id_ex_.pc + imm;
+            if (taken && (target & 3U) != 0)
+                throw MemoryError(ErrorCode::MemoryAlignmentError, "Branch target is not 4-byte aligned");
             const address_t actual_next = taken ? target : id_ex_.pc + 4U;
             predictor_.update(id_ex_.pc, taken, target, id_ex_.predicted_next_pc == actual_next);
             redirect = id_ex_.predicted_next_pc != actual_next;
