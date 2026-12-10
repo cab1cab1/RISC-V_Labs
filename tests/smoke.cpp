@@ -2,6 +2,7 @@
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/gpu/gpu.hpp"
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/simulation/scheduler.hpp"
@@ -30,6 +31,19 @@ constexpr std::uint32_t encode_i(int imm, unsigned rs1, unsigned funct3,
     return (static_cast<std::uint32_t>(imm) & 0xFFFU) << 20U |
            (rs1 & 31U) << 15U | (funct3 & 7U) << 12U |
            (rd & 31U) << 7U | opcode;
+}
+constexpr std::uint32_t encode_s(int imm, unsigned rs2, unsigned rs1, unsigned funct3) {
+    const auto value = static_cast<std::uint32_t>(imm) & 0xFFFU;
+    return ((value >> 5U) & 0x7FU) << 25U | (rs2 & 31U) << 20U |
+           (rs1 & 31U) << 15U | (funct3 & 7U) << 12U |
+           (value & 31U) << 7U | 0x23U;
+}
+constexpr std::uint32_t encode_b(int imm, unsigned rs2, unsigned rs1, unsigned funct3) {
+    const auto value = static_cast<std::uint32_t>(imm) & 0x1FFFU;
+    return ((value >> 12U) & 1U) << 31U |
+           ((value >> 5U) & 0x3FU) << 25U | (rs2 & 31U) << 20U |
+           (rs1 & 31U) << 15U | (funct3 & 7U) << 12U |
+           ((value >> 1U) & 0xFU) << 8U | ((value >> 11U) & 1U) << 7U | 0x63U;
 }
 constexpr std::uint32_t encode_r(unsigned funct7, unsigned rs2, unsigned rs1,
                                  unsigned funct3, unsigned rd, unsigned opcode = 0x33) {
@@ -87,6 +101,35 @@ int main() {
     CHECK(core.registers().read(2) == 42);
     CHECK(core.registers().read(3) == 49);
     CHECK(core.pc() == 16);
+
+    // Five-stage pipeline: forwarding, load-use interlock, branch flush and drain.
+    memory::Memory piped_memory(256);
+    const std::array<u32, 10> piped_program{
+        encode_i(7, 0, 0, 1),
+        encode_i(5, 1, 0, 2),
+        encode_r(0, 2, 1, 0, 3),
+        encode_s(128, 3, 0, 2),
+        encode_i(128, 0, 2, 4, 0x03),
+        encode_i(1, 4, 0, 5),
+        encode_b(8, 5, 5, 0),
+        encode_i(99, 0, 0, 6),
+        encode_i(1, 5, 0, 7),
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < piped_program.size(); ++i)
+        piped_memory.write32(static_cast<address_t>(i * 4U), piped_program[i]);
+    cpu::PipelineCPU pipeline(piped_memory);
+    pipeline.run(100);
+    CHECK(pipeline.halted());
+    CHECK(pipeline.drained());
+    CHECK(pipeline.read_register(3) == 19);
+    CHECK(pipeline.read_register(4) == 19);
+    CHECK(pipeline.read_register(5) == 20);
+    CHECK(pipeline.read_register(6) == 0);
+    CHECK(pipeline.read_register(7) == 21);
+    CHECK(pipeline.statistics().data_stalls >= 1);
+    CHECK(pipeline.statistics().control_flushes >= 1);
+    CHECK(pipeline.statistics().retired == 9);
 
     // Deterministic scheduler callback order and reset behavior.
     simulation::Scheduler scheduler;
