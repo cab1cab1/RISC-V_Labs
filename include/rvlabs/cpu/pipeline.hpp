@@ -5,6 +5,7 @@
 #include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/cache.hpp"
 
 namespace rvlabs::cpu {
 
@@ -18,9 +19,11 @@ public:
         u64 retired = 0;
         u64 data_stalls = 0;
         u64 control_flushes = 0;
+        u64 memory_stall_cycles = 0;
     };
 
     explicit PipelineCPU(memory::Memory& memory);
+    PipelineCPU(memory::Memory& memory, memory::Cache& data_cache);
 
     void reset();
     void tick();
@@ -54,6 +57,9 @@ private:
     };
 
     memory::Memory& memory_;
+    memory::Cache* data_cache_ = nullptr;
+    Latch pending_mem_wb_{};
+    cycle_t memory_wait_cycles_ = 0;
     Registers registers_{};
     Decoder decoder_{};
     BranchPredictor predictor_{};
