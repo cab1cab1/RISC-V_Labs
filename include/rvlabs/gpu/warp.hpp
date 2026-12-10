@@ -14,7 +14,7 @@ public:
 
     using ActiveMask = std::bitset<SIZE>;
 
-    Warp() = default;
+    Warp();
 
     [[nodiscard]]
     Lane& lane(std::size_t index);
