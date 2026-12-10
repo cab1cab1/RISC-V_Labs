@@ -45,6 +45,18 @@ constexpr std::uint32_t encode_b(int imm, unsigned rs2, unsigned rs1, unsigned f
            (rs1 & 31U) << 15U | (funct3 & 7U) << 12U |
            ((value >> 1U) & 0xFU) << 8U | ((value >> 11U) & 1U) << 7U | 0x63U;
 }
+constexpr std::uint32_t encode_u(int imm, unsigned rd, unsigned opcode) {
+    return (static_cast<std::uint32_t>(imm) & 0xFFFFF000U) |
+           (rd & 31U) << 7U | (opcode & 0x7FU);
+}
+constexpr std::uint32_t encode_j(int imm, unsigned rd) {
+    const auto value = static_cast<std::uint32_t>(imm) & 0x1FFFFFU;
+    return ((value >> 20U) & 1U) << 31U |
+           ((value >> 1U) & 0x3FFU) << 21U |
+           ((value >> 11U) & 1U) << 20U |
+           ((value >> 12U) & 0xFFU) << 12U |
+           (rd & 31U) << 7U | 0x6FU;
+}
 constexpr std::uint32_t encode_r(unsigned funct7, unsigned rs2, unsigned rs1,
                                  unsigned funct3, unsigned rd, unsigned opcode = 0x33) {
     return (funct7 & 0x7FU) << 25U | (rs2 & 31U) << 20U |
@@ -177,6 +189,26 @@ int main() {
         encode_i(4, 30, 2, 9, 0x03),              // LW
         encode_i(4, 30, 6, 10, 0x03),             // LWU
         encode_i(8, 30, 3, 11, 0x03),             // LD
+        encode_b(8, 2, 1, 0),                     // BEQ (not taken)
+        encode_i(1, 0, 0, 12),                    // executes
+        encode_b(8, 2, 1, 1),                     // BNE (taken)
+        encode_i(99, 0, 0, 13),                   // flushed
+        encode_b(8, 2, 1, 4),                     // BLT (taken)
+        encode_i(99, 0, 0, 14),                   // flushed
+        encode_b(8, 2, 1, 5),                     // BGE (not taken)
+        encode_i(1, 0, 0, 15),                    // executes
+        encode_b(8, 2, 1, 6),                     // BLTU (not taken)
+        encode_i(1, 0, 0, 16),                    // executes
+        encode_b(8, 2, 1, 7),                     // BGEU (taken)
+        encode_i(99, 0, 0, 17),                   // flushed
+        encode_j(8, 18),                          // JAL skips one instruction
+        encode_i(99, 0, 0, 19),                   // flushed
+        encode_i(7, 0, 0, 20),
+        encode_u(0, 22, 0x17),                    // AUIPC x22, 0
+        encode_i(8, 22, 0, 22),                   // target is two instructions ahead
+        encode_i(0, 22, 0, 23, 0x67),             // JALR
+        encode_i(99, 0, 0, 24),                   // flushed
+        encode_i(42, 0, 0, 25),
         0x0000000FU,                              // FENCE
         0x00100073U                               // EBREAK
     };
