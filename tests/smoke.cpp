@@ -189,6 +189,15 @@ int main() {
         encode_i(4, 30, 2, 9, 0x03),              // LW
         encode_i(4, 30, 6, 10, 0x03),             // LWU
         encode_i(8, 30, 3, 11, 0x03),             // LD
+        encode_i(0, 0, 0, 12),                    // clear branch sentinels
+        encode_i(0, 0, 0, 13),
+        encode_i(0, 0, 0, 14),
+        encode_i(0, 0, 0, 15),
+        encode_i(0, 0, 0, 16),
+        encode_i(0, 0, 0, 17),
+        encode_i(0, 0, 0, 19),
+        encode_i(0, 0, 0, 24),
+        encode_i(0, 0, 0, 25),
         encode_b(8, 2, 1, 0),                     // BEQ (not taken)
         encode_i(1, 0, 0, 12),                    // executes
         encode_b(8, 2, 1, 1),                     // BNE (taken)
