@@ -116,8 +116,9 @@ with the generated platform packages attached.
 - [x] Cross-platform CI packaging
 - [x] RV64I instruction decoder (RV64I integer instruction subset implemented; legality tests expanding)
 - [x] Functional RV64I instruction execution (single-step interpreter; no pipeline timing)
-- [ ] Five-stage CPU pipeline
-- [ ] Pipeline hazards, forwarding, and stalls
+- [x] Initial five-stage in-order CPU pipeline (ALU, branch, load/store subset)
+- [x] EX/MEM and MEM/WB forwarding, load-use interlock, and taken-branch flushing
+- [ ] Complete pipeline support for every RV64I instruction and precise exception handling
 - [ ] Cycle-accurate component timing
 - [ ] Cache hierarchy and branch prediction
 - [ ] GPU instruction execution and SIMT scheduling
