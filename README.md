@@ -1,146 +1,137 @@
-
 # RISC-V Labs
 
 **Exploring computer architecture, one clock cycle at a time.**
 
-RISC-V Labs is a modular CPU and GPU architecture simulation
-platform written in C++23.
+RISC-V Labs is a modular CPU and GPU architecture simulation platform written
+in C++23. It is intended as an experimental environment for instruction-set
+simulation, microarchitecture, memory systems, parallel execution, and
+hardware performance analysis.
 
-The project aims to explore processor design, instruction
-execution, pipeline architecture, memory hierarchies,
-parallel computing, and hardware performance through
-configurable software-based hardware simulation.
+> **Development status:** Early infrastructure stage. The project currently
+> builds a C++23 core, includes initial memory/clock/GPU bookkeeping, and
+> provides CI packaging. A complete RV64I CPU and cycle-accurate pipeline are
+> still under development.
 
-## Architecture
+## Architecture goals
 
 ### CPU
 
-- RV64I instruction set architecture
-- 64-bit general-purpose registers
-- Configurable execution pipelines
-- Instruction decoding and execution
-- Hazard detection and forwarding
-- Branch prediction
-- Cache hierarchy simulation
-- Out-of-order execution (planned)
+- RV64I instruction-set support
+- 32 architectural integer registers
+- Instruction fetch, decode, and execution
+- Configurable pipeline stages
+- Hazard detection, forwarding, and stalls
+- Branch prediction and speculative execution
+- Cache hierarchy and out-of-order execution
 
 ### GPU
 
-- Configurable execution lane widths
-- 128-bit initial SIMD datapath
+- Configurable execution-lane and datapath widths
+- Initial 32-bit lanes and 128-bit vector datapath
 - 64-bit memory addressing
-- SIMT execution model
-- Configurable warp scheduling
-- Compute unit simulation
-- Vector arithmetic
-- Shared and global memory models
+- SIMT warp scheduling
+- Compute-unit and memory hierarchy models
+- Experimental configurable vector widths
 
-### Shared Infrastructure
+### Shared infrastructure
 
-- Configurable memory subsystem
-- Cycle-based simulation scheduler
-- Hardware performance instrumentation
-- Benchmarking infrastructure
-- Architectural configuration system
+- Byte-addressable memory and memory regions
+- Deterministic simulation clock and scheduler
+- Statistics, traces, and performance counters
+- Reproducible tests and benchmarks
 
-## Technology Stack
+These are project goals, not claims that every feature is already implemented.
+See [docs/architecture.md](docs/architecture.md) for the current implementation
+boundary and timing-model policy.
+
+## Technology
 
 | Component | Technology |
 |---|---|
-| Primary language | C++23 |
-| Build system | CMake |
-| CPU architecture | RISC-V |
-| GPU model | Custom SIMT architecture |
+| Language | C++23 |
+| Build system | CMake 3.25+ |
 | Testing | CTest |
+| CI | GitHub Actions |
+| Packaging | CPack (TGZ / ZIP) |
 | License | MIT |
 
-## Project Structure
+## Repository layout
 
 ```text
-RISC-V-Labs/
-├── CMakeLists.txt
-├── LICENSE
-├── README.md
-├── .gitignore
-├── include/
-│   └── rvlabs/
-│       ├── common/
-│       ├── cpu/
-│       ├── gpu/
-│       ├── memory/
-│       └── simulation/
-├── src/
-│   ├── main.cpp
-│   ├── cpu/
-│   ├── gpu/
-│   ├── memory/
-│   └── simulation/
-├── tests/
-├── benchmarks/
-└── docs/
+RISC-V_Labs/
+├── .github/workflows/   # CI and release packaging
+├── benchmarks/         # Performance benchmark targets
+├── docs/               # Architecture notes
+├── include/rvlabs/     # Public C++ interfaces
+├── src/                # Implementations
+└── tests/              # Smoke and unit tests
 ```
 
-## Building
+## Build locally
 
 Requirements:
-- C++23-compatible compiler
+- A C++23-capable compiler
 - CMake 3.25 or newer
 
-Configure:
+Configure and build:
 
 ```bash
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
 ```
 
-Build:
+Run tests:
 
 ```bash
-cmake --build build
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run:
+Create a local package:
 
 ```bash
-./build/rvlabs
+cd build
+cpack -C Release
 ```
 
-## Development Roadmap
+The package contains the executable, README, and license.
 
-- [x] Initial project configuration
-- [x] Foundational integer types
-- [x] Initial CPU/GPU configuration
-- [ ] Memory subsystem
+## Continuous integration and packages
+
+The GitHub Actions workflow at
+[.github/workflows/build.yml](.github/workflows/build.yml) builds and tests
+Linux, Windows, and macOS variants on pushes and pull requests. It uploads
+platform-specific CPack archives as workflow artifacts.
+
+Pushing a version tag such as `v0.1.0` additionally creates a GitHub Release
+with the generated platform packages attached.
+
+## Development roadmap
+
+- [x] Initial repository and C++23 build system
+- [x] Public CPU/GPU/memory/simulation header layout
+- [x] Initial little-endian memory implementation
+- [x] Basic simulation clock and scheduler
+- [x] Initial GPU warp/lane bookkeeping
+- [x] Smoke test and cross-platform CI packaging
 - [ ] RV64I instruction decoder
 - [ ] RV64I instruction execution
 - [ ] Five-stage CPU pipeline
-- [ ] Pipeline hazard detection
-- [ ] Data forwarding and stalls
-- [ ] Cycle-accurate simulation
-- [ ] Cache hierarchy
-- [ ] Branch prediction
-- [ ] GPU execution model
-- [ ] SIMD/SIMT execution
-- [ ] Out-of-order execution
-- [ ] Speculative execution
-- [ ] Multicore simulation
+- [ ] Pipeline hazards, forwarding, and stalls
+- [ ] Cycle-accurate component timing
+- [ ] Cache hierarchy and branch prediction
+- [ ] GPU instruction execution and SIMT scheduling
+- [ ] Out-of-order and speculative execution
+- [ ] Multicore and cache-coherence models
 - [ ] Performance visualization
 
-## Design Philosophy
+## Design principles
 
-RISC-V Labs prioritizes:
-
-- Architectural accuracy over superficial abstraction.
-- Explicit modeling of hardware timing.
-- Modular and independently testable components.
-- Predictable memory layouts and efficient data structures.
-- Reproducible benchmarks and performance measurements.
-- Extensibility for experimental architectures.
-
-The objective is not simply to emulate instruction behavior,
-but to investigate how hardware architectures execute,
-communicate, and interact at the cycle level.
+- Model architectural behavior explicitly.
+- Keep subsystems modular and independently testable.
+- Distinguish functional correctness from timing correctness.
+- Prefer reproducible measurements over unsupported performance claims.
+- Keep experimental architectural choices configurable.
 
 ## License
 
-This project is licensed under the MIT License.
-See [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](LICENSE).
