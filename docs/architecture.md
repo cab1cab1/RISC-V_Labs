@@ -29,8 +29,7 @@ yet enforced by the flat memory implementation.
 - Loads and stores use the memory model above.
 - EBREAK currently terminates the simple interpreter run loop.
 
-The interpreter is not a pipeline. It does not model fetch/decode/execute
-overlap, cache misses, branch penalties, hazards, or instruction latency.
+The functional interpreter is not a pipeline. A separate initial five-stage, single-issue in-order pipeline model now overlaps fetch, decode, execute, memory, and writeback. It includes EX/MEM and MEM/WB forwarding, a load-use interlock, branch/jump flushing, and a basic halt drain. The pipeline currently supports the integer ALU, control-flow, and load/store subset exercised by its tests; it is not yet a complete pipeline implementation for every RV64I instruction, and precise exception/trap behavior is still pending. Cache misses, variable-latency resources, and detailed instruction timing are not modeled.
 Privilege modes, CSRs, traps/interrupt delivery, atomics, floating point,
 compressed instructions, and vector extensions are not implemented.
 
@@ -55,13 +54,12 @@ make CPU or GPU execution cycle-accurate.
 
 ## Planned implementation sequence
 
-1. Expand decoder legality tests and complete architectural corner cases.
-2. Add explicit trap/exception state and a small executable test-program format.
-3. Introduce a pipeline model with per-stage state, then hazard/forwarding logic.
-4. Add deterministic cache and memory-latency models.
-5. Add GPU instruction execution and SIMT scheduling.
-6. Add profiling, benchmarks, and trace output.
-7. Consider speculative/out-of-order and multicore models after the in-order
+1. Expand RV64I legality and architectural corner-case tests; add precise trap state.
+2. Complete the five-stage pipeline's RV64I coverage and exception behavior.
+3. Add deterministic cache and variable-latency memory models.
+4. Add GPU instruction execution and SIMT scheduling.
+5. Add profiling, benchmarks, and trace output.
+6. Consider speculative/out-of-order and multicore models after the in-order
    timing model is well-tested.
 
 ## Timing-model rule
