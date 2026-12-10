@@ -121,7 +121,8 @@ with the generated platform packages attached.
 - [x] Pipeline execution for the implemented RV64I integer instruction set (differential coverage)
 - [ ] Precise architectural exception/trap handling
 - [ ] Cycle-accurate component timing
-- [ ] Cache hierarchy and branch prediction
+- [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
+- [ ] Integrate cache latency into CPU pipeline and add branch prediction
 - [ ] GPU instruction execution and SIMT scheduling
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
