@@ -42,7 +42,7 @@ add_library(rvlabs_core STATIC
     src/cpu/cpu.cpp
     src/cpu/pipeline.cpp
     src/gpu/gpu.cpp
-    src/memory/memory.cpp
+    src/memory/memory.cpp\n    src/memory/cache.cpp
     src/simulation/scheduler.cpp
     src/header_check.cpp)
 add_library(RISCVLabs::Core ALIAS rvlabs_core)
