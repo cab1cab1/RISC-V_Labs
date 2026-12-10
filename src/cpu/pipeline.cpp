@@ -24,6 +24,7 @@ void PipelineCPU::reset() {
     fetch_pc_ = 0;
     halted_ = false;
     stop_fetch_ = false;
+    predictor_.reset();
     stats_ = {};
     if_id_ = {};
     id_ex_ = {};
@@ -165,14 +166,34 @@ void PipelineCPU::tick() {
         switch (op) {
         case Opcode::Lui: result = imm; break;
         case Opcode::Auipc: result = id_ex_.pc + imm; break;
-        case Opcode::Jal: result = id_ex_.pc + 4U; redirect = true; redirect_target = id_ex_.pc + imm; break;
-        case Opcode::Jalr: result = id_ex_.pc + 4U; redirect = true; redirect_target = (lhs + imm) & ~u64{1}; break;
-        case Opcode::Beq: redirect = lhs == rhs_reg; redirect_target = id_ex_.pc + imm; break;
-        case Opcode::Bne: redirect = lhs != rhs_reg; redirect_target = id_ex_.pc + imm; break;
-        case Opcode::Blt: redirect = std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs_reg); redirect_target = id_ex_.pc + imm; break;
-        case Opcode::Bge: redirect = std::bit_cast<i64>(lhs) >= std::bit_cast<i64>(rhs_reg); redirect_target = id_ex_.pc + imm; break;
-        case Opcode::Bltu: redirect = lhs < rhs_reg; redirect_target = id_ex_.pc + imm; break;
-        case Opcode::Bgeu: redirect = lhs >= rhs_reg; redirect_target = id_ex_.pc + imm; break;
+        case Opcode::Jal:
+            result = id_ex_.pc + 4U;
+            redirect_target = id_ex_.pc + imm;
+            predictor_.update(id_ex_.pc, true, redirect_target, id_ex_.predicted_next_pc == redirect_target);
+            redirect = id_ex_.predicted_next_pc != redirect_target;
+            break;
+        case Opcode::Jalr:
+            result = id_ex_.pc + 4U;
+            redirect_target = (lhs + imm) & ~u64{1};
+            predictor_.update(id_ex_.pc, true, redirect_target, id_ex_.predicted_next_pc == redirect_target);
+            redirect = id_ex_.predicted_next_pc != redirect_target;
+            break;
+        case Opcode::Beq: case Opcode::Bne: case Opcode::Blt:
+        case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu: {
+            bool taken = false;
+            if (op == Opcode::Beq) taken = lhs == rhs_reg;
+            else if (op == Opcode::Bne) taken = lhs != rhs_reg;
+            else if (op == Opcode::Blt) taken = std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs_reg);
+            else if (op == Opcode::Bge) taken = std::bit_cast<i64>(lhs) >= std::bit_cast<i64>(rhs_reg);
+            else if (op == Opcode::Bltu) taken = lhs < rhs_reg;
+            else taken = lhs >= rhs_reg;
+            const address_t target = id_ex_.pc + imm;
+            const address_t actual_next = taken ? target : id_ex_.pc + 4U;
+            predictor_.update(id_ex_.pc, taken, target, id_ex_.predicted_next_pc == actual_next);
+            redirect = id_ex_.predicted_next_pc != actual_next;
+            redirect_target = actual_next;
+            break;
+        }
         case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
         case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
             result = ALU::execute(op, lhs, imm); break;
@@ -240,6 +261,7 @@ void PipelineCPU::tick() {
             next_id_ex.valid = true;
             next_id_ex.instruction = ins;
             next_id_ex.pc = if_id_.pc;
+            next_id_ex.predicted_next_pc = if_id_.predicted_next_pc;
             next_id_ex.lhs = registers_.read(ins.rs1);
             next_id_ex.rhs = registers_.read(ins.rs2);
             next_id_ex.store_value = next_id_ex.rhs;
@@ -250,7 +272,22 @@ void PipelineCPU::tick() {
             next_if_id.valid = true;
             next_if_id.pc = fetch_pc_;
             next_if_id.instruction.raw = memory_.read32(fetch_pc_);
-            fetch_pc_ += 4U;
+            next_if_id.predicted_next_pc = fetch_pc_ + 4U;
+            const Instruction fetched = decoder_.decode(next_if_id.instruction.raw);
+            const Opcode fetched_op = fetched.opcode;
+            const bool conditional = fetched_op == Opcode::Beq || fetched_op == Opcode::Bne ||
+                fetched_op == Opcode::Blt || fetched_op == Opcode::Bge ||
+                fetched_op == Opcode::Bltu || fetched_op == Opcode::Bgeu;
+            if (conditional || fetched_op == Opcode::Jalr) {
+                const BranchPrediction prediction = predictor_.predict(fetch_pc_);
+                if (prediction.taken && prediction.target_valid) {
+                    next_if_id.predicted_next_pc = prediction.target;
+                    fetch_pc_ = prediction.target;
+                } else fetch_pc_ += 4U;
+            } else if (fetched_op == Opcode::Jal) {
+                next_if_id.predicted_next_pc = fetch_pc_ + immediate_bits(fetched.immediate);
+                fetch_pc_ = next_if_id.predicted_next_pc;
+            } else fetch_pc_ += 4U;
         }
     }
 
