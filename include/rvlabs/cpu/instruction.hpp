@@ -53,6 +53,16 @@ enum class Opcode : u8 {
     Or,
     And,
 
+    Addiw,
+    Slliw,
+    Srliw,
+    Sraiw,
+    Addw,
+    Subw,
+    Sllw,
+    Srlw,
+    Sraw,
+
     Fence,
     Ecall,
     Ebreak
