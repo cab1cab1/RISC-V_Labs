@@ -10,6 +10,7 @@
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/gpu/gpu.hpp"
+#include "rvlabs/gpu/instruction.hpp"
 #include "rvlabs/gpu/lane.hpp"
 #include "rvlabs/gpu/vector.hpp"
 #include "rvlabs/gpu/warp.hpp"
