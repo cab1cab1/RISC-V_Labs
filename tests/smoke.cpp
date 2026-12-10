@@ -225,7 +225,18 @@ int main() {
     CHECK(coverage_pipeline.halted() && coverage_pipeline.drained());
     for (u8 index = 0; index < 32; ++index)
         CHECK(coverage_pipeline.read_register(index) == reference_core.registers().read(index));
-    for (address_t offset = 512; offset < 520; ++offset)
+    CHECK(coverage_pipeline.read_register(12) == 1);  // BEQ not taken
+    CHECK(coverage_pipeline.read_register(13) == 0);  // BNE taken
+    CHECK(coverage_pipeline.read_register(14) == 0);  // BLT taken
+    CHECK(coverage_pipeline.read_register(15) == 1);  // BGE not taken
+    CHECK(coverage_pipeline.read_register(16) == 1);  // BLTU not taken
+    CHECK(coverage_pipeline.read_register(17) == 0);  // BGEU taken
+    CHECK(coverage_pipeline.read_register(19) == 0);  // JAL flush
+    CHECK(coverage_pipeline.read_register(20) == 7);
+    CHECK(coverage_pipeline.read_register(23) != 0);  // JALR link
+    CHECK(coverage_pipeline.read_register(24) == 0);  // JALR flush
+    CHECK(coverage_pipeline.read_register(25) == 42);
+    for (address_t offset = 512; offset < 528; ++offset)
         CHECK(pipeline_memory.read8(offset) == reference_memory.read8(offset));
 
     // Deterministic scheduler callback order and reset behavior.
