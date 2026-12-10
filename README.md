@@ -7,10 +7,10 @@ in C++23. It is intended as an experimental environment for instruction-set
 simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
-> **Development status:** Early infrastructure stage. The project currently
-> builds a C++23 core, includes initial memory/clock/GPU bookkeeping, and
-> provides CI packaging. A complete RV64I CPU and cycle-accurate pipeline are
-> still under development.
+> **Development status:** Early functional CPU stage. The repository includes
+> an RV64I integer interpreter and an initial five-stage in-order pipeline.
+> Pipeline support is exercised against the interpreter by differential tests;
+> precise architectural traps and detailed component timing remain future work.
 
 ## Architecture goals
 
@@ -118,7 +118,8 @@ with the generated platform packages attached.
 - [x] Functional RV64I instruction execution (single-step interpreter; no pipeline timing)
 - [x] Initial five-stage in-order CPU pipeline (ALU, branch, load/store subset)
 - [x] EX/MEM and MEM/WB forwarding, load-use interlock, and taken-branch flushing
-- [ ] Complete pipeline support for every RV64I instruction and precise exception handling
+- [x] Pipeline execution for the implemented RV64I integer instruction set (differential coverage)
+- [ ] Precise architectural exception/trap handling
 - [ ] Cycle-accurate component timing
 - [ ] Cache hierarchy and branch prediction
 - [ ] GPU instruction execution and SIMT scheduling
