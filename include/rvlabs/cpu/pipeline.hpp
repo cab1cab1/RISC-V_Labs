@@ -55,6 +55,7 @@ private:
     Decoder decoder_{};
     address_t fetch_pc_ = 0;
     bool halted_ = false;
+    bool stop_fetch_ = false;
     Statistics stats_{};
     Latch if_id_{};
     Latch id_ex_{};
