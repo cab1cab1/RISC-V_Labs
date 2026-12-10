@@ -139,9 +139,9 @@ u64 Cache::read_value(address_t address, std::size_t width, cycle_t& latency) {
         const address_t current = address + static_cast<address_t>(i);
         const u64 line_number = current / config_.line_size;
         if (line_number != previous_line) {
-            const cycle_t access_latency = touch(current);
-            latency += access_latency;
-            if (access_latency == config_.miss_latency) (void)fill_line(current);
+            const bool hit = find_line(current) != nullptr;
+            latency += touch(current);
+            if (!hit) (void)fill_line(current);
             previous_line = line_number;
         }
         const Line* line = find_line(current);
