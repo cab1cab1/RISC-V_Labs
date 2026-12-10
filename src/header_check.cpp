@@ -7,6 +7,7 @@
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/instruction.hpp"
+#include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/gpu/gpu.hpp"
 #include "rvlabs/gpu/lane.hpp"
