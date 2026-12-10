@@ -131,6 +131,71 @@ int main() {
     CHECK(pipeline.statistics().control_flushes >= 1);
     CHECK(pipeline.statistics().retired == 9);
 
+    // Differential RV64I pipeline coverage: run the same straight-line program
+    // through the reference interpreter and the five-stage pipeline.
+    memory::Memory reference_memory(2048);
+    memory::Memory pipeline_memory(2048);
+    std::vector<u32> coverage_program{
+        encode_i(-7, 0, 0, 1),                    // ADDI
+        encode_i(3, 0, 0, 2),                     // ADDI
+        encode_i(-5, 1, 2, 3),                    // SLTI
+        encode_i(-5, 1, 3, 4),                    // SLTIU
+        encode_i(0x55, 1, 4, 5),                  // XORI
+        encode_i(0x55, 1, 6, 6),                  // ORI
+        encode_i(0x55, 1, 7, 7),                  // ANDI
+        encode_i(3, 1, 1, 8),                     // SLLI
+        encode_i(3, 1, 5, 9),                     // SRLI
+        encode_i(0x403, 1, 5, 10),                // SRAI
+        encode_r(0, 2, 1, 0, 11),                 // ADD
+        encode_r(0x20, 2, 1, 0, 12),              // SUB
+        encode_r(0, 2, 1, 1, 13),                 // SLL
+        encode_r(0, 2, 1, 2, 14),                 // SLT
+        encode_r(0, 2, 1, 3, 15),                 // SLTU
+        encode_r(0, 2, 1, 4, 16),                 // XOR
+        encode_r(0, 2, 1, 5, 17),                 // SRL
+        encode_r(0x20, 2, 1, 5, 18),              // SRA
+        encode_r(0, 2, 1, 6, 19),                 // OR
+        encode_r(0, 2, 1, 7, 20),                 // AND
+        encode_i(5, 1, 0, 21, 0x1B),              // ADDIW
+        encode_i(3, 1, 1, 22, 0x1B),              // SLLIW
+        encode_i(3, 1, 5, 23, 0x1B),              // SRLIW
+        encode_i(0x403, 1, 5, 24, 0x1B),          // SRAIW
+        encode_r(0, 2, 1, 0, 25, 0x3B),           // ADDW
+        encode_r(0x20, 2, 1, 0, 26, 0x3B),        // SUBW
+        encode_r(0, 2, 1, 1, 27, 0x3B),           // SLLW
+        encode_r(0, 2, 1, 5, 28, 0x3B),           // SRLW
+        encode_r(0x20, 2, 1, 5, 29, 0x3B),        // SRAW
+        encode_i(512, 0, 0, 30),                  // data base
+        encode_s(0, 1, 30, 0),                    // SB
+        encode_s(2, 1, 30, 1),                    // SH
+        encode_s(4, 1, 30, 2),                    // SW
+        encode_s(8, 1, 30, 3),                    // SD
+        encode_i(0, 30, 0, 5, 0x03),              // LB
+        encode_i(0, 30, 4, 6, 0x03),              // LBU
+        encode_i(2, 30, 1, 7, 0x03),              // LH
+        encode_i(2, 30, 5, 8, 0x03),              // LHU
+        encode_i(4, 30, 2, 9, 0x03),              // LW
+        encode_i(4, 30, 6, 10, 0x03),             // LWU
+        encode_i(8, 30, 3, 11, 0x03),             // LD
+        0x0000000FU,                              // FENCE
+        0x00100073U                               // EBREAK
+    };
+    for (std::size_t i = 0; i < coverage_program.size(); ++i) {
+        const address_t pc = static_cast<address_t>(i * 4U);
+        reference_memory.write32(pc, coverage_program[i]);
+        pipeline_memory.write32(pc, coverage_program[i]);
+    }
+    cpu::CPU reference_core(reference_memory);
+    cpu::PipelineCPU coverage_pipeline(pipeline_memory);
+    reference_core.run(coverage_program.size() + 1U);
+    coverage_pipeline.run(coverage_program.size() * 4U);
+    CHECK(reference_core.halted());
+    CHECK(coverage_pipeline.halted() && coverage_pipeline.drained());
+    for (u8 index = 0; index < 32; ++index)
+        CHECK(coverage_pipeline.read_register(index) == reference_core.registers().read(index));
+    for (address_t offset = 512; offset < 520; ++offset)
+        CHECK(pipeline_memory.read8(offset) == reference_memory.read8(offset));
+
     // Deterministic scheduler callback order and reset behavior.
     simulation::Scheduler scheduler;
     std::vector<cycle_t> seen;
