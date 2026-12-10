@@ -1,0 +1,47 @@
+#pragma once
+
+#include "rvlabs/common/types.hpp"
+#include "rvlabs/cpu/registers.hpp"
+#include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/memory/memory.hpp"
+
+namespace rvlabs::cpu {
+
+class CPU {
+public:
+    explicit CPU(memory::Memory& memory);
+
+    void reset();
+
+    void step();
+
+    void run(cycle_t max_instructions = 0);
+
+    [[nodiscard]]
+    u64 pc() const noexcept {
+        return pc_;
+    }
+
+    [[nodiscard]]
+    bool halted() const noexcept {
+        return halted_;
+    }
+
+    [[nodiscard]]
+    const Registers& registers() const noexcept {
+        return registers_;
+    }
+
+private:
+    memory::Memory& memory_;
+
+    Registers registers_{};
+    Decoder decoder_{};
+
+    address_t pc_ = 0;
+    bool halted_ = false;
+
+    u64 instructions_executed_ = 0;
+};
+
+} // namespace rvlabs::cpu
