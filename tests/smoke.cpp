@@ -218,6 +218,7 @@ int main() {
         encode_i(0, 22, 0, 23, 0x67),             // JALR
         encode_i(99, 0, 0, 24),                   // flushed
         encode_i(42, 0, 0, 25),
+        encode_u(0x12345000, 26, 0x37),           // LUI
         0x0000000FU,                              // FENCE
         0x00100073U                               // EBREAK
     };
@@ -240,11 +241,11 @@ int main() {
     CHECK(coverage_pipeline.read_register(15) == 1);  // BGE not taken
     CHECK(coverage_pipeline.read_register(16) == 1);  // BLTU not taken
     CHECK(coverage_pipeline.read_register(17) == 0);  // BGEU taken
-    CHECK(coverage_pipeline.read_register(19) == 0);  // JAL flush
+    CHECK(coverage_pipeline.read_register(18) != 0); // JAL link\n    CHECK(coverage_pipeline.read_register(19) == 0);  // JAL flush
     CHECK(coverage_pipeline.read_register(20) == 7);
     CHECK(coverage_pipeline.read_register(23) != 0);  // JALR link
     CHECK(coverage_pipeline.read_register(24) == 0);  // JALR flush
-    CHECK(coverage_pipeline.read_register(25) == 42);
+    CHECK(coverage_pipeline.read_register(25) == 42);\n    CHECK(coverage_pipeline.read_register(26) == 0x12345000ULL); // LUI
     for (address_t offset = 512; offset < 528; ++offset)
         CHECK(pipeline_memory.read8(offset) == reference_memory.read8(offset));
 
