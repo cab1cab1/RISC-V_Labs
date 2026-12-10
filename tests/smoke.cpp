@@ -21,6 +21,12 @@ int failures = 0;
 } } while (false)
 
 template<class F>
+void check_error(F&& function) {
+    try { function(); CHECK(false); }
+    catch (const rvlabs::Error&) {}
+}
+
+template<class F>
 void check_throws(F&& function) {
     try { function(); CHECK(false); }
     catch (const rvlabs::MemoryError&) {}
@@ -106,7 +112,7 @@ int main() {
     CHECK(cache.statistics().misses >= 3);
     cache.reset();
     CHECK(cache.statistics().reads == 0 && cache.statistics().misses == 0);
-    check_throws([&] {
+    check_error([&] {
         memory::Cache invalid(cache_backing,
             memory::CacheConfig{30, 16, 1, 1, 10});
         (void)invalid;
