@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/cpu.hpp"
+#include "rvlabs/cpu/alu.hpp"
 #include "rvlabs/common/errors.hpp"
 #include <stdexcept>
 
