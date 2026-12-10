@@ -5,6 +5,7 @@
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/alu.hpp"
 #include "rvlabs/cpu/cpu.hpp"
+#include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/instruction.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
