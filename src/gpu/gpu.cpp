@@ -81,8 +81,22 @@ u64 Warp::execute(const Instruction& instruction) {
         if (!active_mask_.test(index)) continue;
         ++operations;
         Lane& current = lanes_[index];
-        const u32 lhs = current.read_register(instruction.rs1);
-        const u32 rhs = current.read_register(instruction.rs2);
+        u32 lhs = 0;
+        u32 rhs = 0;
+        switch (instruction.opcode) {
+        case Opcode::AddImmediate:
+            lhs = current.read_register(instruction.rs1);
+            break;
+        case Opcode::Add: case Opcode::Subtract: case Opcode::Multiply:
+        case Opcode::BitAnd: case Opcode::BitOr: case Opcode::BitXor:
+        case Opcode::ShiftLeft: case Opcode::ShiftRightLogical:
+        case Opcode::ShiftRightArithmetic: case Opcode::SetLessThanSigned:
+        case Opcode::SetLessThanUnsigned:
+            lhs = current.read_register(instruction.rs1);
+            rhs = current.read_register(instruction.rs2);
+            break;
+        default: break;
+        }
         u32 result = 0;
         bool writes_result = true;
 
