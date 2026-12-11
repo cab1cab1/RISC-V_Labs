@@ -40,6 +40,18 @@ int main() {
     CHECK(backing.read32(64) == 0x11223344U);
     CHECK(backing.read32(96) == 0x55667788U);
 
+    // LR/SC reservations are invalidated by a peer store to the same line.
+    shared.write64(0, 128, 40);
+    CHECK(shared.load_reserved64(0, 128) == 40);
+    shared.write64(1, 128, 41);
+    CHECK(shared.store_conditional64(0, 128, 99) == 1);
+    CHECK(shared.load_reserved64(0, 128) == 41);
+    CHECK(shared.store_conditional64(0, 128, 42) == 0);
+    CHECK(shared.read64(1, 128) == 42);
+    CHECK(shared.atomic_fetch_add64(1, 128, 8) == 42);
+    CHECK(shared.read64(0, 128) == 50);
+    CHECK(shared.statistics(0).atomic_operations >= 3);
+
     bool rejected = false;
     try { memory::CoherentMemory invalid(backing, 0); (void)invalid; }
     catch (const Error& error) { rejected = error.code() == ErrorCode::InvalidConfiguration; }
