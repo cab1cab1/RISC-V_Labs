@@ -923,10 +923,12 @@ void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value
     flush_speculation();
     if ((target & 3U) != 0 || target / 4U >= program_.size()) {
         pc_ = program_.size();
+        architectural_pc_ = target;
         halted_ = true;
         return;
     }
     pc_ = static_cast<std::size_t>(target / 4U);
+    architectural_pc_ = target;
 }
 
 void OoOCore::retire() {
@@ -965,8 +967,11 @@ void OoOCore::retire() {
                     fetch_fault.pc = target;
                     trap_ = {true, target, OoOTrapCause::InstructionAccessFault, target};
                     const address_t vector = csrs_.enter_trap(TrapCause::InstructionAccessFault, target, target);
-                    if ((vector & 3U) != 0 || vector / 4U >= program_.size()) { halted_ = true; pc_ = program_.size(); }
-                    else pc_ = static_cast<std::size_t>(vector / 4U);
+                    if ((vector & 3U) != 0 || vector / 4U >= program_.size()) {
+                        halted_ = true; pc_ = program_.size(); architectural_pc_ = vector;
+                    } else {
+                        pc_ = static_cast<std::size_t>(vector / 4U); architectural_pc_ = vector;
+                    }
                     (void)fetch_fault;
                 } else {
                     pc_ = static_cast<std::size_t>(target / 4U);
@@ -1132,8 +1137,8 @@ void OoOCore::tick() {
     csrs_.set_counters(stats_.cycles, stats_.retired);
     retire();
     if (halted_) return;
-    // Interrupts are sampled only at an architectural boundary: no younger
-    // instruction may remain in the ROB or have uncommitted side effects.
+    // Sample pending interrupts at an empty-ROB boundary; retirement also
+    // samples after each committed instruction to flush younger speculation.
     if (rob_.empty()) {
         u64 cause = 0;
         if (csrs_.pending_interrupt(cause)) {
