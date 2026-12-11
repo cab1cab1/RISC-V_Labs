@@ -120,6 +120,10 @@ cycle_t Cache::touch(address_t address) {
     return static_cast<cycle_t>(config_.miss_latency);
 }
 
+void Cache::validate(address_t address, std::size_t width) const {
+    validate_range(address, width);
+}
+
 void Cache::validate_range(address_t address, std::size_t width) const {
     if (width == 0 || address > std::numeric_limits<address_t>::max() -
         static_cast<address_t>(width - 1U)) {
