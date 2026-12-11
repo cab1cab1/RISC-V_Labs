@@ -55,6 +55,7 @@ enum class Opcode : u8 {
 
     Mul, Mulh, Mulhsu, Mulhu, Div, Divu, Rem, Remu,
     Mulw, Divw, Divuw, Remw, Remuw,
+    Atomic,
 
     Addiw,
     Slliw,
