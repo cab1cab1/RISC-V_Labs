@@ -45,5 +45,10 @@ int main() {
         if (decoded) assert((*decoded & 3U) == 3U);
     }
 
+    rvlabs::cpu::CSRFile csrs;
+    (void)csrs.enter_trap(rvlabs::cpu::TrapCause::IllegalInstruction, 0x102U, 0);
+    assert(csrs.read(rvlabs::cpu::CSRFile::MEPC) == 0x102U);
+    assert(csrs.return_from_trap() == 0x102U);
+
     std::cout << "RV64C decompressor tests passed.\n";
 }
