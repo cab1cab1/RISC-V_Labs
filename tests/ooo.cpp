@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/common/errors.hpp"
 
 #include <iostream>
 #include <vector>
@@ -49,6 +50,15 @@ int main() {
     });
     signed_div.run(100);
     CHECK(signed_div.read_register(3) == static_cast<rvlabs::u64>(-5));
+
+    bool rejected_configuration = false;
+    try {
+        OoOCore invalid({}, OoOConfig{32});
+        (void)invalid;
+    } catch (const rvlabs::Error&) {
+        rejected_configuration = true;
+    }
+    CHECK(rejected_configuration);
 
     // Reset restores the initial rename map and architectural state.
     core.reset();
