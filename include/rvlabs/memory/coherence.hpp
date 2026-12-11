@@ -25,6 +25,7 @@ public:
         u64 interventions = 0;
         u64 writebacks = 0;
         u64 line_transfers = 0;
+        u64 atomic_operations = 0;
     };
 
     CoherentMemory(Memory& backing, std::size_t core_count,
@@ -49,6 +50,11 @@ public:
     // Write back modified lines and leave all resident lines clean.
     void flush();
 
+    // Serialized RV64A-style 64-bit LR/SC and AMOADD operations.
+    [[nodiscard]] u64 load_reserved64(std::size_t core, address_t address);
+    [[nodiscard]] u64 store_conditional64(std::size_t core, address_t address, u64 value);
+    [[nodiscard]] u64 atomic_fetch_add64(std::size_t core, address_t address, u64 value);
+
 private:
     struct Line {
         State state = State::Invalid;
@@ -62,9 +68,12 @@ private:
     u64 stamp_ = 0;
     std::vector<std::unordered_map<u64, Line>> caches_;
     std::vector<Statistics> statistics_;
+    std::vector<bool> reservation_valid_;
+    std::vector<u64> reservation_line_;
 
     void validate_core(std::size_t core) const;
     void validate_access(address_t address, std::size_t width) const;
+    void invalidate_reservations(u64 line_number) noexcept;
     [[nodiscard]] Line& acquire_line(std::size_t core, u64 line_number);
     void evict_if_needed(std::size_t core);
     void writeback(u64 line_number, const Line& line);
