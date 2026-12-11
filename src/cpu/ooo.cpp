@@ -40,6 +40,14 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             out.opcode = ins.rd == 0 ? OoOpcode::JumpRegister : OoOpcode::JumpRegisterAndLink;
             out.link_value = static_cast<u64>((pc + 1U) * 4U);
             break;
+        case Opcode::Lui:
+            out.opcode = OoOpcode::LoadUpperImmediate;
+            break;
+        case Opcode::Auipc:
+            out.opcode = OoOpcode::AddUpperImmediate;
+            out.immediate = static_cast<i64>(
+                static_cast<u64>(pc * 4U) + static_cast<u64>(ins.immediate));
+            break;
         case Opcode::Addi: out.opcode = OoOpcode::AddImmediate; break;
         case Opcode::Andi: out.opcode = OoOpcode::AndImmediate; break;
         case Opcode::Ori: out.opcode = OoOpcode::OrImmediate; break;
@@ -273,6 +281,8 @@ void OoOCore::dispatch() {
                 throw Error(ErrorCode::InvalidInstruction, "Out-of-range architectural register in OoO instruction");
 
             if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
+                instruction.opcode != OoOpcode::LoadUpperImmediate &&
+                instruction.opcode != OoOpcode::AddUpperImmediate &&
                 instruction.opcode != OoOpcode::Fence) {
                 station.source1 = rename_map_[instruction.rs1];
                 station.source1_ready = physical_[station.source1].ready;
@@ -290,6 +300,8 @@ void OoOCore::dispatch() {
                 instruction.opcode != OoOpcode::ShiftRightLogicalImmediateWord &&
                 instruction.opcode != OoOpcode::ShiftRightArithmeticImmediateWord &&
                 instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Jump &&
+                instruction.opcode != OoOpcode::LoadUpperImmediate &&
+                instruction.opcode != OoOpcode::AddUpperImmediate &&
                 instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
                 instruction.opcode != OoOpcode::JumpRegisterAndLink && instruction.opcode != OoOpcode::Fence) {
                 station.source2 = rename_map_[instruction.rs2];
@@ -576,6 +588,8 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::ShiftRightLogicalImmediateWord: return sign_extend_word(static_cast<u32>(lhs) >> (static_cast<u64>(immediate) & 31U));
     case OoOpcode::ShiftRightArithmeticImmediateWord:
         return sign_extend_word(static_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (static_cast<u64>(immediate) & 31U)));
+    case OoOpcode::LoadUpperImmediate: return static_cast<u64>(immediate);
+    case OoOpcode::AddUpperImmediate: return static_cast<u64>(immediate);
     case OoOpcode::AddImmediate: return lhs + static_cast<u64>(immediate);
     case OoOpcode::AndImmediate: return lhs & static_cast<u64>(immediate);
     case OoOpcode::OrImmediate: return lhs | static_cast<u64>(immediate);
