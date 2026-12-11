@@ -69,6 +69,9 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
+    case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+    case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+    case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
@@ -85,6 +88,9 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
+    case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+    case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+    case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci:
