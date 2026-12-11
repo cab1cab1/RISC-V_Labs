@@ -177,6 +177,7 @@ private:
         std::array<std::size_t, architectural_registers> rename_checkpoint{};
         std::array<std::size_t, architectural_registers> fp_rename_checkpoint{};
         u64 result = 0;
+        u8 fp_flags = 0;
     };
     struct ReservationEntry {
         std::size_t rob_index = 0;
@@ -261,7 +262,8 @@ private:
     [[nodiscard]] u64 instruction_pc(std::size_t index) const noexcept;
     [[nodiscard]] std::optional<std::size_t> instruction_index(u64 byte_pc) const noexcept;
     void recover_branch();
-    [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
+    [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate,
+                                      u8* fp_flags = nullptr);
 };
 
 } // namespace rvlabs::cpu
