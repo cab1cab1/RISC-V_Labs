@@ -31,6 +31,31 @@ int main() {
     CHECK(core.reorder_buffer_size() == 0);
     CHECK(core.reservation_station_size() == 0);
 
+    // Unsigned division and divide-by-zero follow the RISC-V integer rules.
+    OoOCore unsigned_div({
+        {OoOpcode::AddImmediate, 1, 0, 0, -1},
+        {OoOpcode::AddImmediate, 2, 0, 0, 2},
+        {OoOpcode::DivUnsigned, 3, 1, 2, 0},
+        {OoOpcode::DivUnsigned, 4, 1, 0, 0},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    unsigned_div.run(100);
+    CHECK(unsigned_div.read_register(3) == (static_cast<rvlabs::u64>(-1) / 2));
+    CHECK(unsigned_div.read_register(4) == ~rvlabs::u64{0});
+
+    // A retired mapping must not be recycled while an older physical value
+    // remains an operand of a waiting younger instruction.
+    OoOCore mapping_lifetime({
+        {OoOpcode::AddImmediate, 1, 0, 0, 7},
+        {OoOpcode::Div, 2, 0, 0, 0},
+        {OoOpcode::Add, 3, 1, 2, 0},
+        {OoOpcode::AddImmediate, 1, 0, 0, 99},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    mapping_lifetime.run(100);
+    CHECK(mapping_lifetime.read_register(3) == 7);
+    CHECK(mapping_lifetime.read_register(1) == 99);
+
     // Same architectural destination is renamed independently (WAW).
     OoOCore waw({
         {OoOpcode::AddImmediate, 1, 0, 0, 7},
