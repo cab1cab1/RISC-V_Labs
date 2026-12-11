@@ -260,6 +260,7 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
     case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
     case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
+    case Opcode::FcvtSD: case Opcode::FcvtDS:
         return true;
     default: return false;
     }
