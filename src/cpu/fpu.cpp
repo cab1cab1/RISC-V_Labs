@@ -189,7 +189,10 @@ FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsig
         ? static_cast<long double>(std::bit_cast<float>(unbox_single(value)))
         : static_cast<long double>(std::bit_cast<double>(value));
     const auto saturated = [&](bool negative) -> u64 {
-        if (unsigned_result) return width == 32 ? sign_extend_32(0xFFFFFFFFU) : UINT64_MAX;
+        if (unsigned_result) {
+            if (negative) return 0;
+            return width == 32 ? sign_extend_32(0xFFFFFFFFU) : UINT64_MAX;
+        }
         if (width == 32) return sign_extend_32(negative ? 0x80000000U : 0x7FFFFFFFU);
         return negative ? (u64{1} << 63U) : static_cast<u64>(INT64_MAX);
     };
