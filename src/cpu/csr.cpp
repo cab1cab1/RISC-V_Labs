@@ -6,7 +6,6 @@ namespace {
 constexpr u64 MSTATUS_MIE = u64{1} << 3U;
 constexpr u64 MSTATUS_MPIE = u64{1} << 7U;
 constexpr u64 MSTATUS_MPP_MASK = u64{3} << 11U;
-constexpr u64 MSTATUS_WRITABLE = MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP_MASK;
 constexpr u64 INTERRUPT_FLAG = u64{1} << 63U;
 constexpr u64 MISA_RV64_I = (u64{2} << 62U) | (u64{1} << 8U);
 }
