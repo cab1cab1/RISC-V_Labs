@@ -46,6 +46,9 @@ jobs:
       - name: Create distributable package
         run: |
           cmake --install build --config Release --prefix package-root
+          cmake -S tests/package-consumer -B package-consumer-build -DCMAKE_PREFIX_PATH=package-root -DCMAKE_BUILD_TYPE=Release
+          cmake --build package-consumer-build --config Release --parallel
+          ctest --test-dir package-consumer-build -C Release --output-on-failure
           cd build
           cpack -C Release
 
