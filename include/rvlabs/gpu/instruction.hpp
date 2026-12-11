@@ -21,6 +21,9 @@ enum class Opcode : u8 {
     SetLessThanUnsigned,
     Load32,
     Store32,
+    BranchIfZero,
+    BranchIfNonZero,
+    Jump,
     Halt
 };
 
@@ -31,7 +34,8 @@ struct Instruction {
     u8 rd = 0;
     u8 rs1 = 0;
     u8 rs2 = 0;
-    i32 immediate = 0;
+    i32 immediate = 0; // Memory offset or absolute program instruction index.
+    u32 reconverge_pc = 0; // Required for a divergent conditional branch.
 };
 
 } // namespace rvlabs::gpu
