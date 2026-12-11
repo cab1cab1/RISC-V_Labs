@@ -1,8 +1,10 @@
 #include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <iostream>
 #include <vector>
+#include <utility>
 
 int main() {
     using namespace rvlabs::cpu;
@@ -117,6 +119,39 @@ int main() {
     CHECK(decoded_core.statistics().branch_mispredictions == 1);
     CHECK(decoded_core.statistics().squashed_instructions >= 1);
 
+    // Mixed-width RV64C front-end: C.NOP, 32-bit BEQ, compressed LI, and
+    // C.EBREAK use halfword byte PCs and resolve the taken target by boundary.
+    const rvlabs::u32 compressed_branch = encode_b_raw(6, 0, 0, 0);
+    const std::vector<rvlabs::u16> compressed_branch_stream{
+        0x0001U,
+        static_cast<rvlabs::u16>(compressed_branch & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_branch >> 16U),
+        0x4125U, // C.LI x2,9 (wrong path)
+        0x419DU, // C.LI x3,7
+        0x9002U  // C.EBREAK
+    };
+    OoOCore compressed_branch_core(OoOCore::decode_rv64c(compressed_branch_stream));
+    compressed_branch_core.run(200);
+    CHECK(compressed_branch_core.read_register(2) == 0);
+    CHECK(compressed_branch_core.read_register(3) == 7);
+    CHECK(compressed_branch_core.statistics().branch_mispredictions == 1);
+
+    // C.JALR writes the halfword-length link (PC+2), not PC+4, and
+    // redirects to a halfword-aligned instruction boundary.
+    const std::vector<rvlabs::u16> compressed_jalr_stream{
+        0x4099U, // C.LI x1,6
+        0x9082U, // C.JALR x1
+        0x4125U, // C.LI x2,9 (wrong path)
+        0x419DU, // C.LI x3,7
+        0x9002U  // C.EBREAK
+    };
+    OoOCore compressed_jalr_core(OoOCore::decode_rv64c(compressed_jalr_stream));
+    compressed_jalr_core.run(200);
+    CHECK(compressed_jalr_core.read_register(1) == 4);
+    CHECK(compressed_jalr_core.read_register(2) == 0);
+    CHECK(compressed_jalr_core.read_register(3) == 7);
+    CHECK(compressed_jalr_core.statistics().branch_mispredictions == 1);
+
     // Decoded RV64M and RV64I word operations cover the complete integer
     // multiply/divide/remainder families, including sign-extension rules.
     const auto encode_r_raw = [](int funct7, int rs2, int rs1, int funct3, int rd, int opcode = 0x33) {
@@ -131,6 +166,21 @@ int main() {
             (static_cast<rvlabs::u32>(rs1) << 15U) |
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
+    };
+    const auto encode_fp_raw = [](int funct7, int rs2, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(funct7) << 25U) |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x53U;
+    };
+    const auto encode_fp_store_raw = [](int immediate, int rs2, int rs1, int funct3, int opcode = 0x23) {
+        const auto value = static_cast<rvlabs::u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | static_cast<rvlabs::u32>(opcode);
     };
     const std::vector<rvlabs::u32> decoded_m_program{
         encode_i_raw(-9, 0, 0, 1),
@@ -170,6 +220,282 @@ int main() {
     CHECK(decoded_m_core.read_register(15) == 32);
     CHECK(decoded_m_core.read_register(16) == 0x7FFFFFFBU);
     CHECK(decoded_m_core.read_register(17) == static_cast<rvlabs::u64>(-5));
+
+    // OoO RV64F/D uses an independent physical FP register file and typed
+    // dependencies; comparisons write the integer register file.
+    const std::vector<rvlabs::u32> fp_program{
+        encode_fp_raw(0x00, 2, 1, 0, 3),       // FADD.S f3,f1,f2
+        encode_fp_raw(0x04, 1, 3, 0, 4),       // FSUB.S f4,f3,f1
+        encode_fp_raw(0x08, 2, 1, 0, 5),       // FMUL.S f5,f1,f2
+        encode_fp_raw(0x0C, 2, 5, 0, 6),       // FDIV.S f6,f5,f2
+        encode_fp_raw(0x14, 2, 1, 0, 7),       // FMIN.S f7,f1,f2
+        encode_fp_raw(0x14, 2, 1, 1, 8),       // FMAX.S f8,f1,f2
+        encode_fp_raw(0x50, 1, 1, 2, 10),      // FEQ.S x10,f1,f1
+        encode_fp_raw(0x50, 2, 1, 1, 11),      // FLT.S x11,f1,f2
+        encode_fp_raw(0x50, 1, 2, 0, 12),      // FLE.S x12,f2,f1
+        encode_fp_raw(0x01, 11, 10, 0, 13),    // FADD.D f13,f10,f11
+        0x00100073U
+    };
+    OoOCore fp_core(OoOCore::decode_rv64(fp_program));
+    fp_core.write_fp_register(1, FPU::box_single(0x3FC00000U)); // 1.5f
+    fp_core.write_fp_register(2, FPU::box_single(0x40100000U)); // 2.25f
+    fp_core.write_fp_register(10, 0x3FF8000000000000ULL);      // 1.5
+    fp_core.write_fp_register(11, 0x4002000000000000ULL);      // 2.25
+    fp_core.run(500);
+    CHECK(fp_core.read_fp_register(3) == FPU::box_single(0x40700000U)); // 3.75
+    CHECK(fp_core.read_fp_register(4) == FPU::box_single(0x40100000U)); // 2.25
+    CHECK(fp_core.read_fp_register(5) == FPU::box_single(0x40580000U)); // 3.375
+    CHECK(fp_core.read_fp_register(6) == FPU::box_single(0x3FC00000U)); // 1.5
+    CHECK(fp_core.read_fp_register(7) == FPU::box_single(0x3FC00000U));
+    CHECK(fp_core.read_fp_register(8) == FPU::box_single(0x40100000U));
+    CHECK(fp_core.read_register(10) == 1);
+    CHECK(fp_core.read_register(11) == 1);
+    CHECK(fp_core.read_register(12) == 0);
+    CHECK(fp_core.read_fp_register(13) == 0x400E000000000000ULL); // 3.75
+
+    // FLW/FSW and FLD/FSD participate in the same LSQ and preserve the
+    // architectural NaN-boxing rule for single-precision loads.
+    rvlabs::memory::Memory fp_memory(1024);
+    fp_memory.write32(256, 0x3FC00000U);
+    fp_memory.write64(264, 0x4002000000000000ULL);
+    const std::vector<rvlabs::u32> fp_memory_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),    // FLW f1,0(x1)
+        encode_fp_raw(0x00, 1, 1, 0, 2),      // FADD.S f2,f1,f1
+        encode_fp_store_raw(4, 2, 1, 2, 0x27),       // FSW f2,4(x1)
+        encode_i_opcode(8, 1, 3, 3, 0x07),    // FLD f3,8(x1)
+        encode_fp_store_raw(16, 3, 1, 3, 0x27),      // FSD f3,16(x1)
+        0x00100073U
+    };
+    OoOCore fp_memory_core(OoOCore::decode_rv64(fp_memory_program), fp_memory);
+    fp_memory_core.run(300);
+    CHECK(fp_memory_core.read_fp_register(1) == FPU::box_single(0x3FC00000U));
+    CHECK(fp_memory_core.read_fp_register(2) == FPU::box_single(0x40400000U));
+    CHECK(fp_memory.read32(260) == 0x40400000U);
+    CHECK(fp_memory_core.read_fp_register(3) == 0x4002000000000000ULL);
+    CHECK(fp_memory.read64(272) == 0x4002000000000000ULL);
+
+    // FP accrued flags become architectural only when the OoO instruction retires.
+    rvlabs::memory::Memory fp_flags_memory(512);
+    fp_flags_memory.write32(128, 0x3F800000U);
+    fp_flags_memory.write32(132, 0x33800000U);
+    const std::vector<rvlabs::u32> fp_flags_program{
+        encode_i_raw(128, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_i_opcode(4, 1, 2, 2, 0x07),
+        encode_fp_raw(0x00, 2, 1, 0, 3),
+        0x00100073U
+    };
+    OoOCore fp_flags_core(OoOCore::decode_rv64(fp_flags_program), fp_flags_memory);
+    fp_flags_core.run(300);
+    CHECK(fp_flags_core.csrs().read(CSRFile::FFLAGS) == 1U);
+    CHECK(fp_flags_core.read_fp_register(3) == FPU::box_single(0x3F800000U));
+
+    // OoO FCLASS and FMV instructions use typed rename maps and preserve raw bits.
+    rvlabs::memory::Memory fp_move_memory(512);
+    fp_move_memory.write32(256, 0x7FC00000U);
+    fp_move_memory.write64(264, 0x3FF8000000000000ULL);
+    fp_move_memory.write64(272, 0x4002000000000000ULL);
+    const std::vector<rvlabs::u32> fp_move_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_fp_raw(0x70, 0, 1, 1, 5),
+        encode_fp_raw(0x70, 0, 1, 0, 6),
+        encode_i_opcode(8, 1, 3, 4, 0x07),
+        encode_fp_raw(0x71, 0, 4, 1, 7),
+        encode_fp_raw(0x71, 0, 4, 0, 8),
+        encode_i_opcode(16, 1, 3, 3, 0x03),
+        encode_fp_raw(0x79, 0, 3, 0, 3),
+        (0x3F800U << 12U) | (2U << 7U) | 0x37U,
+        encode_fp_raw(0x78, 0, 2, 0, 2),
+        0x00100073U
+    };
+    OoOCore fp_move_core(OoOCore::decode_rv64(fp_move_program), fp_move_memory);
+    fp_move_core.run(500);
+    CHECK(fp_move_core.read_register(5) == (1U << 9U));
+    CHECK(fp_move_core.read_register(6) == 0x7FC00000U);
+    CHECK(fp_move_core.read_register(7) == (1U << 6U));
+    CHECK(fp_move_core.read_register(8) == 0x3FF8000000000000ULL);
+    CHECK(fp_move_core.read_fp_register(3) == 0x4002000000000000ULL);
+    CHECK(fp_move_core.read_fp_register(2) == FPU::box_single(0x3F800000U));
+
+    // OoO FP conversions preserve typed destinations and commit NX at retirement.
+    rvlabs::memory::Memory fp_convert_memory(512);
+    fp_convert_memory.write32(256, 0x3FE00000U);
+    fp_convert_memory.write64(264, 0x3FFC000000000000ULL);
+    const std::vector<rvlabs::u32> fp_convert_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_fp_raw(0x60, 0, 1, 0, 5),
+        encode_fp_raw(0x60, 1, 1, 0, 6),
+        encode_fp_raw(0x68, 0, 5, 0, 2),
+        encode_i_opcode(8, 1, 3, 3, 0x07),
+        encode_fp_raw(0x20, 1, 3, 0, 4),
+        encode_fp_raw(0x21, 0, 4, 0, 5),
+        0x00100073U
+    };
+    OoOCore fp_convert_core(OoOCore::decode_rv64(fp_convert_program), fp_convert_memory);
+    fp_convert_core.run(500);
+    CHECK(fp_convert_core.read_register(5) == 2U);
+    CHECK(fp_convert_core.read_register(6) == 2U);
+    CHECK(fp_convert_core.read_fp_register(2) == FPU::box_single(0x40000000U));
+    CHECK(fp_convert_core.read_fp_register(4) == FPU::box_single(0x3FE00000U));
+    CHECK(fp_convert_core.read_fp_register(5) == 0x3FFC000000000000ULL);
+    CHECK((fp_convert_core.csrs().read(CSRFile::FFLAGS) & 1U) != 0);
+
+    const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(csr) << 20U) |
+            (static_cast<rvlabs::u32>(rs1_or_zimm) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x73U;
+    };
+    // Synchronous traps and MRET use byte PCs in a mixed-width stream.
+    const rvlabs::u32 compressed_mepc_write = encode_csr_raw(0x341, 1, 1, 0);
+    const rvlabs::u32 compressed_mret = 0x30200073U;
+    const std::vector<rvlabs::u16> compressed_trap_stream{
+        0x0073U, 0x0000U, // ECALL at byte PC 0
+        0x4125U,          // C.LI x2,9 (squashed)
+        0x4221U,          // C.LI x4,8 (squashed)
+        0x40C9U,          // handler: C.LI x1,18
+        static_cast<rvlabs::u16>(compressed_mepc_write & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_mepc_write >> 16U),
+        static_cast<rvlabs::u16>(compressed_mret & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_mret >> 16U),
+        0x419DU,          // resumed: C.LI x3,7 at byte PC 18
+        0x9002U           // C.EBREAK
+    };
+    OoOCore compressed_trap_core(OoOCore::decode_rv64c(compressed_trap_stream));
+    compressed_trap_core.csrs().write(CSRFile::MTVEC, 8);
+    compressed_trap_core.run(400);
+    CHECK(compressed_trap_core.read_register(2) == 0);
+    CHECK(compressed_trap_core.read_register(4) == 0);
+    CHECK(compressed_trap_core.read_register(3) == 7);
+    CHECK(compressed_trap_core.csrs().read(CSRFile::MCAUSE) == 11);
+    CHECK(compressed_trap_core.csrs().read(CSRFile::MEPC) == 18);
+
+    // CSR read/modify/write forms execute at ROB retirement and preserve
+    // the old CSR value for the destination register.
+    const std::vector<rvlabs::u32> csr_program{
+        encode_i_raw(0x55, 0, 0, 1),
+        encode_csr_raw(0x340, 1, 1, 2), // CSRRW x2,mscratch,x1
+        encode_csr_raw(0x340, 1, 2, 3), // CSRRS x3,mscratch,x1
+        encode_csr_raw(0x340, 1, 3, 4), // CSRRC x4,mscratch,x1
+        encode_csr_raw(0x340, 7, 5, 5), // CSRRWI x5,mscratch,7
+        encode_csr_raw(0x340, 8, 6, 6), // CSRRSI x6,mscratch,8
+        encode_csr_raw(0x340, 1, 7, 7), // CSRRCI x7,mscratch,1
+        encode_csr_raw(0x340, 0, 2, 8), // CSRRS x8,mscratch,x0 (read only)
+        0x00100073U
+    };
+    OoOCore csr_core(OoOCore::decode_rv64(csr_program));
+    csr_core.run(300);
+    CHECK(csr_core.read_register(2) == 0);
+    CHECK(csr_core.read_register(3) == 0x55);
+    CHECK(csr_core.read_register(4) == 0x55);
+    CHECK(csr_core.read_register(5) == 0);
+    CHECK(csr_core.read_register(6) == 7);
+    CHECK(csr_core.read_register(7) == 15);
+    CHECK(csr_core.read_register(8) == 14);
+    CHECK(csr_core.csrs().read(CSRFile::MSCRATCH) == 14);
+
+    // ECALL precisely squashes the speculative fall-through, enters the
+    // machine trap vector, and MRET resumes from the handler-written mepc.
+    const std::vector<rvlabs::u32> trap_handler_program{
+        encode_i_raw(1, 0, 0, 10),
+        0x00000073U,                              // ECALL at byte PC 4
+        encode_i_raw(99, 0, 0, 11),               // squashed and skipped by mepc
+        encode_i_raw(88, 0, 0, 12),               // squashed and skipped by mepc
+        encode_i_raw(32, 0, 0, 2),                // handler: resume at byte PC 32
+        encode_csr_raw(0x341, 2, 1, 0),            // CSRRW x0,mepc,x2
+        encode_i_raw(42, 0, 0, 3),
+        0x30200073U,                              // MRET
+        encode_i_raw(7, 0, 0, 4),
+        0x00100073U
+    };
+    OoOCore trap_core(OoOCore::decode_rv64(trap_handler_program));
+    trap_core.csrs().write(CSRFile::MTVEC, 16);
+    trap_core.run(500);
+    CHECK(trap_core.halted());
+    CHECK(trap_core.read_register(10) == 1);
+    CHECK(trap_core.read_register(11) == 0);
+    CHECK(trap_core.read_register(12) == 0);
+    CHECK(trap_core.read_register(3) == 42);
+    CHECK(trap_core.read_register(4) == 7);
+    CHECK(trap_core.csrs().read(CSRFile::MCAUSE) == 11);
+    CHECK(trap_core.csrs().read(CSRFile::MEPC) == 32);
+    CHECK(trap_core.csrs().last_trap().valid);
+    CHECK(trap_core.csrs().last_trap().pc == 4);
+    CHECK(trap_core.statistics().squashed_instructions >= 2);
+
+    // A user-mode ECALL records cause 8 and MRET restores the saved U mode.
+    const std::vector<rvlabs::u32> user_ecall_program{
+        0x00000073U,
+        encode_i_raw(16, 0, 0, 2),
+        encode_csr_raw(0x341, 2, 1, 0),
+        0x30200073U,
+        0x00100073U
+    };
+    OoOCore user_ecall(OoOCore::decode_rv64(user_ecall_program));
+    user_ecall.csrs().write(CSRFile::MTVEC, 4);
+    user_ecall.csrs().set_privilege(PrivilegeLevel::User);
+    user_ecall.run(300);
+    CHECK(user_ecall.csrs().last_trap().cause == 8);
+    CHECK(user_ecall.csrs().privilege() == PrivilegeLevel::User);
+
+    // FENCE.I is a serializing no-op because this model has no I-cache.
+    OoOCore fence_i_core(OoOCore::decode_rv64({
+        encode_i_raw(1, 0, 0, 1), 0x0000100FU,
+        encode_i_raw(2, 0, 0, 2), 0x00100073U
+    }));
+    fence_i_core.run(100);
+    CHECK(fence_i_core.read_register(1) == 1);
+    CHECK(fence_i_core.read_register(2) == 2);
+
+    // Machine external interrupts are sampled at retirement boundaries.
+    // The older instruction completes first; the pending interrupt then
+    // redirects to mtvec without allowing younger fall-through to retire.
+    const std::vector<rvlabs::u32> interrupt_program{
+        encode_i_raw(1, 0, 0, 1),
+        encode_i_raw(99, 0, 0, 3),
+        0x00100073U,
+        0x00100073U,
+        encode_i_raw(9, 0, 0, 2),
+        0x00100073U
+    };
+    OoOCore interrupt_core(OoOCore::decode_rv64(interrupt_program));
+    interrupt_core.csrs().write(CSRFile::MTVEC, 16);
+    interrupt_core.csrs().write(CSRFile::MSTATUS, 1U << 3U);
+    interrupt_core.csrs().write(CSRFile::MIE, (1U << 11U) | (1U << 3U));
+    interrupt_core.tick();
+    interrupt_core.csrs().write(CSRFile::MIP, (1U << 11U) | (1U << 3U));
+    interrupt_core.run(200);
+    CHECK(interrupt_core.read_register(1) == 1);
+    CHECK(interrupt_core.read_register(2) == 9);
+    CHECK(interrupt_core.read_register(3) == 0);
+    CHECK(interrupt_core.csrs().read(CSRFile::MCAUSE) == ((1ULL << 63U) | 11U));
+    CHECK(interrupt_core.csrs().last_trap().valid);
+    CHECK(interrupt_core.csrs().last_trap().interrupt);
+    CHECK(interrupt_core.last_trap().interrupt);
+    CHECK(interrupt_core.last_trap().cause_code == 11);
+
+    // Global machine interrupt disable prevents delivery while executing in M mode.
+    OoOCore masked_interrupt(OoOCore::decode_rv64({
+        encode_i_raw(5, 0, 0, 1), 0x00100073U
+    }));
+    masked_interrupt.csrs().write(CSRFile::MTVEC, 0);
+    masked_interrupt.csrs().write(CSRFile::MIE, 1U << 11U);
+    masked_interrupt.csrs().write(CSRFile::MIP, 1U << 11U);
+    masked_interrupt.run(100);
+    CHECK(masked_interrupt.read_register(1) == 5);
+    CHECK(!masked_interrupt.last_trap().interrupt);
+
+    // Unsupported encodings become precise illegal-instruction traps.
+    OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
+    illegal_core.csrs().write(CSRFile::MTVEC, 0x1000);
+    illegal_core.run(100);
+    CHECK(illegal_core.halted());
+    CHECK(illegal_core.csrs().read(CSRFile::MCAUSE) == 2);
+    CHECK(illegal_core.csrs().read(CSRFile::MEPC) == 0);
+    CHECK(illegal_core.csrs().read(CSRFile::MTVAL) == 0xFFFFFFFFU);
 
     const auto encode_u_raw = [](int immediate, int rd, int opcode) {
         return (static_cast<rvlabs::u32>(immediate) & 0xFFFFFU) << 12U |
@@ -372,6 +698,7 @@ int main() {
         {OoOpcode::AddImmediate, 3, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     }, trap_memory);
+    misaligned_load.csrs().write(CSRFile::MTVEC, 0x1000);
     misaligned_load.run(200);
     CHECK(misaligned_load.halted());
     CHECK(misaligned_load.last_trap().valid);
@@ -387,6 +714,7 @@ int main() {
         {OoOpcode::AddImmediate, 3, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     }, trap_memory);
+    out_of_bounds_load.csrs().write(CSRFile::MTVEC, 0x1000);
     out_of_bounds_load.run(200);
     CHECK(out_of_bounds_load.last_trap().valid);
     CHECK(out_of_bounds_load.last_trap().cause == OoOTrapCause::LoadAccessFault);
@@ -401,6 +729,7 @@ int main() {
         {OoOpcode::AddImmediate, 3, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     }, trap_memory);
+    out_of_bounds_store.csrs().write(CSRFile::MTVEC, 0x1000);
     out_of_bounds_store.run(200);
     CHECK(out_of_bounds_store.last_trap().valid);
     CHECK(out_of_bounds_store.last_trap().cause == OoOTrapCause::StoreAccessFault);
@@ -414,6 +743,7 @@ int main() {
         {OoOpcode::AddImmediate, 2, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     });
+    misaligned_jalr.csrs().write(CSRFile::MTVEC, 0x1000);
     misaligned_jalr.run(200);
     CHECK(misaligned_jalr.last_trap().valid);
     CHECK(misaligned_jalr.last_trap().cause == OoOTrapCause::InstructionAddressMisaligned);
@@ -441,6 +771,114 @@ int main() {
     CHECK(integer_alu.read_register(5) == static_cast<rvlabs::u64>(-5));
     CHECK(integer_alu.read_register(6) == 7);
     CHECK(integer_alu.read_register(7) == 11);
+
+    // Decoded RV64A operations use the coherent memory's serialized
+    // reservation/conditional-store and AMO paths. Effects occur at ROB commit.
+    const auto encode_atomic_raw = [](int funct5, int rs2, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(funct5) << 27U) |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x2FU;
+    };
+    rvlabs::memory::Memory atomic_memory(1024);
+    atomic_memory.write64(256, 10);
+    rvlabs::memory::CoherentMemory atomic_coherence(atomic_memory, 1);
+    const std::vector<rvlabs::u32> atomic_program{
+        encode_i_raw(256, 0, 0, 1),                  // address
+        encode_i_raw(5, 0, 0, 2),                    // operand
+        encode_atomic_raw(0b00000, 2, 1, 2, 3),      // AMOADD.W x3,x2,(x1)
+        encode_atomic_raw(0b00010, 0, 1, 3, 4),      // LR.D x4,(x1)
+        encode_i_raw(7, 0, 0, 5),                    // replacement
+        encode_atomic_raw(0b00011, 5, 1, 3, 6),      // SC.D x6,x5,(x1)
+        0x00100073U
+    };
+    OoOCore atomic_core(OoOCore::decode_rv64(atomic_program),
+        atomic_memory, atomic_coherence, 0);
+    atomic_core.run(300);
+    atomic_coherence.flush();
+    CHECK(atomic_core.halted());
+    CHECK(atomic_core.read_register(3) == 10);
+    CHECK(atomic_core.read_register(4) == 15);
+    CHECK(atomic_core.read_register(6) == 0);
+    CHECK(atomic_memory.read64(256) == 7);
+    CHECK(atomic_coherence.statistics(0).atomic_operations == 3);
+
+    // An atomic operation on a mispredicted path must never reach the
+    // coherent-memory subsystem or change backing memory.
+    rvlabs::memory::Memory squash_atomic_memory(1024);
+    squash_atomic_memory.write32(256, 13);
+    rvlabs::memory::CoherentMemory squash_atomic_coherence(squash_atomic_memory, 1);
+    const std::vector<rvlabs::u32> squash_atomic_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_raw(99, 0, 0, 2),
+        encode_b_raw(8, 0, 0, 0),                    // BEQ x0,x0,+8
+        encode_atomic_raw(0b00000, 2, 1, 2, 3),      // wrong-path AMOADD.W
+        0x00100073U
+    };
+    OoOCore squash_atomic_core(OoOCore::decode_rv64(squash_atomic_program),
+        squash_atomic_memory, squash_atomic_coherence, 0);
+    squash_atomic_core.run(200);
+    squash_atomic_coherence.flush();
+    CHECK(squash_atomic_memory.read32(256) == 13);
+    CHECK(squash_atomic_coherence.statistics(0).atomic_operations == 0);
+
+    // Exercise the remaining AMO operation selectors, including the
+    // signed/unsigned min/max distinction for 64-bit values.
+    const auto run_amo = [&](int funct5, int funct3, int old_value, int operand) {
+        rvlabs::memory::Memory memory(1024);
+        if (funct3 == 2) memory.write32(256, static_cast<rvlabs::u32>(old_value));
+        else memory.write64(256, static_cast<rvlabs::u64>(static_cast<rvlabs::i64>(old_value)));
+        rvlabs::memory::CoherentMemory coherent(memory, 1);
+        const std::vector<rvlabs::u32> program{
+            encode_i_raw(256, 0, 0, 1),
+            encode_i_raw(operand, 0, 0, 2),
+            encode_atomic_raw(funct5, 2, 1, funct3, 3),
+            0x00100073U
+        };
+        OoOCore core(OoOCore::decode_rv64(program), memory, coherent, 0);
+        core.run(200);
+        coherent.flush();
+        return std::pair<rvlabs::u64, rvlabs::u64>{
+            core.read_register(3), funct3 == 2 ? memory.read32(256) : memory.read64(256)};
+    };
+    const auto amo_swap = run_amo(0b00001, 2, 18, 52);
+    CHECK(amo_swap.first == 18 && amo_swap.second == 52);
+    const auto amo_xor = run_amo(0b00100, 2, 18, 52);
+    CHECK(amo_xor.first == 18 && amo_xor.second == (18U ^ 52U));
+    const auto amo_or = run_amo(0b01000, 2, 18, 52);
+    CHECK(amo_or.first == 18 && amo_or.second == (18U | 52U));
+    const auto amo_and = run_amo(0b01100, 2, 18, 52);
+    CHECK(amo_and.first == 18 && amo_and.second == (18U & 52U));
+    const auto amo_min = run_amo(0b10000, 3, -5, 3);
+    CHECK(amo_min.first == static_cast<rvlabs::u64>(-5));
+    CHECK(amo_min.second == static_cast<rvlabs::u64>(-5));
+    const auto amo_max = run_amo(0b10100, 3, -5, 3);
+    CHECK(amo_max.first == static_cast<rvlabs::u64>(-5) && amo_max.second == 3);
+    const auto amo_minu = run_amo(0b11000, 3, -1, 3);
+    CHECK(amo_minu.first == static_cast<rvlabs::u64>(-1) && amo_minu.second == 3);
+    const auto amo_maxu = run_amo(0b11100, 3, 3, -1);
+    CHECK(amo_maxu.first == 3 && amo_maxu.second == static_cast<rvlabs::u64>(-1));
+
+    // LR.W/SC.W use the 32-bit reservation width and return sign-extended
+    // loaded data plus the architectural SC success code.
+    rvlabs::memory::Memory atomic_word_memory(1024);
+    atomic_word_memory.write32(256, 42);
+    rvlabs::memory::CoherentMemory atomic_word_coherence(atomic_word_memory, 1);
+    const std::vector<rvlabs::u32> atomic_word_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_atomic_raw(0b00010, 0, 1, 2, 3),      // LR.W x3,(x1)
+        encode_i_raw(77, 0, 0, 2),
+        encode_atomic_raw(0b00011, 2, 1, 2, 4),      // SC.W x4,x2,(x1)
+        0x00100073U
+    };
+    OoOCore atomic_word_core(OoOCore::decode_rv64(atomic_word_program),
+        atomic_word_memory, atomic_word_coherence, 0);
+    atomic_word_core.run(200);
+    atomic_word_coherence.flush();
+    CHECK(atomic_word_core.read_register(3) == 42);
+    CHECK(atomic_word_core.read_register(4) == 0);
+    CHECK(atomic_word_memory.read32(256) == 77);
 
     bool rejected_configuration = false;
     try {

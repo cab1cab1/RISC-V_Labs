@@ -25,11 +25,29 @@ PipelineCPU::PipelineCPU(memory::Memory& memory) : memory_(memory) { reset(); }
 PipelineCPU::PipelineCPU(memory::Memory& memory, memory::Cache& data_cache)
     : memory_(memory), data_cache_(&data_cache) { reset(); }
 
+PipelineCPU::PipelineCPU(memory::Memory& memory, memory::CacheHierarchy& hierarchy, std::size_t core_id)
+    : memory_(memory), data_hierarchy_(&hierarchy), core_id_(core_id) {
+    if (core_id >= hierarchy.core_count())
+        throw std::out_of_range("Cache hierarchy core index out of range");
+    reset();
+}
+
 PipelineCPU::PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id)
     : memory_(memory), coherent_(&coherent), core_id_(core_id) {
     if (core_id >= coherent.core_count())
         throw std::out_of_range("Coherent-memory core index out of range");
     reset();
+}
+
+void PipelineCPU::set_entry_point(address_t pc) {
+    if (stats_.cycles != 0 || if_id_.valid || id_ex_.valid || ex_mem_.valid ||
+        mem_wb_.valid || pending_mem_wb_.valid)
+        throw Error(ErrorCode::IllegalOperation, "Pipeline entry point must be set before execution");
+    if ((pc & 1U) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Pipeline entry point must be halfword aligned");
+    fetch_pc_ = pc;
+    halted_ = false;
+    stop_fetch_ = false;
 }
 
 void PipelineCPU::reset() {
@@ -57,6 +75,10 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
+    case Opcode::FcvtSD: case Opcode::FcvtDS:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
@@ -76,6 +98,9 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
     case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
+    case Opcode::FmvWX: case Opcode::FmvDX:
+    case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+    case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
@@ -90,6 +115,7 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FmvWX: case Opcode::FmvDX:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
@@ -132,6 +158,9 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
@@ -157,6 +186,55 @@ void PipelineCPU::write_fp_register(u8 index, u64 value) {
     fp_registers_[index] = value;
 }
 
+memory::CacheRead<u8> PipelineCPU::read_data8(address_t address) {
+    if (data_hierarchy_) return data_hierarchy_->read8(core_id_, address);
+    if (data_cache_) return data_cache_->read8(address);
+    if (coherent_) return {coherent_->read8(core_id_, address), 1};
+    return {memory_.read8(address), 1};
+}
+memory::CacheRead<u16> PipelineCPU::read_data16(address_t address) {
+    if (data_hierarchy_) return data_hierarchy_->read16(core_id_, address);
+    if (data_cache_) return data_cache_->read16(address);
+    if (coherent_) return {coherent_->read16(core_id_, address), 1};
+    return {memory_.read16(address), 1};
+}
+memory::CacheRead<u32> PipelineCPU::read_data32(address_t address) {
+    if (data_hierarchy_) return data_hierarchy_->read32(core_id_, address);
+    if (data_cache_) return data_cache_->read32(address);
+    if (coherent_) return {coherent_->read32(core_id_, address), 1};
+    return {memory_.read32(address), 1};
+}
+memory::CacheRead<u64> PipelineCPU::read_data64(address_t address) {
+    if (data_hierarchy_) return data_hierarchy_->read64(core_id_, address);
+    if (data_cache_) return data_cache_->read64(address);
+    if (coherent_) return {coherent_->read64(core_id_, address), 1};
+    return {memory_.read64(address), 1};
+}
+cycle_t PipelineCPU::write_data8(address_t address, u8 value) {
+    if (data_hierarchy_) return data_hierarchy_->write8(core_id_, address, value);
+    if (data_cache_) return data_cache_->write8(address, value);
+    if (coherent_) { coherent_->write8(core_id_, address, value); return 1; }
+    memory_.write8(address, value); return 1;
+}
+cycle_t PipelineCPU::write_data16(address_t address, u16 value) {
+    if (data_hierarchy_) return data_hierarchy_->write16(core_id_, address, value);
+    if (data_cache_) return data_cache_->write16(address, value);
+    if (coherent_) { coherent_->write16(core_id_, address, value); return 1; }
+    memory_.write16(address, value); return 1;
+}
+cycle_t PipelineCPU::write_data32(address_t address, u32 value) {
+    if (data_hierarchy_) return data_hierarchy_->write32(core_id_, address, value);
+    if (data_cache_) return data_cache_->write32(address, value);
+    if (coherent_) { coherent_->write32(core_id_, address, value); return 1; }
+    memory_.write32(address, value); return 1;
+}
+cycle_t PipelineCPU::write_data64(address_t address, u64 value) {
+    if (data_hierarchy_) return data_hierarchy_->write64(core_id_, address, value);
+    if (data_cache_) return data_cache_->write64(address, value);
+    if (coherent_) { coherent_->write64(core_id_, address, value); return 1; }
+    memory_.write64(address, value); return 1;
+}
+
 u64 PipelineCPU::writeback_value(const Latch& latch) const {
     return latch.result;
 }
@@ -169,7 +247,10 @@ bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
     case Opcode::FsgnjxS:
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
-    case Opcode::FsgnjxD: return true;
+    case Opcode::FsgnjxD: case Opcode::FmvWX: case Opcode::FmvDX:
+    case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+    case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU:
+    case Opcode::FcvtSD: case Opcode::FcvtDS: return true;
     default: return false;
     }
 }
@@ -181,6 +262,10 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
+    case Opcode::FcvtSD: case Opcode::FcvtDS:
         return true;
     default: return false;
     }
@@ -216,6 +301,8 @@ void PipelineCPU::tick() {
         }
         if (mem_wb_.writes_fp) fp_registers_[mem_wb_.instruction.rd] = mem_wb_.result;
         else if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
+        if (mem_wb_.fp_flags != 0)
+            csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | mem_wb_.fp_flags);
         if (mem_wb_.halt) halted_ = true;
         ++stats_.retired;
     }
@@ -260,79 +347,89 @@ void PipelineCPU::tick() {
         cycle_t access_latency = 1;
         try {
         switch (ex_mem_.instruction.opcode) {
-        case Opcode::Lb:
-            if (data_cache_) { const auto r = data_cache_->read8(address); next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(r.value))); access_latency = r.latency; }
-            else next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(address))));
+        case Opcode::Lb: {
+            const auto r = read_data8(address);
+            next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(r.value)));
+            access_latency = r.latency;
             break;
-        case Opcode::Lh:
+        }
+        case Opcode::Lh: {
             ensure_alignment(2);
-            if (data_cache_) { const auto r = data_cache_->read16(address); next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(r.value))); access_latency = r.latency; }
-            else next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(address))));
+            const auto r = read_data16(address);
+            next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(r.value)));
+            access_latency = r.latency;
             break;
-        case Opcode::Lw:
+        }
+        case Opcode::Lw: {
             ensure_alignment(4);
-            if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = signed_word(r.value); access_latency = r.latency; }
-            else next_mem_wb.result = signed_word(memory_.read32(address));
+            const auto r = read_data32(address);
+            next_mem_wb.result = signed_word(r.value);
+            access_latency = r.latency;
             break;
-        case Opcode::Ld:
+        }
+        case Opcode::Ld: {
             ensure_alignment(8);
-            if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
-            else next_mem_wb.result = memory_.read64(address);
+            const auto r = read_data64(address);
+            next_mem_wb.result = r.value;
+            access_latency = r.latency;
             break;
-        case Opcode::Flw:
+        }
+        case Opcode::Flw: {
             ensure_alignment(4);
-            if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = FPU::box_single(r.value); access_latency = r.latency; }
-            else next_mem_wb.result = FPU::box_single(coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address));
+            const auto r = read_data32(address);
+            next_mem_wb.result = FPU::box_single(r.value);
+            access_latency = r.latency;
             break;
-        case Opcode::Fld:
+        }
+        case Opcode::Fld: {
             ensure_alignment(8);
-            if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
-            else next_mem_wb.result = coherent_ ? coherent_->read64(core_id_, address) : memory_.read64(address);
+            const auto r = read_data64(address);
+            next_mem_wb.result = r.value;
+            access_latency = r.latency;
             break;
+        }
         case Opcode::Fsw:
             ensure_alignment(4);
-            if (data_cache_) access_latency = data_cache_->write32(address, static_cast<u32>(ex_mem_.store_value));
-            else if (coherent_) coherent_->write32(core_id_, address, static_cast<u32>(ex_mem_.store_value));
-            else memory_.write32(address, static_cast<u32>(ex_mem_.store_value));
+            access_latency = write_data32(address, static_cast<u32>(ex_mem_.store_value));
             break;
         case Opcode::Fsd:
             ensure_alignment(8);
-            if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
-            else if (coherent_) coherent_->write64(core_id_, address, ex_mem_.store_value);
-            else memory_.write64(address, ex_mem_.store_value);
+            access_latency = write_data64(address, ex_mem_.store_value);
             break;
-        case Opcode::Lbu:
-            if (data_cache_) { const auto r = data_cache_->read8(address); next_mem_wb.result = r.value; access_latency = r.latency; }
-            else next_mem_wb.result = memory_.read8(address);
+        case Opcode::Lbu: {
+            const auto r = read_data8(address);
+            next_mem_wb.result = r.value;
+            access_latency = r.latency;
             break;
-        case Opcode::Lhu:
+        }
+        case Opcode::Lhu: {
             ensure_alignment(2);
-            if (data_cache_) { const auto r = data_cache_->read16(address); next_mem_wb.result = r.value; access_latency = r.latency; }
-            else next_mem_wb.result = memory_.read16(address);
+            const auto r = read_data16(address);
+            next_mem_wb.result = r.value;
+            access_latency = r.latency;
             break;
-        case Opcode::Lwu:
+        }
+        case Opcode::Lwu: {
             ensure_alignment(4);
-            if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = r.value; access_latency = r.latency; }
-            else next_mem_wb.result = memory_.read32(address);
+            const auto r = read_data32(address);
+            next_mem_wb.result = r.value;
+            access_latency = r.latency;
             break;
+        }
         case Opcode::Sb:
-            if (data_cache_) access_latency = data_cache_->write8(address, static_cast<u8>(ex_mem_.store_value));
-            else memory_.write8(address, static_cast<u8>(ex_mem_.store_value));
+            access_latency = write_data8(address, static_cast<u8>(ex_mem_.store_value));
             break;
         case Opcode::Sh:
             ensure_alignment(2);
-            if (data_cache_) access_latency = data_cache_->write16(address, static_cast<u16>(ex_mem_.store_value));
-            else memory_.write16(address, static_cast<u16>(ex_mem_.store_value));
+            access_latency = write_data16(address, static_cast<u16>(ex_mem_.store_value));
             break;
         case Opcode::Sw:
             ensure_alignment(4);
-            if (data_cache_) access_latency = data_cache_->write32(address, static_cast<u32>(ex_mem_.store_value));
-            else memory_.write32(address, static_cast<u32>(ex_mem_.store_value));
+            access_latency = write_data32(address, static_cast<u32>(ex_mem_.store_value));
             break;
         case Opcode::Sd:
             ensure_alignment(8);
-            if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
-            else memory_.write64(address, ex_mem_.store_value);
+            access_latency = write_data64(address, ex_mem_.store_value);
             break;
         case Opcode::Atomic: {
             if (!coherent_) throw DecodeError("RV64A pipeline execution requires coherent memory");
@@ -399,7 +496,7 @@ void PipelineCPU::tick() {
                 ex_mem_.pc, address,
                 is_load(ex_mem_.instruction.opcode) ? next_mem_wb.result : ex_mem_.store_value});
         }
-        if (!trap_in_mem && data_cache_ && access_latency > 1) {
+        if (!trap_in_mem && (data_cache_ || data_hierarchy_) && access_latency > 1) {
             pending_mem_wb_ = next_mem_wb;
             memory_wait_cycles_ = access_latency - 1;
             mem_wb_ = {};
@@ -491,6 +588,72 @@ void PipelineCPU::tick() {
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = store_value;
             break;
+        case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+        case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD: {
+            const bool single = id_ex_.instruction.opcode == Opcode::FcvtWS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtLS ||
+                id_ex_.instruction.opcode == Opcode::FcvtLUS;
+            const bool unsigned_result = id_ex_.instruction.opcode == Opcode::FcvtWUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtLUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUD ||
+                id_ex_.instruction.opcode == Opcode::FcvtLUD;
+            const unsigned width = (id_ex_.instruction.opcode == Opcode::FcvtWS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWD ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUD) ? 32U : 64U;
+            const FpResult converted = FPU::to_integer(id_ex_.fp_lhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+        case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU: {
+            const bool single = id_ex_.instruction.opcode == Opcode::FcvtSW ||
+                id_ex_.instruction.opcode == Opcode::FcvtSWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtSL ||
+                id_ex_.instruction.opcode == Opcode::FcvtSLU;
+            const bool unsigned_source = id_ex_.instruction.opcode == Opcode::FcvtSWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtSLU ||
+                id_ex_.instruction.opcode == Opcode::FcvtDWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtDLU;
+            const unsigned width = (id_ex_.instruction.opcode == Opcode::FcvtSW ||
+                id_ex_.instruction.opcode == Opcode::FcvtSWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtDW ||
+                id_ex_.instruction.opcode == Opcode::FcvtDWU) ? 32U : 64U;
+            const FpResult converted = FPU::from_integer(lhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FcvtSD: case Opcode::FcvtDS: {
+            const FpResult converted = FPU::convert_format(id_ex_.fp_lhs,
+                id_ex_.instruction.opcode == Opcode::FcvtSD ? FpFormat::Binary64 : FpFormat::Binary32,
+                id_ex_.instruction.opcode == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FclassS:
+            result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary32);
+            break;
+        case Opcode::FclassD:
+            result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary64);
+            break;
+        case Opcode::FmvXW:
+            result = signed_word(static_cast<u32>(id_ex_.fp_lhs));
+            break;
+        case Opcode::FmvXD:
+            result = id_ex_.fp_lhs;
+            break;
+        case Opcode::FmvWX:
+            result = FPU::box_single(static_cast<u32>(lhs));
+            break;
+        case Opcode::FmvDX:
+            result = lhs;
+            break;
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
             const u16 csr = static_cast<u16>(id_ex_.instruction.raw >> 20U);
@@ -560,8 +723,11 @@ void PipelineCPU::tick() {
                 op == Opcode::FmulS || op == Opcode::FdivS || op == Opcode::FminS ||
                 op == Opcode::FmaxS || op == Opcode::FsgnjS || op == Opcode::FsgnjnS ||
                 op == Opcode::FsgnjxS || op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS;
-            result = FPU::execute(fp_op, id_ex_.fp_lhs, id_ex_.fp_rhs,
+            const FpResult fp_result = FPU::execute_with_flags(fp_op,
+                id_ex_.fp_lhs, id_ex_.fp_rhs,
                 single ? FpFormat::Binary32 : FpFormat::Binary64);
+            result = fp_result.value;
+            next_ex_mem.fp_flags = fp_result.flags;
             break;
         }
         case Opcode::Fence: break;
