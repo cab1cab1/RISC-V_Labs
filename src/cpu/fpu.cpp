@@ -96,6 +96,7 @@ u64 sign_extend_32(u32 value) noexcept {
 FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
     std::fenv_t previous_environment{};
     (void)std::fegetenv(&previous_environment);
+    (void)std::fesetround(FE_TONEAREST);
     (void)std::feclearexcept(FE_ALL_EXCEPT);
     u64 value = 0;
     bool signaling_nan = false;
@@ -237,6 +238,7 @@ FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, uns
     }
     std::fenv_t environment{};
     (void)std::fegetenv(&environment);
+    (void)std::fesetround(FE_TONEAREST);
     (void)std::feclearexcept(FE_ALL_EXCEPT);
     u64 result = 0;
     if (format == FpFormat::Binary32) {
@@ -267,6 +269,7 @@ FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination) {
     const double input = std::bit_cast<double>(value);
     std::fenv_t environment{};
     (void)std::fegetenv(&environment);
+    (void)std::fesetround(FE_TONEAREST);
     (void)std::feclearexcept(FE_ALL_EXCEPT);
     volatile float converted = static_cast<float>(input);
     const u64 result = box_single(std::bit_cast<u32>(static_cast<float>(converted)));
