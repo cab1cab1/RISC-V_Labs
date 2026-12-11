@@ -63,15 +63,28 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Sub:
             out.opcode = OoOpcode::Sub;
             break;
-        case Opcode::Mul:
-            out.opcode = OoOpcode::Mul;
-            break;
-        case Opcode::Div:
-            out.opcode = OoOpcode::Div;
-            break;
-        case Opcode::Divu:
-            out.opcode = OoOpcode::DivUnsigned;
-            break;
+        case Opcode::Mul: out.opcode = OoOpcode::Mul; break;
+        case Opcode::Mulh: out.opcode = OoOpcode::MulHigh; break;
+        case Opcode::Mulhsu: out.opcode = OoOpcode::MulHighSignedUnsigned; break;
+        case Opcode::Mulhu: out.opcode = OoOpcode::MulHighUnsigned; break;
+        case Opcode::Div: out.opcode = OoOpcode::Div; break;
+        case Opcode::Divu: out.opcode = OoOpcode::DivUnsigned; break;
+        case Opcode::Rem: out.opcode = OoOpcode::Remainder; break;
+        case Opcode::Remu: out.opcode = OoOpcode::RemainderUnsigned; break;
+        case Opcode::Addw: out.opcode = OoOpcode::AddWord; break;
+        case Opcode::Subw: out.opcode = OoOpcode::SubWord; break;
+        case Opcode::Mulw: out.opcode = OoOpcode::MultiplyWord; break;
+        case Opcode::Divw: out.opcode = OoOpcode::DivideWord; break;
+        case Opcode::Divuw: out.opcode = OoOpcode::DivideWordUnsigned; break;
+        case Opcode::Remw: out.opcode = OoOpcode::RemainderWord; break;
+        case Opcode::Remuw: out.opcode = OoOpcode::RemainderWordUnsigned; break;
+        case Opcode::Sllw: out.opcode = OoOpcode::ShiftLeftWord; break;
+        case Opcode::Srlw: out.opcode = OoOpcode::ShiftRightLogicalWord; break;
+        case Opcode::Sraw: out.opcode = OoOpcode::ShiftRightArithmeticWord; break;
+        case Opcode::Addiw: out.opcode = OoOpcode::AddImmediateWord; break;
+        case Opcode::Slliw: out.opcode = OoOpcode::ShiftLeftImmediateWord; break;
+        case Opcode::Srliw: out.opcode = OoOpcode::ShiftRightLogicalImmediateWord; break;
+        case Opcode::Sraiw: out.opcode = OoOpcode::ShiftRightArithmeticImmediateWord; break;
         case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
         case Opcode::Bltu: case Opcode::Bgeu: {
             const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
@@ -194,8 +207,14 @@ u64 OoOCore::read_register(u8 index) const {
 }
 
 cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
-    if (opcode == OoOpcode::Mul) return config_.multiply_latency;
-    if (opcode == OoOpcode::Div || opcode == OoOpcode::DivUnsigned) return config_.divide_latency;
+    if (opcode == OoOpcode::Mul || opcode == OoOpcode::MulHigh ||
+        opcode == OoOpcode::MulHighSignedUnsigned || opcode == OoOpcode::MulHighUnsigned ||
+        opcode == OoOpcode::MultiplyWord) return config_.multiply_latency;
+    if (opcode == OoOpcode::Div || opcode == OoOpcode::DivUnsigned ||
+        opcode == OoOpcode::Remainder || opcode == OoOpcode::RemainderUnsigned ||
+        opcode == OoOpcode::DivideWord || opcode == OoOpcode::DivideWordUnsigned ||
+        opcode == OoOpcode::RemainderWord || opcode == OoOpcode::RemainderWordUnsigned)
+        return config_.divide_latency;
     return 1;
 }
 
@@ -264,6 +283,10 @@ void OoOCore::dispatch() {
                 instruction.opcode != OoOpcode::ShiftRightArithmeticImmediate &&
                 instruction.opcode != OoOpcode::SetLessThanImmediate &&
                 instruction.opcode != OoOpcode::SetLessThanUnsignedImmediate &&
+                instruction.opcode != OoOpcode::AddImmediateWord &&
+                instruction.opcode != OoOpcode::ShiftLeftImmediateWord &&
+                instruction.opcode != OoOpcode::ShiftRightLogicalImmediateWord &&
+                instruction.opcode != OoOpcode::ShiftRightArithmeticImmediateWord &&
                 instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Jump &&
                 instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
                 instruction.opcode != OoOpcode::JumpRegisterAndLink && instruction.opcode != OoOpcode::Fence) {
@@ -445,10 +468,26 @@ void OoOCore::commit_store(const ReorderEntry& entry) {
 }
 
 u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
+    const auto sign_extend_word = [](u32 value) -> u64 {
+        return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
+    };
+    const auto high_unsigned = [](u64 a, u64 b) -> u64 {
+        const u64 a0 = static_cast<u32>(a), a1 = a >> 32U;
+        const u64 b0 = static_cast<u32>(b), b1 = b >> 32U;
+        const u64 p0 = a0 * b0, p1 = a0 * b1, p2 = a1 * b0, p3 = a1 * b1;
+        const u64 carry = (p0 >> 32U) + static_cast<u32>(p1) + static_cast<u32>(p2);
+        return p3 + (p1 >> 32U) + (p2 >> 32U) + (carry >> 32U);
+    };
     switch (opcode) {
     case OoOpcode::Add: return lhs + rhs;
     case OoOpcode::Sub: return lhs - rhs;
     case OoOpcode::Mul: return lhs * rhs;
+    case OoOpcode::MulHighUnsigned: return high_unsigned(lhs, rhs);
+    case OoOpcode::MulHigh: return high_unsigned(lhs, rhs) -
+        ((lhs >> 63U) ? rhs : 0U) - ((rhs >> 63U) ? lhs : 0U);
+    case OoOpcode::MulHighSignedUnsigned: return high_unsigned(lhs, rhs) -
+        ((lhs >> 63U) ? rhs : 0U);
+    case OoOpcode::MultiplyWord: return sign_extend_word(static_cast<u32>(lhs * rhs));
     case OoOpcode::DivUnsigned:
         return rhs == 0 ? std::numeric_limits<u64>::max() : lhs / rhs;
     case OoOpcode::Div: {
@@ -459,6 +498,48 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
             return lhs; // RISC-V signed division overflow result.
         return std::bit_cast<u64>(signed_lhs / signed_rhs);
     }
+    case OoOpcode::RemainderUnsigned: return rhs == 0 ? lhs : lhs % rhs;
+    case OoOpcode::Remainder: {
+        const auto a = std::bit_cast<std::int64_t>(lhs);
+        const auto b = std::bit_cast<std::int64_t>(rhs);
+        if (b == 0) return lhs;
+        if (a == std::numeric_limits<std::int64_t>::min() && b == -1) return 0;
+        return std::bit_cast<u64>(a % b);
+    }
+    case OoOpcode::AddWord: return sign_extend_word(static_cast<u32>(lhs + rhs));
+    case OoOpcode::SubWord: return sign_extend_word(static_cast<u32>(lhs - rhs));
+    case OoOpcode::ShiftLeftWord: return sign_extend_word(static_cast<u32>(lhs) << (rhs & 31U));
+    case OoOpcode::ShiftRightLogicalWord: return sign_extend_word(static_cast<u32>(lhs) >> (rhs & 31U));
+    case OoOpcode::ShiftRightArithmeticWord:
+        return sign_extend_word(static_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (rhs & 31U)));
+    case OoOpcode::DivideWord: {
+        const auto a = std::bit_cast<std::int32_t>(static_cast<u32>(lhs));
+        const auto b = std::bit_cast<std::int32_t>(static_cast<u32>(rhs));
+        if (b == 0) return sign_extend_word(~u32{0});
+        if (a == std::numeric_limits<std::int32_t>::min() && b == -1)
+            return sign_extend_word(static_cast<u32>(a));
+        return sign_extend_word(static_cast<u32>(a / b));
+    }
+    case OoOpcode::DivideWordUnsigned: {
+        const u32 a = static_cast<u32>(lhs), b = static_cast<u32>(rhs);
+        return sign_extend_word(b == 0 ? ~u32{0} : a / b);
+    }
+    case OoOpcode::RemainderWord: {
+        const auto a = std::bit_cast<std::int32_t>(static_cast<u32>(lhs));
+        const auto b = std::bit_cast<std::int32_t>(static_cast<u32>(rhs));
+        if (b == 0) return sign_extend_word(static_cast<u32>(a));
+        if (a == std::numeric_limits<std::int32_t>::min() && b == -1) return 0;
+        return sign_extend_word(static_cast<u32>(a % b));
+    }
+    case OoOpcode::RemainderWordUnsigned: {
+        const u32 a = static_cast<u32>(lhs), b = static_cast<u32>(rhs);
+        return sign_extend_word(b == 0 ? a : a % b);
+    }
+    case OoOpcode::AddImmediateWord: return sign_extend_word(static_cast<u32>(lhs + static_cast<u64>(immediate)));
+    case OoOpcode::ShiftLeftImmediateWord: return sign_extend_word(static_cast<u32>(lhs) << (static_cast<u64>(immediate) & 31U));
+    case OoOpcode::ShiftRightLogicalImmediateWord: return sign_extend_word(static_cast<u32>(lhs) >> (static_cast<u64>(immediate) & 31U));
+    case OoOpcode::ShiftRightArithmeticImmediateWord:
+        return sign_extend_word(static_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (static_cast<u64>(immediate) & 31U)));
     case OoOpcode::AddImmediate: return lhs + static_cast<u64>(immediate);
     case OoOpcode::AndImmediate: return lhs & static_cast<u64>(immediate);
     case OoOpcode::OrImmediate: return lhs | static_cast<u64>(immediate);
