@@ -8,7 +8,7 @@ simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
 > **Development status:** Working experimental CPU and GPU simulator foundations.
-> The CPU includes an RV64I integer subset, functional interpreter, five-stage
+> The CPU includes an RV64I integer subset plus RV64M multiply/divide operations, functional interpreter, five-stage
 > in-order pipeline, branch prediction, optional data-cache stalls, machine CSR
 > operations, and synchronous traps for implemented fault classes. The GPU includes
 > per-warp scheduling, nested SIMT divergence/reconvergence, integer operations,
@@ -167,6 +167,8 @@ with the generated platform packages attached.
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
+- [x] RV64M integer multiply/divide extension in interpreter and five-stage pipeline
+- [ ] RV64A atomics, RV64F/D floating point, RV64C compressed, RVV vector extensions
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
 - [ ] Performance visualization
