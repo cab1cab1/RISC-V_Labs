@@ -3,6 +3,7 @@
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/branch_predictor.hpp"
+#include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/gpu/gpu.hpp"
 #include "rvlabs/gpu/instruction.hpp"
@@ -153,6 +154,31 @@ int main() {
     predictor.reset();
     CHECK(predictor.statistics().predictions == 0);
     check_error([&] { cpu::BranchPredictor invalid({cpu::PredictorKind::Bimodal, 12}); });
+
+    // Machine CSR state, trap entry/return, and vectored interrupt addresses.
+    cpu::CSRFile csrs;
+    csrs.write(cpu::CSRFile::MTVEC, 0x100);
+    csrs.write(cpu::CSRFile::MSTATUS, u64{1} << 3U);
+    const address_t trap_handler = csrs.enter_trap(
+        cpu::TrapCause::IllegalInstruction, 0x24, 0xFFFFFFFFU);
+    CHECK(trap_handler == 0x100);
+    CHECK(csrs.read(cpu::CSRFile::MEPC) == 0x24);
+    CHECK(csrs.read(cpu::CSRFile::MCAUSE) == 2);
+    CHECK(csrs.read(cpu::CSRFile::MTVAL) == 0xFFFFFFFFU);
+    CHECK((csrs.read(cpu::CSRFile::MSTATUS) & (u64{1} << 3U)) == 0);
+    CHECK((csrs.read(cpu::CSRFile::MSTATUS) & (u64{1} << 7U)) != 0);
+    CHECK(csrs.return_from_trap() == 0x24);
+    CHECK((csrs.read(cpu::CSRFile::MSTATUS) & (u64{1} << 3U)) != 0);
+    csrs.write(cpu::CSRFile::MEPC, 0x27);
+    CHECK(csrs.read(cpu::CSRFile::MEPC) == 0x24);
+    csrs.write(cpu::CSRFile::MTVEC, 0x201);
+    CHECK(csrs.enter_interrupt(7, 0x40) == 0x21C);
+    CHECK((csrs.read(cpu::CSRFile::MCAUSE) >> 63U) == 1);
+    csrs.set_counters(123, 45);
+    CHECK(csrs.read(cpu::CSRFile::CYCLE) == 123);
+    CHECK(csrs.read(cpu::CSRFile::INSTRET) == 45);
+    check_error([&] { csrs.write(cpu::CSRFile::MISA, 0); });
+    check_error([&] { csrs.write(cpu::CSRFile::MTVEC, 0x102); });
 
     // Execute a small program: x1=7, x2=35, x3=42, then EBREAK.
     memory::Memory program(64);
