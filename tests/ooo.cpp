@@ -319,6 +319,30 @@ int main() {
     CHECK(fp_move_core.read_fp_register(3) == 0x4002000000000000ULL);
     CHECK(fp_move_core.read_fp_register(2) == FPU::box_single(0x3F800000U));
 
+    // OoO FP conversions preserve typed destinations and commit NX at retirement.
+    rvlabs::memory::Memory fp_convert_memory(512);
+    fp_convert_memory.write32(256, 0x3FE00000U);
+    fp_convert_memory.write64(264, 0x3FFC000000000000ULL);
+    const std::vector<rvlabs::u32> fp_convert_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_fp_raw(0x60, 0, 1, 0, 5),
+        encode_fp_raw(0x60, 1, 1, 0, 6),
+        encode_fp_raw(0x68, 0, 5, 0, 2),
+        encode_i_opcode(8, 1, 3, 3, 0x07),
+        encode_fp_raw(0x20, 1, 3, 0, 4),
+        encode_fp_raw(0x21, 0, 4, 0, 5),
+        0x00100073U
+    };
+    OoOCore fp_convert_core(OoOCore::decode_rv64(fp_convert_program), fp_convert_memory);
+    fp_convert_core.run(500);
+    CHECK(fp_convert_core.read_register(5) == 2U);
+    CHECK(fp_convert_core.read_register(6) == 2U);
+    CHECK(fp_convert_core.read_fp_register(2) == FPU::box_single(0x40000000U));
+    CHECK(fp_convert_core.read_fp_register(4) == FPU::box_single(0x3FE00000U));
+    CHECK(fp_convert_core.read_fp_register(5) == 0x3FFC000000000000ULL);
+    CHECK((fp_convert_core.csrs().read(CSRFile::FFLAGS) & 1U) != 0);
+
     const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
         return (static_cast<rvlabs::u32>(csr) << 20U) |
             (static_cast<rvlabs::u32>(rs1_or_zimm) << 15U) |
