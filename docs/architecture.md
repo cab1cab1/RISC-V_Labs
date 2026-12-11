@@ -120,10 +120,19 @@ are observed together, the oldest branch has priority. Physical
 registers are deferred from reuse while waiting reservation-station operands
 still reference them.
 
-The OoO core consumes an explicit micro-op program or a decoded RV64 instruction
-subset. JAL/JALR link destinations are retained across branch recovery. It does
-not yet connect to `PipelineCPU`; precise exceptions, interrupts, and independent
-functional-unit contention remain unimplemented. It is an experimental scheduler, not a complete OoO RV64 CPU.
+The OoO core consumes an explicit micro-op program or a decoded RV64I/RV64M
+integer subset, including LUI/AUIPC, immediate and register ALU operations,
+word operations, conditional branches, JAL/JALR, loads, stores, and FENCE.
+JAL/JALR link destinations are retained across branch recovery. RV64A LR.W,
+LR.D, SC.W, SC.D, and the AMO.W/AMO.D operation family are also decoded.
+Atomic instructions require the coherent-memory constructor and are serialized
+at the ROB head; their memory effects occur only at retirement, so speculative
+wrong-path atomics cannot update memory. This gives aq/rl stronger ordering
+than requested, not a full RVWMO implementation. The OoO core still does not
+connect to `PipelineCPU`; CSR/trap-vector execution, interrupts, floating-point
+register renaming/execution, compressed-instruction fetch, and independent
+functional-unit contention remain unimplemented. It is an experimental
+scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
@@ -185,9 +194,11 @@ make CPU or GPU execution cycle-accurate.
 The following items are intentionally tracked separately from the existing
 experimental foundations:
 
-1. The OoO engine now accepts a decoded RV64 integer subset, including arithmetic,
-   comparisons, branches, loads, stores, and FENCE. Full RV64I/RV64M coverage, precise
-   architectural traps, and all RV64M operations remain outstanding.
+1. The OoO engine accepts a decoded RV64I/RV64M integer subset, including
+   arithmetic, comparisons, branches, loads, stores, and FENCE. RV64A LR/SC
+   and AMO.W/AMO.D are integrated through serialized coherent-memory retirement.
+   CSR/trap-vector execution, interrupts, floating-point execution, compressed
+   fetch, and remaining ISA corner cases remain outstanding.
 2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
    stores to younger loads, blocks unresolved older stores and partial-overlap
    hazards conservatively, and commits stores in ROB order. It is not a complete
