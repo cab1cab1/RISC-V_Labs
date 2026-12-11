@@ -28,11 +28,15 @@ mapped, set-associative, and fully-associative organizations; LRU, FIFO, and
 deterministic pseudo-random replacement; explicit hit/miss latency; and a
 write-through, no-write-allocate write policy. Access results report modeled
 latency and statistics track requests, line hits/misses, and evictions. The
-cache is integrated as an optional CPU data cache. The five-stage pipeline
-freezes younger stages for the remaining modeled hit/miss latency and resumes
-with the completed memory operation. Instruction fetch remains uncached. This original cache wrapper has no
-multi-level hierarchy or write-back policy; the separate `CoherentMemory`
-substrate below models private write-back caches and coherence independently.
+five-stage pipeline can use this cache as an optional data path and freezes
+younger stages for the remaining modeled latency. `CacheHierarchy` adds private
+per-core L1 caches, a shared L2, explicit backing-memory latency, and peer-L1
+invalidation on writes. Its latency reports distinguish L1 hits/misses, L2
+hits/misses, and backing-memory accesses. The pipeline can execute data loads
+and stores through a selected hierarchy core ID. Instruction fetch remains
+uncached. These are blocking write-through models; non-blocking MSHRs and
+write-back hierarchy behavior remain future work. `CoherentMemory` separately
+models private write-back caches and LR/SC/AMO coherence.
 
 ### CPU
 
@@ -261,8 +265,8 @@ experimental foundations:
 
 1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
 2. Extend floating-point conversions, rounding modes, accrued flags, and fused operations.
-3. Add a multi-level cache hierarchy, non-blocking miss handling, memory ordering,
-   and more complete coherence transactions.
+3. Extend the new private-L1/shared-L2 hierarchy to GPU execution, add non-blocking
+   miss handling, memory ordering, and more complete coherence transactions.
 4. Expand GPU timing with cache hierarchy, memory queues, and compute-unit occupancy.
 5. Add profiling, trace analysis/visualization, and representative benchmark workloads.
 
