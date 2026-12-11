@@ -159,7 +159,7 @@ experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
-`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model also exposes serialized 64-bit LR/SC and AMOADD operations. Reservations are tracked per core at an aligned 8-byte granule and invalidated by stores overlapping that granule. These operations provide an atomic-semantics substrate, not full RV64A instruction decoding or concurrent interleaving. The model does not yet schedule multiple CPU pipelines, model simultaneous requests, or model network-on-chip timing.
+`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model also exposes serialized LR/SC and AMO.W/AMO.D operations. Reservations are tracked per core at an aligned 8-byte granule and invalidated by stores overlapping that granule. `MulticoreSystem` runs functional interpreter cores against this substrate. `MulticorePipelineSystem` additionally runs one five-stage `PipelineCPU` per core, ticking cores in deterministic rotating order each global cycle and sharing coherent data memory; it supports instruction-level LR/SC/AMO through the pipeline. The model remains blocking and deterministic: it does not model truly simultaneous requests, a directory network, or network-on-chip timing, and is not a complete RVWMO concurrency simulator.
 
 ### GPU
 
@@ -245,12 +245,14 @@ experimental foundations:
    comparisons are integrated into the functional interpreter and in-order pipeline.
    Conversions, non-RNE rounding modes, accrued exception flags, and remaining F/D
    instruction families remain outstanding; RV64C decompression and variable-length fetch are integrated in the functional interpreter, five-stage pipeline, and OoO front-end for the implemented compressed subset; remaining C encodings and corner cases remain.
-6. A deterministic round-robin multicore functional executor runs interpreter
-   cores against shared coherent memory. It is not a cycle-accurate multicore
-   pipeline or a complete RVWMO concurrency simulator.
-7. GPU timing now supports configurable shared-memory bank counts, bank ports,
-   per-conflict penalties, and a configurable round-robin warp issue width.
-   GPU cache hierarchies, queues, and compute-unit occupancy/resource models remain.
+6. Deterministic multicore execution now supports both functional interpreter
+   cores and five-stage pipelined cores sharing coherent memory. Pipeline cores
+   tick in rotating deterministic order and can execute LR/SC/AMOs. The model
+   remains blocking and does not model simultaneous issue or full RVWMO.
+7. GPU timing supports configurable shared-memory bank counts, bank ports,
+   per-conflict penalties, round-robin warp issue width, and an optional
+   single-level cache-backed memory path with per-warp miss-latency stalls.
+   Multi-level cache hierarchies, queues, and compute-unit occupancy/resource models remain.
 8. JSONL tracing, a named-counter profiler, CPU/GPU trace events, and dependency-
    free CPU/GPU microbenchmarks exist. Trace analysis/visualization and a broad
    representative benchmark suite remain.
@@ -258,13 +260,11 @@ experimental foundations:
 ## Planned implementation sequence
 
 1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
-2. Add interrupt pending/enabled arbitration and automatic interrupt delivery.
-3. Expand GPU correctness coverage and add cache integration, bank-conflict modeling,
-   and more explicit execution-resource timing.
-4. Add multi-level cache hierarchy, memory ordering, and coherence.
-5. Add profiling, trace output, and more representative benchmark workloads.
-6. Consider speculative/out-of-order and multicore models after the in-order
-   timing model is well-tested.
+2. Extend floating-point conversions, rounding modes, accrued flags, and fused operations.
+3. Add a multi-level cache hierarchy, non-blocking miss handling, memory ordering,
+   and more complete coherence transactions.
+4. Expand GPU timing with cache hierarchy, memory queues, and compute-unit occupancy.
+5. Add profiling, trace analysis/visualization, and representative benchmark workloads.
 
 ## Timing-model rule
 
