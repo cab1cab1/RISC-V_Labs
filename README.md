@@ -7,11 +7,12 @@ in C++23. It is intended as an experimental environment for instruction-set
 simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
-> **Development status:** Functional CPU/GPU foundations with an initial
-> five-stage in-order CPU pipeline, bimodal branch prediction, optional
-> variable-latency data-cache integration, and a small warp-synchronous SIMT
-> instruction engine. Privilege/trap support, advanced ISA extensions,
-> divergence, out-of-order execution, and multicore coherence remain future work.
+> **Development status:** Functional CPU/GPU foundations with a five-stage
+> in-order CPU pipeline, bimodal branch prediction, variable-latency data-cache
+> stalls, machine CSR instructions, and synchronous trap delivery for the
+> implemented instruction and memory faults. The GPU has a small warp-synchronous
+> SIMT integer engine. Interrupt arbitration, advanced ISA extensions, divergence,
+> out-of-order execution, and multicore coherence remain future work.
 
 ## Architecture goals
 
@@ -122,7 +123,7 @@ with the generated platform packages attached.
 - [x] EX/MEM and MEM/WB forwarding, load-use interlock, and taken-branch flushing
 - [x] Pipeline execution for the implemented RV64I integer instruction set (differential coverage)
 - [x] Machine CSR file, privilege checks, trap entry/return, and vectored interrupt address calculation (standalone subsystem)
-- [x] Integrate machine CSR instructions, ECALL, MRET, and illegal-instruction traps into CPU execution
+- [x] Integrate machine CSR instructions, ECALL, MRET, illegal-instruction, instruction/data access, and alignment traps into interpreter and pipeline
 - [ ] Cycle-accurate component timing
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
