@@ -235,6 +235,7 @@ CPU::CPU(memory::Memory& memory) : memory_(memory) { reset(); }
 
 void CPU::reset() {
     registers_.reset();
+    csrs_.reset();
     pc_ = 0;
     halted_ = false;
     instructions_executed_ = 0;
@@ -294,14 +295,44 @@ void CPU::step() {
     case Opcode::Sllw: result = sext32(static_cast<u32>(a) << (b & 31U)); write_rd = true; break;
     case Opcode::Srlw: result = sext32(static_cast<u32>(a) >> (b & 31U)); write_rd = true; break;
     case Opcode::Sraw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (b & 31U))); write_rd = true; break;
+    case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
+    case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
+        const u16 csr = static_cast<u16>(ins.raw >> 20U);
+        const bool immediate = ins.opcode == Opcode::Csrrwi ||
+            ins.opcode == Opcode::Csrrsi || ins.opcode == Opcode::Csrrci;
+        const u64 source = immediate ? ins.rs1 : a;
+        const u64 old_value = csrs_.read(csr);
+        bool write_csr = true;
+        u64 new_value = source;
+        if (ins.opcode == Opcode::Csrrs || ins.opcode == Opcode::Csrrsi) {
+            new_value = old_value | source;
+            write_csr = source != 0;
+        } else if (ins.opcode == Opcode::Csrrc || ins.opcode == Opcode::Csrrci) {
+            new_value = old_value & ~source;
+            write_csr = source != 0;
+        }
+        if (write_csr) csrs_.write(csr, new_value);
+        result = old_value;
+        write_rd = true;
+        break;
+    }
+    case Opcode::Mret: target = csrs_.return_from_trap(); break;
+    case Opcode::Ecall:
+        target = csrs_.enter_trap(
+            csrs_.privilege() == PrivilegeLevel::User
+                ? TrapCause::EnvironmentCallFromUser
+                : TrapCause::EnvironmentCallFromMachine,
+            pc_, 0);
+        break;
     case Opcode::Fence: break;
-    case Opcode::Ecall: case Opcode::Ebreak: halted_ = true; break;
+    case Opcode::Ebreak: halted_ = true; break;
     case Opcode::Invalid: throw DecodeError("Invalid instruction");
     }
     if (write_rd) registers_.write(ins.rd, result);
     if ((target & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Control transfer target is not 4-byte aligned");
     pc_ = target;
     ++instructions_executed_;
+    csrs_.set_counters(instructions_executed_, instructions_executed_);
 }
 
 void CPU::run(cycle_t max_instructions) {
