@@ -57,12 +57,27 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Ebreak:
             out.opcode = OoOpcode::Halt;
             break;
+        case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
+        case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
+            out.opcode = OoOpcode::Load;
+            out.memory_width = ins.opcode == Opcode::Lb || ins.opcode == Opcode::Lbu ? 1 :
+                ins.opcode == Opcode::Lh || ins.opcode == Opcode::Lhu ? 2 :
+                ins.opcode == Opcode::Ld ? 8 : 4;
+            out.unsigned_load = ins.opcode == Opcode::Lbu || ins.opcode == Opcode::Lhu || ins.opcode == Opcode::Lwu;
+            break;
+        case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+            out.opcode = OoOpcode::Store;
+            out.memory_width = ins.opcode == Opcode::Sb ? 1 : ins.opcode == Opcode::Sh ? 2 :
+                ins.opcode == Opcode::Sw ? 4 : 8;
+            break;
         case Opcode::Fence:
-            out.opcode = OoOpcode::AddImmediate;
+            out.opcode = OoOpcode::Fence;
             out.rd = 0;
             out.rs1 = 0;
-            out.immediate = 0;
+            out.rs2 = 0;
             break;
+        case Opcode::Ecall: case Opcode::Mret:
+            throw Error(ErrorCode::InvalidInstruction, "System instruction is not supported by the OoO core");
         default:
             throw Error(ErrorCode::InvalidInstruction, "Instruction is not implemented by the OoO decoder adapter");
         }
@@ -73,6 +88,9 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
 
 OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
     : program_(std::move(program)), config_(config) {
+    if (std::any_of(program_.begin(), program_.end(), [](const OoInstruction& ins) {
+        return ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store;
+    })) throw Error(ErrorCode::InvalidConfiguration, "Memory instructions require the OoO memory constructor");
     if (config_.physical_registers <= architectural_registers ||
         config_.reorder_buffer_entries == 0 ||
         config_.reservation_station_entries == 0 ||
@@ -84,6 +102,21 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
     reset();
 }
 
+OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoOConfig config)
+    : program_(std::move(program)), config_(config), memory_(&memory) {
+    if (config_.physical_registers <= architectural_registers ||
+        config_.reorder_buffer_entries == 0 || config_.reservation_station_entries == 0 ||
+        config_.dispatch_width == 0 || config_.issue_width == 0 || config_.commit_width == 0 ||
+        config_.multiply_latency == 0 || config_.divide_latency == 0)
+        throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
+    for (const auto& instruction : program_)
+        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
+            instruction.memory_width != 1 && instruction.memory_width != 2 &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+    reset();
+}
+
 void OoOCore::reset() {
     rename_map_.fill(0);
     physical_.assign(config_.physical_registers, {});
@@ -92,6 +125,7 @@ void OoOCore::reset() {
     rob_.clear();
     stations_.clear();
     executing_.clear();
+    load_store_queue_.clear();
     architectural_.fill(0);
     pc_ = 0;
     next_sequence_ = 0;
@@ -114,7 +148,7 @@ void OoOCore::reset() {
 
 bool OoOCore::drained() const noexcept {
     return pc_ >= program_.size() && rob_.empty() && stations_.empty() &&
-        executing_.empty();
+        executing_.empty() && load_store_queue_.empty();
 }
 
 u64 OoOCore::read_register(u8 index) const {
@@ -133,8 +167,8 @@ bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
     if (rob_.size() >= config_.reorder_buffer_entries ||
         stations_.size() >= config_.reservation_station_entries)
         return false;
-    return instruction.opcode == OoOpcode::Halt ||
-        instruction.rd == 0 || !free_physical_.empty();
+    return instruction.opcode == OoOpcode::Halt || instruction.opcode == OoOpcode::Store ||
+        instruction.opcode == OoOpcode::Fence || instruction.rd == 0 || !free_physical_.empty();
 }
 
 void OoOCore::dispatch() {
@@ -158,6 +192,8 @@ void OoOCore::dispatch() {
         station.rob_index = reorder.sequence;
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
+        reorder.store = instruction.opcode == OoOpcode::Store;
+        reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::BranchEqual ||
             instruction.opcode == OoOpcode::BranchNotEqual || instruction.opcode == OoOpcode::Jump;
         if (reorder.branch) {
@@ -173,18 +209,23 @@ void OoOCore::dispatch() {
                 instruction.rd >= architectural_registers)
                 throw Error(ErrorCode::InvalidInstruction, "Out-of-range architectural register in OoO instruction");
 
-            if (instruction.opcode != OoOpcode::Jump) {
+            if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::Fence) {
                 station.source1 = rename_map_[instruction.rs1];
                 station.source1_ready = physical_[station.source1].ready;
                 station.value1 = physical_[station.source1].value;
             }
-            if (instruction.opcode != OoOpcode::AddImmediate &&
-                instruction.opcode != OoOpcode::Jump) {
+            if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::Load &&
+                instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::Fence) {
                 station.source2 = rename_map_[instruction.rs2];
                 station.source2_ready = physical_[station.source2].ready;
                 station.value2 = physical_[station.source2].value;
             }
 
+            if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) {
+                if (!memory_) throw Error(ErrorCode::InvalidConfiguration, "OoO memory instruction has no memory");
+                load_store_queue_.push_back({reorder.sequence, instruction.opcode == OoOpcode::Store,
+                    false, 0, instruction.memory_width, 0, instruction.unsigned_load});
+            }
             if (instruction.rd != 0) {
                 reorder.architectural_destination = instruction.rd;
                 reorder.old_physical = rename_map_[instruction.rd];
@@ -211,6 +252,8 @@ void OoOCore::issue() {
     for (auto it = stations_.begin(); it != stations_.end() &&
          issued < config_.issue_width;) {
         if (!it->source1_ready || !it->source2_ready) { ++it; continue; }
+        if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store || it->opcode == OoOpcode::Fence) &&
+            !memory_issue_allowed(*it)) { ++stats_.load_queue_stalls; ++it; continue; }
         const bool is_branch = it->opcode == OoOpcode::BranchEqual ||
             it->opcode == OoOpcode::BranchNotEqual || it->opcode == OoOpcode::Jump;
         if (is_branch) {
@@ -222,10 +265,122 @@ void OoOCore::issue() {
                 [](const ReorderEntry& entry) { return entry.branch && !entry.complete; });
             if (older_branch_unresolved) { ++it; continue; }
         }
+        if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store) {
+            const auto queue = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
+                [&](const LoadStoreEntry& entry) { return entry.sequence == it->rob_index; });
+            if (queue == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO LSQ entry missing");
+            queue->address = static_cast<address_t>(it->value1 + static_cast<u64>(it->immediate));
+            queue->address_ready = true;
+            queue->data = it->value2;
+            auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (rob_entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO memory ROB entry missing");
+            rob_entry->memory_address = queue->address;
+            rob_entry->memory_width = queue->width;
+            rob_entry->store_value = queue->data;
+            if (it->opcode == OoOpcode::Load) {
+                const u64 value = execute_load(*it);
+                if (it->destination != no_register) {
+                    physical_[it->destination].value = value;
+                    physical_[it->destination].ready = true;
+                }
+                rob_entry->result = value;
+                rob_entry->complete = true;
+                ++stats_.completed;
+                for (auto& waiting : stations_) {
+                    if (waiting.source1 == it->destination && it->destination != no_register) {
+                        waiting.value1 = value; waiting.source1_ready = true;
+                    }
+                    if (waiting.source2 == it->destination && it->destination != no_register) {
+                        waiting.value2 = value; waiting.source2_ready = true;
+                    }
+                }
+            } else {
+                rob_entry->complete = true;
+                ++stats_.completed;
+            }
+            it = stations_.erase(it);
+            ++issued; ++stats_.issued;
+            continue;
+        }
+        if (it->opcode == OoOpcode::Fence) {
+            auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (rob_entry != rob_.end()) rob_entry->complete = true;
+            it = stations_.erase(it);
+            ++issued; ++stats_.issued;
+            continue;
+        }
         executing_.push_back({*it, latency(it->opcode)});
         it = stations_.erase(it);
         ++issued;
         ++stats_.issued;
+    }
+}
+
+bool OoOCore::memory_issue_allowed(const ReservationEntry& operation) const {
+    const auto current = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
+        [&](const LoadStoreEntry& entry) { return entry.sequence == operation.rob_index; });
+    if (current == load_store_queue_.end()) return operation.opcode == OoOpcode::Fence;
+    if (operation.opcode == OoOpcode::Fence) {
+        return std::none_of(load_store_queue_.begin(), current, [](const LoadStoreEntry&) { return true; });
+    }
+    for (auto it = load_store_queue_.begin(); it != current; ++it) {
+        if (!it->store) continue;
+        if (!it->address_ready) return false;
+
+    }
+    // A younger memory operation cannot pass an older fence.
+    const auto rob_current = std::find_if(rob_.begin(), rob_.end(),
+        [&](const ReorderEntry& entry) { return entry.sequence == operation.rob_index; });
+    if (rob_current != rob_.end() && std::any_of(rob_.begin(), rob_current,
+        [](const ReorderEntry& entry) { return entry.complete == false && entry.memory_width == 0 &&
+            entry.sequence != 0; })) {
+        // Fence ordering is checked below by looking at its still-live station.
+        for (const auto& station : stations_)
+            if (station.opcode == OoOpcode::Fence && station.rob_index < operation.rob_index) return false;
+    }
+    return true;
+}
+
+u64 OoOCore::execute_load(const ReservationEntry& operation) {
+    const auto current = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
+        [&](const LoadStoreEntry& entry) { return entry.sequence == operation.rob_index; });
+    if (current == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO load missing LSQ entry");
+    const LoadStoreEntry* forwarding = nullptr;
+    for (auto it = load_store_queue_.begin(); it != current; ++it) {
+        if (it->store && it->address_ready && it->address == current->address &&
+            it->width == current->width) forwarding = &*it;
+    }
+    u64 raw = 0;
+    if (forwarding) {
+        raw = forwarding->data;
+        ++stats_.load_forwardings;
+    } else {
+        switch (current->width) {
+        case 1: raw = memory_->read8(current->address); break;
+        case 2: raw = memory_->read16(current->address); break;
+        case 4: raw = memory_->read32(current->address); break;
+        case 8: raw = memory_->read64(current->address); break;
+        default: throw Error(ErrorCode::SimulationError, "Invalid OoO load width");
+        }
+    }
+    if (!current->unsigned_load) {
+        if (current->width == 1) return static_cast<u64>(static_cast<i64>(static_cast<std::int8_t>(raw)));
+        if (current->width == 2) return static_cast<u64>(static_cast<i64>(static_cast<std::int16_t>(raw)));
+        if (current->width == 4) return static_cast<u64>(static_cast<i64>(static_cast<std::int32_t>(raw)));
+    }
+    return raw;
+}
+
+void OoOCore::commit_store(const ReorderEntry& entry) {
+    if (!memory_) throw Error(ErrorCode::SimulationError, "OoO store has no memory");
+    switch (entry.memory_width) {
+    case 1: memory_->write8(entry.memory_address, static_cast<u8>(entry.store_value)); break;
+    case 2: memory_->write16(entry.memory_address, static_cast<u16>(entry.store_value)); break;
+    case 4: memory_->write32(entry.memory_address, static_cast<u32>(entry.store_value)); break;
+    case 8: memory_->write64(entry.memory_address, entry.store_value); break;
+    default: throw Error(ErrorCode::SimulationError, "Invalid OoO store width");
     }
 }
 
@@ -248,6 +403,7 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::BranchEqual: return lhs == rhs ? 1U : 0U;
     case OoOpcode::BranchNotEqual: return lhs != rhs ? 1U : 0U;
     case OoOpcode::Jump: return 1U;
+    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence: return 0;
     case OoOpcode::Halt: return 0;
     }
     return 0;
@@ -311,7 +467,13 @@ void OoOCore::retire() {
     std::size_t count = 0;
     while (!rob_.empty() && count < config_.commit_width && rob_.front().complete) {
         const auto entry = rob_.front();
+        if (entry.store) commit_store(entry);
         rob_.pop_front();
+        if (entry.memory_width != 0) {
+            load_store_queue_.erase(std::remove_if(load_store_queue_.begin(), load_store_queue_.end(),
+                [&](const LoadStoreEntry& item) { return item.sequence == entry.sequence; }), load_store_queue_.end());
+            ++stats_.memory_operations_retired;
+        }
         if (entry.halt) {
             halted_ = true;
             break;

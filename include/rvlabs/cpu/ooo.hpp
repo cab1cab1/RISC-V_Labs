@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rvlabs/common/types.hpp"
+#include "rvlabs/memory/memory.hpp"
 
 #include <array>
 #include <cstddef>
@@ -12,7 +13,7 @@ namespace rvlabs::cpu {
 
 // A deliberately small decoded-integer interface for the out-of-order
 // microarchitecture model. It is not an RV64 instruction decoder.
-enum class OoOpcode : u8 { Add, Sub, Mul, Div, DivUnsigned, AddImmediate, BranchEqual, BranchNotEqual, Jump, Halt };
+enum class OoOpcode : u8 { Add, Sub, Mul, Div, DivUnsigned, AddImmediate, BranchEqual, BranchNotEqual, Jump, Halt, Load, Store, Fence };
 
 struct OoInstruction {
     OoOpcode opcode = OoOpcode::Halt;
@@ -20,6 +21,8 @@ struct OoInstruction {
     u8 rs1 = 0;
     u8 rs2 = 0;
     i64 immediate = 0;
+    u8 memory_width = 0;
+    bool unsigned_load = false;
 };
 
 struct OoOConfig {
@@ -47,9 +50,14 @@ public:
         u64 out_of_order_completions = 0;
         u64 branch_mispredictions = 0;
         u64 squashed_instructions = 0;
+        u64 load_queue_stalls = 0;
+        u64 store_queue_entries = 0;
+        u64 load_forwardings = 0;
+        u64 memory_operations_retired = 0;
     };
 
     explicit OoOCore(std::vector<OoInstruction> program, OoOConfig config = {});
+    OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoOConfig config = {});
 
     // Decode a raw 32-bit RV64 program into the supported OoO micro-op subset.
     [[nodiscard]] static std::vector<OoInstruction> decode_rv64(const std::vector<u32>& program);
@@ -78,6 +86,10 @@ private:
         bool complete = false;
         bool halt = false;
         bool branch = false;
+        bool store = false;
+        address_t memory_address = 0;
+        u64 store_value = 0;
+        u8 memory_width = 0;
         std::array<std::size_t, architectural_registers> rename_checkpoint{};
         u64 result = 0;
     };
@@ -93,6 +105,14 @@ private:
         bool source1_ready = true;
         bool source2_ready = true;
     };
+    struct LoadStoreEntry {
+        std::size_t sequence = 0;
+        bool store = false;
+        bool address_ready = false;
+        address_t address = 0;
+        u8 width = 0;
+        u64 data = 0;
+    };
     struct Executing {
         ReservationEntry operation;
         cycle_t remaining = 0;
@@ -100,6 +120,7 @@ private:
 
     std::vector<OoInstruction> program_;
     OoOConfig config_;
+    memory::Memory* memory_ = nullptr;
     std::array<std::size_t, architectural_registers> rename_map_{};
     std::vector<PhysicalRegister> physical_;
     std::deque<std::size_t> free_physical_;
@@ -107,6 +128,7 @@ private:
     std::deque<ReorderEntry> rob_;
     std::vector<ReservationEntry> stations_;
     std::vector<Executing> executing_;
+    std::deque<LoadStoreEntry> load_store_queue_;
     std::array<u64, architectural_registers> architectural_{};
     std::size_t pc_ = 0;
     std::size_t next_sequence_ = 0;
@@ -123,6 +145,9 @@ private:
     void issue();
     void execute();
     void complete(const Executing& item);
+    [[nodiscard]] bool memory_issue_allowed(const ReservationEntry& operation) const;
+    [[nodiscard]] u64 execute_load(const ReservationEntry& operation);
+    void commit_store(const ReorderEntry& entry);
     void retire();
     void reclaim_physical_registers();
     void recover_branch();
