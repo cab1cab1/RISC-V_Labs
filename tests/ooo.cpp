@@ -134,7 +134,7 @@ int main() {
 
     // Decoded JALR waits for its base register, redirects, and writes PC+4.
     const std::vector<rvlabs::u32> jalr_program{
-        encode_i_raw(16, 0, 0, 5),               // target byte address
+        encode_i_raw(17, 0, 0, 5),               // JALR clears target bit 0, yielding byte address 16
         encode_jalr_raw(0, 5, 1),                // JALR x1, 0(x5)
         encode_i_raw(99, 0, 0, 2),               // wrong path
         encode_i_raw(88, 0, 0, 3),               // wrong path
