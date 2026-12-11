@@ -260,8 +260,8 @@ int main() {
     CHECK(lsq_core.statistics().memory_operations_retired == 2);
     CHECK(lsq_core.statistics().store_queue_entries == 1);
 
-    // Partial-overlap loads wait for the older store to retire, then read
-    // the committed byte rather than forwarding an incorrectly sized value.
+    // Partial-overlap loads forward only the overlapping bytes from an
+    // older store without waiting for that store to retire.
     rvlabs::memory::Memory overlap_memory(1024);
     OoOCore overlap_core({
         {OoOpcode::AddImmediate, 1, 0, 0, 300},
@@ -273,6 +273,24 @@ int main() {
     overlap_core.run(200);
     CHECK(overlap_core.read_register(3) == 0x33);
     CHECK(overlap_memory.read32(300) == 0x11223344);
+    CHECK(overlap_core.statistics().load_forwardings == 1);
+
+    // Overlapping stores are applied oldest-to-youngest per byte, so the
+    // latest older store supplies the final value of each byte it touches.
+    rvlabs::memory::Memory layered_memory(1024);
+    OoOCore layered_forwarding({
+        {OoOpcode::AddImmediate, 1, 0, 0, 400},
+        {OoOpcode::AddImmediate, 2, 0, 0, 0x11223344},
+        {OoOpcode::AddImmediate, 3, 0, 0, 0xAA},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Store, 0, 1, 3, 1, 1},
+        {OoOpcode::Load, 4, 1, 0, 0, 4, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, layered_memory);
+    layered_forwarding.run(200);
+    CHECK(layered_forwarding.read_register(4) == 0x1122AA44);
+    CHECK(layered_memory.read32(400) == 0x1122AA44);
+    CHECK(layered_forwarding.statistics().load_forwardings == 1);
 
     // The actual RV64 decoder feeds loads/stores into the OoO LSQ.
     const auto encode_s_raw = [](int immediate, int rs2, int rs1, int funct3) {
