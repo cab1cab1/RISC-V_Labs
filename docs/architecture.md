@@ -104,10 +104,11 @@ interpreter, at pipeline writeback, and at OoO retirement so squashed operations
 do not modify architectural flags. MISA advertises the implemented F and D
 subsets.
 
-This remains a partial F/D implementation. Execution currently uses RNE only;
-`frm` is readable/writable but dynamic rounding modes are not yet applied.
-Conversions, fused operations, and the remaining F/D instruction families are
-not implemented.
+This remains a partial F/D implementation. Execution currently uses RNE only; `frm` is readable/writable but dynamic
+rounding modes are not yet applied. Integer conversions between 32/64-bit
+signed/unsigned values and S/D formats, plus FCVT.S.D/FCVT.D.S, are implemented
+with saturation and accrued NV/NX/OF/UF flags. Fused operations and the remaining
+F/D instruction families are not implemented.
 
 ### Experimental out-of-order integer core
 
@@ -236,7 +237,7 @@ experimental foundations:
    instructions, ECALL/MRET, precise synchronous traps, machine interrupt
    arbitration/delivery, FENCE.I, the implemented RV64F/D arithmetic/memory
    subset with separate FP renaming, and mixed-width RV64C fetch. Remaining
-   gaps include full F/D conversions, dynamic rounding, fused operations, all reserved/hint
+   gaps include dynamic rounding, fused operations, all reserved/hint
    legality, and full RVWMO.
 2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
    stores to younger loads, blocks unresolved older stores and partial-overlap
@@ -269,7 +270,7 @@ experimental foundations:
 ## Planned implementation sequence
 
 1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
-2. Extend floating-point conversions, dynamic rounding modes, and fused operations (FCSR storage and accrued exception flags are integrated).
+2. Extend floating-point dynamic rounding modes and fused operations (FCSR, accrued flags, integer conversions, and S/D format conversions are integrated).
 3. Add non-blocking cache miss handling, memory ordering, and more complete
    coherence transactions across CPU and GPU hierarchies.
 4. Expand GPU timing with cache hierarchy, memory queues, and compute-unit occupancy.
