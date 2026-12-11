@@ -95,6 +95,7 @@ struct Instruction {
     u8 rd = 0;
     u8 rs1 = 0;
     u8 rs2 = 0;
+    u8 rs3 = 0;
 
     i64 immediate = 0;
 
