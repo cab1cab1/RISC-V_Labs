@@ -23,6 +23,17 @@ public:
         u64 divergent_branches = 0;
         u64 memory_stall_cycles = 0;
         u64 bank_conflict_stall_cycles = 0;
+        u64 cache_stall_cycles = 0;
+        u64 cache_reads = 0;
+        u64 cache_writes = 0;
+        u64 cache_hits = 0;
+        u64 cache_misses = 0;
+        u64 cache_l1_hits = 0;
+        u64 cache_l1_misses = 0;
+        u64 cache_l2_hits = 0;
+        u64 cache_l2_misses = 0;
+        u64 cache_memory_reads = 0;
+        u64 cache_memory_writes = 0;
     };
 
     explicit GPU(std::size_t warp_count = 1);
@@ -39,6 +50,10 @@ public:
     void run(const std::vector<Instruction>& program, cycle_t max_cycles = 0);
     void run(const std::vector<Instruction>& program, memory::Memory& memory,
              cycle_t max_cycles = 0);
+    void run(const std::vector<Instruction>& program, memory::Cache& cache,
+             cycle_t max_cycles = 0);
+    void run(const std::vector<Instruction>& program, memory::CacheHierarchy& hierarchy,
+             std::size_t core_id = 0, cycle_t max_cycles = 0);
 
     [[nodiscard]] std::size_t warp_count() const noexcept { return warps_.size(); }
     [[nodiscard]] Warp& warp(std::size_t index);
@@ -59,7 +74,8 @@ private:
     std::vector<cycle_t> warp_stall_cycles_;
 
     void run_impl(const std::vector<Instruction>& program, memory::Memory* memory,
-                  cycle_t max_cycles);
+                  memory::Cache* cache, memory::CacheHierarchy* hierarchy,
+                  std::size_t core_id, cycle_t max_cycles);
 };
 
 } // namespace rvlabs::gpu

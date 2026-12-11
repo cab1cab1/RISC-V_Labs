@@ -3,6 +3,7 @@
 #include "rvlabs/gpu/instruction.hpp"
 #include "rvlabs/gpu/lane.hpp"
 #include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/cache.hpp"
 
 #include <array>
 #include <bitset>
@@ -19,6 +20,7 @@ public:
         u64 memory_transactions = 0;
         u64 memory_bank_conflicts = 0;
         u64 divergent_branches = 0;
+        cycle_t memory_latency = 0;
     };
     static constexpr std::size_t SIZE = 32;
     using ActiveMask = std::bitset<SIZE>;
@@ -35,7 +37,10 @@ public:
     void begin_program() noexcept;
     [[nodiscard]] bool step(const std::vector<Instruction>& program,
                             memory::Memory* memory, StepStatistics& statistics,
-                            std::size_t bank_count = 32, std::size_t bank_ports = 1);
+                            std::size_t bank_count = 32, std::size_t bank_ports = 1,
+                            memory::Cache* cache = nullptr,
+                            memory::CacheHierarchy* hierarchy = nullptr,
+                            std::size_t core_id = 0);
 
     // Executes one warp-synchronous instruction across every active lane.
     [[nodiscard]] u64 execute(const Instruction& instruction);
@@ -44,7 +49,10 @@ public:
     [[nodiscard]] u64 execute(const Instruction& instruction, memory::Memory* memory,
                               u64& memory_operations, u64& memory_transactions,
                               u64& memory_bank_conflicts, std::size_t bank_count = 32,
-                              std::size_t bank_ports = 1);
+                              std::size_t bank_ports = 1, memory::Cache* cache = nullptr,
+                              cycle_t* memory_latency = nullptr,
+                              memory::CacheHierarchy* hierarchy = nullptr,
+                              std::size_t core_id = 0);
 
 private:
     std::array<Lane, SIZE> lanes_{};

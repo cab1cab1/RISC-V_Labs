@@ -5,6 +5,11 @@
 namespace rvlabs::cpu {
 
 enum class FpFormat { Binary32, Binary64 };
+struct FpResult {
+    u64 value = 0;
+    u8 flags = 0; // NV, DZ, OF, UF, NX in bits 4..0.
+};
+
 enum class FpOperation {
     Add, Subtract, Multiply, Divide,
     Minimum, Maximum,
@@ -33,8 +38,12 @@ public:
             : 0x7FC0'0000U;
     }
 
+    [[nodiscard]] static u32 classify(u64 value, FpFormat format) noexcept;
+
     [[nodiscard]] static u64 execute(FpOperation operation, u64 lhs, u64 rhs,
                                      FpFormat format);
+    [[nodiscard]] static FpResult execute_with_flags(FpOperation operation, u64 lhs,
+        u64 rhs, FpFormat format);
 };
 
 } // namespace rvlabs::cpu

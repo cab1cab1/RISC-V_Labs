@@ -115,6 +115,26 @@ Instruction Decoder::decode(u32 raw) const {
         else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
         break;
     case 0x53: {
+        if (out.rs2 == 0) {
+            if (out.funct7 == 0x70) {
+                if (out.funct3 == 0) out.opcode = Opcode::FmvXW;
+                else if (out.funct3 == 1) out.opcode = Opcode::FclassS;
+                break;
+            }
+            if (out.funct7 == 0x71) {
+                if (out.funct3 == 0) out.opcode = Opcode::FmvXD;
+                else if (out.funct3 == 1) out.opcode = Opcode::FclassD;
+                break;
+            }
+            if (out.funct7 == 0x78 && out.funct3 == 0) {
+                out.opcode = Opcode::FmvWX;
+                break;
+            }
+            if (out.funct7 == 0x79 && out.funct3 == 0) {
+                out.opcode = Opcode::FmvDX;
+                break;
+            }
+        }
         const bool is_single = out.funct7 == 0x00 || out.funct7 == 0x04 ||
             out.funct7 == 0x08 || out.funct7 == 0x0C || out.funct7 == 0x10 ||
             out.funct7 == 0x14 || out.funct7 == 0x50;
@@ -516,14 +536,24 @@ void CPU::step() {
             case Opcode::FleS: case Opcode::FleD: operation = FpOperation::LessEqual; break;
             default: break;
             }
-            result = FPU::execute(operation, fp_registers_[ins.rs1], fp_registers_[ins.rs2],
+            const FpResult fp_result = FPU::execute_with_flags(operation,
+                fp_registers_[ins.rs1], fp_registers_[ins.rs2],
                 single ? FpFormat::Binary32 : FpFormat::Binary64);
+            result = fp_result.value;
+            if (fp_result.flags != 0)
+                csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | fp_result.flags);
             const bool compare = operation == FpOperation::Equal ||
                 operation == FpOperation::LessThan || operation == FpOperation::LessEqual;
             if (compare) write_rd = true;
             else fp_registers_[ins.rd] = result;
             break;
         }
+        case Opcode::FclassS: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary32); write_rd = true; break;
+        case Opcode::FclassD: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary64); write_rd = true; break;
+        case Opcode::FmvXW: result = sext32(static_cast<u32>(fp_registers_[ins.rs1])); write_rd = true; break;
+        case Opcode::FmvXD: result = fp_registers_[ins.rs1]; write_rd = true; break;
+        case Opcode::FmvWX: fp_registers_[ins.rd] = FPU::box_single(static_cast<u32>(a)); break;
+        case Opcode::FmvDX: fp_registers_[ins.rd] = a; break;
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
             const u16 csr = static_cast<u16>(ins.raw >> 20U);

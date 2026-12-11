@@ -59,6 +59,7 @@ enum class Opcode : u8 {
     Flw, Fld, Fsw, Fsd,
     FaddS, FsubS, FmulS, FdivS, FminS, FmaxS, FsgnjS, FsgnjnS, FsgnjxS, FeqS, FltS, FleS,
     FaddD, FsubD, FmulD, FdivD, FminD, FmaxD, FsgnjD, FsgnjnD, FsgnjxD, FeqD, FltD, FleD,
+    FclassS, FclassD, FmvXW, FmvXD, FmvWX, FmvDX,
 
     Addiw,
     Slliw,
