@@ -79,9 +79,8 @@ updates and JAL/JALR link values use that length, and control-flow alignment
 follows IALIGN=16. Tests cover compressed arithmetic, loads/stores, jumps,
 reserved encodings, halfword-aligned targets, and C.JALR link behavior.
 
-This is not yet a complete RV64C implementation: floating-point compressed
-load/store encodings and some hint/reserved corner cases remain outside the
-current scope.
+This is not yet a complete RV64C implementation: some hint/reserved corner
+cases and full architectural conformance coverage remain outstanding.
 
 ### Floating-point execution
 
