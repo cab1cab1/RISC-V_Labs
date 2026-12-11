@@ -1214,7 +1214,7 @@ void OoOCore::retire() {
         if (entry.opcode == OoOpcode::Mret) {
             try {
                 const u64 target = csrs_.read(CSRFile::MEPC);
-                if ((target & 1U) != 0) {
+                if ((target & 1U) != 0 || (!ialign_16_ && (target & 2U) != 0)) {
                     take_trap(entry, OoOTrapCause::InstructionAddressMisaligned, target);
                     return;
                 }
