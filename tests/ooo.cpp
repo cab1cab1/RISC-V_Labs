@@ -172,6 +172,89 @@ int main() {
     CHECK(decoded_m_core.read_register(16) == 0x7FFFFFFBU);
     CHECK(decoded_m_core.read_register(17) == static_cast<rvlabs::u64>(-5));
 
+    const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(csr) << 20U) |
+            (static_cast<rvlabs::u32>(rs1_or_zimm) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x73U;
+    };
+    // CSR read/modify/write forms execute at ROB retirement and preserve
+    // the old CSR value for the destination register.
+    const std::vector<rvlabs::u32> csr_program{
+        encode_i_raw(0x55, 0, 0, 1),
+        encode_csr_raw(0x340, 1, 1, 2), // CSRRW x2,mscratch,x1
+        encode_csr_raw(0x340, 1, 2, 3), // CSRRS x3,mscratch,x1
+        encode_csr_raw(0x340, 1, 3, 4), // CSRRC x4,mscratch,x1
+        encode_csr_raw(0x340, 7, 5, 5), // CSRRWI x5,mscratch,7
+        encode_csr_raw(0x340, 8, 6, 6), // CSRRSI x6,mscratch,8
+        encode_csr_raw(0x340, 1, 7, 7), // CSRRCI x7,mscratch,1
+        encode_csr_raw(0x340, 0, 2, 8), // CSRRS x8,mscratch,x0 (read only)
+        0x00100073U
+    };
+    OoOCore csr_core(OoOCore::decode_rv64(csr_program));
+    csr_core.run(300);
+    CHECK(csr_core.read_register(2) == 0);
+    CHECK(csr_core.read_register(3) == 0x55);
+    CHECK(csr_core.read_register(4) == 0x55);
+    CHECK(csr_core.read_register(5) == 0);
+    CHECK(csr_core.read_register(6) == 7);
+    CHECK(csr_core.read_register(7) == 15);
+    CHECK(csr_core.read_register(8) == 14);
+    CHECK(csr_core.csrs().read(CSRFile::MSCRATCH) == 14);
+
+    // ECALL precisely squashes the speculative fall-through, enters the
+    // machine trap vector, and MRET resumes from the handler-written mepc.
+    const std::vector<rvlabs::u32> trap_handler_program{
+        encode_i_raw(1, 0, 0, 10),
+        0x00000073U,                              // ECALL at byte PC 4
+        encode_i_raw(99, 0, 0, 11),               // squashed and skipped by mepc
+        encode_i_raw(88, 0, 0, 12),               // squashed and skipped by mepc
+        encode_i_raw(32, 0, 0, 2),                // handler: resume at byte PC 32
+        encode_csr_raw(0x341, 2, 1, 0),            // CSRRW x0,mepc,x2
+        encode_i_raw(42, 0, 0, 3),
+        0x30200073U,                              // MRET
+        encode_i_raw(7, 0, 0, 4),
+        0x00100073U
+    };
+    OoOCore trap_core(OoOCore::decode_rv64(trap_handler_program));
+    trap_core.csrs().write(CSRFile::MTVEC, 16);
+    trap_core.run(500);
+    CHECK(trap_core.halted());
+    CHECK(trap_core.read_register(10) == 1);
+    CHECK(trap_core.read_register(11) == 0);
+    CHECK(trap_core.read_register(12) == 0);
+    CHECK(trap_core.read_register(3) == 42);
+    CHECK(trap_core.read_register(4) == 7);
+    CHECK(trap_core.csrs().read(CSRFile::MCAUSE) == 11);
+    CHECK(trap_core.csrs().read(CSRFile::MEPC) == 32);
+    CHECK(trap_core.csrs().last_trap().valid);
+    CHECK(trap_core.csrs().last_trap().pc == 4);
+    CHECK(trap_core.statistics().squashed_instructions >= 2);
+
+    // A user-mode ECALL records cause 8 and MRET restores the saved U mode.
+    const std::vector<rvlabs::u32> user_ecall_program{
+        0x00000073U,
+        encode_i_raw(8, 0, 0, 2),
+        encode_csr_raw(0x341, 2, 1, 0),
+        0x30200073U,
+        0x00100073U
+    };
+    OoOCore user_ecall(OoOCore::decode_rv64(user_ecall_program));
+    user_ecall.csrs().write(CSRFile::MTVEC, 4);
+    user_ecall.csrs().set_privilege(PrivilegeLevel::User);
+    user_ecall.run(300);
+    CHECK(user_ecall.csrs().read(CSRFile::MCAUSE) == 8);
+    CHECK(user_ecall.csrs().privilege() == PrivilegeLevel::User);
+
+    // Unsupported encodings become precise illegal-instruction traps.
+    OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
+    illegal_core.csrs().write(CSRFile::MTVEC, 0x1000);
+    illegal_core.run(100);
+    CHECK(illegal_core.halted());
+    CHECK(illegal_core.csrs().read(CSRFile::MCAUSE) == 2);
+    CHECK(illegal_core.csrs().read(CSRFile::MEPC) == 0);
+    CHECK(illegal_core.csrs().read(CSRFile::MTVAL) == 0xFFFFFFFFU);
+
     const auto encode_u_raw = [](int immediate, int rd, int opcode) {
         return (static_cast<rvlabs::u32>(immediate) & 0xFFFFFU) << 12U |
             (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
@@ -373,6 +456,7 @@ int main() {
         {OoOpcode::AddImmediate, 3, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     }, trap_memory);
+    misaligned_load.csrs().write(CSRFile::MTVEC, 0x1000);
     misaligned_load.run(200);
     CHECK(misaligned_load.halted());
     CHECK(misaligned_load.last_trap().valid);
@@ -388,6 +472,7 @@ int main() {
         {OoOpcode::AddImmediate, 3, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     }, trap_memory);
+    out_of_bounds_load.csrs().write(CSRFile::MTVEC, 0x1000);
     out_of_bounds_load.run(200);
     CHECK(out_of_bounds_load.last_trap().valid);
     CHECK(out_of_bounds_load.last_trap().cause == OoOTrapCause::LoadAccessFault);
@@ -402,6 +487,7 @@ int main() {
         {OoOpcode::AddImmediate, 3, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     }, trap_memory);
+    out_of_bounds_store.csrs().write(CSRFile::MTVEC, 0x1000);
     out_of_bounds_store.run(200);
     CHECK(out_of_bounds_store.last_trap().valid);
     CHECK(out_of_bounds_store.last_trap().cause == OoOTrapCause::StoreAccessFault);
@@ -415,6 +501,7 @@ int main() {
         {OoOpcode::AddImmediate, 2, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
     });
+    misaligned_jalr.csrs().write(CSRFile::MTVEC, 0x1000);
     misaligned_jalr.run(200);
     CHECK(misaligned_jalr.last_trap().valid);
     CHECK(misaligned_jalr.last_trap().cause == OoOTrapCause::InstructionAddressMisaligned);
