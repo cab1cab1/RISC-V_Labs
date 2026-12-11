@@ -83,7 +83,7 @@ void Warp::retire_lanes(const ActiveMask& mask) noexcept {
 }
 
 bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
-                StepStatistics& statistics) {
+                StepStatistics& statistics, std::size_t bank_count, std::size_t bank_ports) {
     statistics = {};
     if (complete()) return false;
 
@@ -172,7 +172,7 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
     const ActiveMask executing_mask = active_mask_;
     statistics.active_lane_operations = execute(
         instruction, memory, statistics.memory_operations,
-        statistics.memory_transactions, statistics.memory_bank_conflicts);
+        statistics.memory_transactions, statistics.memory_bank_conflicts, bank_count, bank_ports);
     ++program_counter_;
     if (instruction.opcode == Opcode::Halt) {
         retire_lanes(executing_mask);
@@ -199,7 +199,7 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
 
 u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
                   u64& memory_operations, u64& memory_transactions,
-                  u64& memory_bank_conflicts) {
+                  u64& memory_bank_conflicts, std::size_t bank_count, std::size_t bank_ports) {
     const auto valid_register = [](u8 index) { return index < Lane::REGISTER_COUNT; };
     switch (instruction.opcode) {
     case Opcode::MoveImmediate:
@@ -239,7 +239,9 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
 
     std::array<address_t, SIZE> addresses{};
     std::set<u64> sectors;
-    std::array<std::set<u64>, 32> bank_words{};
+    if (bank_count == 0 || bank_ports == 0)
+        throw Error(ErrorCode::InvalidConfiguration, "GPU shared-memory bank count and port count must be non-zero");
+    std::vector<std::set<u64>> bank_words(bank_count);
     if (instruction.opcode == Opcode::Load32 || instruction.opcode == Opcode::Store32) {
         for (std::size_t index = 0; index < SIZE; ++index) {
             if (!active_mask_.test(index)) continue;
@@ -249,12 +251,12 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             (void)memory->read32(address);
             addresses[index] = address;
             sectors.insert(address / 128U);
-            bank_words[static_cast<std::size_t>((address / 4U) % 32U)].insert(address / 4U);
+            bank_words[static_cast<std::size_t>((address / 4U) % bank_count)].insert(address / 4U);
         }
         memory_transactions += static_cast<u64>(sectors.size());
         for (const auto& words : bank_words) {
-            if (words.size() > 1U)
-                memory_bank_conflicts += static_cast<u64>(words.size() - 1U);
+            if (words.size() > bank_ports)
+                memory_bank_conflicts += static_cast<u64>((words.size() - 1U) / bank_ports);
         }
     }
 
@@ -332,7 +334,21 @@ void GPU::reset() {
     cycles_ = 0;
     stats_ = {};
     warp_stall_cycles_.assign(warps_.size(), 0);
+    next_warp_ = 0;
     for (auto& current_warp : warps_) current_warp.reset();
+}
+
+void GPU::set_shared_memory_banks(std::size_t banks) {
+    if (banks == 0) throw Error(ErrorCode::InvalidConfiguration, "GPU must have at least one shared-memory bank");
+    shared_memory_banks_ = banks;
+}
+void GPU::set_shared_memory_bank_ports(std::size_t ports) {
+    if (ports == 0) throw Error(ErrorCode::InvalidConfiguration, "GPU must have at least one bank port");
+    shared_memory_bank_ports_ = ports;
+}
+void GPU::set_warp_issue_width(std::size_t width) {
+    if (width == 0) throw Error(ErrorCode::InvalidConfiguration, "GPU warp issue width must be non-zero");
+    warp_issue_width_ = width;
 }
 
 void GPU::tick() { ++cycles_; }
@@ -359,7 +375,10 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             throw Error(ErrorCode::SimulationError, "GPU cycle limit reached before program completion");
 
         bool issued_this_cycle = false;
-        for (std::size_t warp_index = 0; warp_index < warps_.size(); ++warp_index) {
+        std::size_t issued_warps = 0;
+        const std::size_t issue_limit = warp_issue_width_ == 0 ? warps_.size() : warp_issue_width_;
+        for (std::size_t offset = 0; offset < warps_.size() && issued_warps < issue_limit; ++offset) {
+            const std::size_t warp_index = (next_warp_ + offset) % warps_.size();
             auto& current_warp = warps_[warp_index];
             if (current_warp.complete()) continue;
             if (warp_stall_cycles_[warp_index] != 0) {
@@ -369,9 +388,11 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             }
             const u32 instruction_pc = current_warp.program_counter();
             Warp::StepStatistics step_stats{};
-            const bool issued = current_warp.step(program, memory, step_stats);
+            const bool issued = current_warp.step(program, memory, step_stats, shared_memory_banks_, shared_memory_bank_ports_);
             if (!issued) continue;
             issued_this_cycle = true;
+            ++issued_warps;
+            next_warp_ = (warp_index + 1U) % warps_.size();
             ++stats_.warp_instructions;
             stats_.active_lane_operations += step_stats.active_lane_operations;
             stats_.memory_operations += step_stats.memory_operations;
@@ -396,6 +417,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
                     throw Error(ErrorCode::InvalidConfiguration,
                         "GPU bank-conflict penalty overflows the cycle counter");
                 warp_stall_cycles_[warp_index] = conflicts * bank_conflict_penalty_;
+                stats_.bank_conflict_stall_cycles += conflicts * bank_conflict_penalty_;
             }
         }
         if (issued_this_cycle) ++stats_.instructions;
