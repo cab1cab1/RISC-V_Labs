@@ -116,9 +116,9 @@ Control flow uses a simple not-taken predictor. A younger branch cannot issue
 while an older branch remains unresolved. Taken branches restore a rename-map
 checkpoint and squash younger ROB, reservation-station, and executing entries
 before fetching from the target micro-op index; if multiple branch resolutions
-are observed together, the oldest branch has priority. Physical
-registers are deferred from reuse while waiting reservation-station operands
-still reference them.
+are observed together, the oldest branch has priority. Physical registers are
+deferred from reuse while waiting reservation-station operands still reference
+them.
 
 The OoO core consumes an explicit micro-op program or a decoded RV64I/RV64M
 integer subset, including LUI/AUIPC, immediate and register ALU operations,
@@ -128,11 +128,23 @@ LR.D, SC.W, SC.D, and the AMO.W/AMO.D operation family are also decoded.
 Atomic instructions require the coherent-memory constructor and are serialized
 at the ROB head; their memory effects occur only at retirement, so speculative
 wrong-path atomics cannot update memory. This gives aq/rl stronger ordering
-than requested, not a full RVWMO implementation. The OoO core still does not
-connect to `PipelineCPU`; CSR/trap-vector execution, interrupts, floating-point
-register renaming/execution, compressed-instruction fetch, and independent
-functional-unit contention remain unimplemented. It is an experimental
-scheduler, not a complete OoO RV64 CPU.
+than requested, not a full RVWMO implementation.
+
+Machine CSR operations (CSRRW/CSRRS/CSRRC and immediate variants), ECALL,
+MRET, and illegal-instruction traps are integrated into the OoO retirement
+path. System instructions serialize at the ROB head. CSR reads/writes and
+destination results become visible only at retirement. ECALL and precise
+execution faults update `mepc`, `mcause`, `mtval`, `mstatus`, and privilege via
+the shared `CSRFile` trap-entry logic, then redirect to `mtvec`. MRET restores
+the saved privilege and interrupt-enable state and redirects to `mepc`.
+Faulting instructions and younger speculative work are discarded while older
+retired effects remain committed. The OoO frontend is fixed-width: trap vectors
+and `mepc` targets address 4-byte slots in the supplied instruction vector. A
+vector outside the supplied program halts the model while retaining trap state.
+EBREAK remains a simulator stop instruction. Interrupt arbitration/delivery,
+floating-point register renaming/execution, compressed-instruction fetch, and
+independent functional-unit contention remain unimplemented. It is an
+experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
