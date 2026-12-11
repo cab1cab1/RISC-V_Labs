@@ -121,7 +121,8 @@ cd build
 cpack -C Release
 ```
 
-The package contains the executable, README, and license.
+The package contains the simulator executable, static core library, public headers,
+CMake exported target definitions, README, and license.
 
 ## Continuous integration and packages
 
