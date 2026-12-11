@@ -222,6 +222,11 @@ void CacheHierarchy::reset() noexcept {
     stats_ = {};
 }
 
+void CacheHierarchy::validate(std::size_t core, address_t address, std::size_t width) const {
+    validate_core(core);
+    validate_access(address, width);
+}
+
 void CacheHierarchy::validate_core(std::size_t core) const {
     if (core >= l1_.size()) throw std::out_of_range("Cache hierarchy core index out of range");
 }
