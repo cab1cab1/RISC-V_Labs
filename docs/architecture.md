@@ -88,6 +88,10 @@ dispatch to execution each cycle; functional-unit contention is not yet
 modeled independently). It is therefore an experimental OoO scheduling model,
 not a complete out-of-order RV64 processor.
 
+### Multicore memory coherence
+
+`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. This is a memory/coherence substrate only: it does not yet schedule multiple CPU pipelines, model simultaneous requests, implement atomics, or model network-on-chip timing.
+
 ### GPU
 
 - Configurable number of 32-lane warps at construction.
