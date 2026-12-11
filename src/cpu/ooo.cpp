@@ -309,7 +309,9 @@ void OoOCore::issue() {
         const bool is_branch = it->opcode == OoOpcode::BranchEqual || it->opcode == OoOpcode::BranchNotEqual ||
             it->opcode == OoOpcode::BranchLessThan || it->opcode == OoOpcode::BranchGreaterEqual ||
             it->opcode == OoOpcode::BranchLessThanUnsigned ||
-            it->opcode == OoOpcode::BranchGreaterEqualUnsigned || it->opcode == OoOpcode::Jump;
+            it->opcode == OoOpcode::BranchGreaterEqualUnsigned || it->opcode == OoOpcode::Jump ||
+            it->opcode == OoOpcode::JumpAndLink || it->opcode == OoOpcode::JumpRegister ||
+            it->opcode == OoOpcode::JumpRegisterAndLink;
         if (is_branch) {
             const auto current = std::find_if(rob_.begin(), rob_.end(),
                 [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
