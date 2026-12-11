@@ -51,6 +51,9 @@ public:
 
     explicit OoOCore(std::vector<OoInstruction> program, OoOConfig config = {});
 
+    // Decode a raw 32-bit RV64 program into the supported OoO micro-op subset.
+    [[nodiscard]] static std::vector<OoInstruction> decode_rv64(const std::vector<u32>& program);
+
     void reset();
     void tick();
     void run(cycle_t max_cycles = 0);

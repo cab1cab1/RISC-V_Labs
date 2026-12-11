@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
@@ -10,6 +11,65 @@
 #include <utility>
 
 namespace rvlabs::cpu {
+
+std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program) {
+    Decoder decoder;
+    std::vector<OoInstruction> decoded;
+    decoded.reserve(program.size());
+    for (std::size_t pc = 0; pc < program.size(); ++pc) {
+        const Instruction ins = decoder.decode(program[pc]);
+        if (!ins.valid())
+            throw Error(ErrorCode::InvalidInstruction, "Unsupported or illegal instruction in OoO input program");
+        OoInstruction out{};
+        out.rd = ins.rd;
+        out.rs1 = ins.rs1;
+        out.rs2 = ins.rs2;
+        out.immediate = ins.immediate;
+        switch (ins.opcode) {
+        case Opcode::Addi:
+            out.opcode = OoOpcode::AddImmediate;
+            break;
+        case Opcode::Add:
+            out.opcode = OoOpcode::Add;
+            break;
+        case Opcode::Sub:
+            out.opcode = OoOpcode::Sub;
+            break;
+        case Opcode::Mul:
+            out.opcode = OoOpcode::Mul;
+            break;
+        case Opcode::Div:
+            out.opcode = OoOpcode::Div;
+            break;
+        case Opcode::Divu:
+            out.opcode = OoOpcode::DivUnsigned;
+            break;
+        case Opcode::Beq:
+        case Opcode::Bne: {
+            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
+            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
+                static_cast<u64>(target_bytes / 4) >= program.size())
+                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the encoded program");
+            out.opcode = ins.opcode == Opcode::Beq ? OoOpcode::BranchEqual : OoOpcode::BranchNotEqual;
+            out.immediate = target_bytes / 4;
+            break;
+        }
+        case Opcode::Ebreak:
+            out.opcode = OoOpcode::Halt;
+            break;
+        case Opcode::Fence:
+            out.opcode = OoOpcode::AddImmediate;
+            out.rd = 0;
+            out.rs1 = 0;
+            out.immediate = 0;
+            break;
+        default:
+            throw Error(ErrorCode::InvalidInstruction, "Instruction is not implemented by the OoO decoder adapter");
+        }
+        decoded.push_back(out);
+    }
+    return decoded;
+}
 
 OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
     : program_(std::move(program)), config_(config) {
