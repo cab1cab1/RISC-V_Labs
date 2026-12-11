@@ -17,6 +17,7 @@ public:
         u64 active_lane_operations = 0;
         u64 memory_operations = 0;
         u64 memory_transactions = 0;
+        u64 memory_bank_conflicts = 0;
         u64 divergent_branches = 0;
     };
     static constexpr std::size_t SIZE = 32;
@@ -33,12 +34,17 @@ public:
     [[nodiscard]] u32 program_counter() const noexcept { return program_counter_; }
     void begin_program() noexcept;
     [[nodiscard]] bool step(const std::vector<Instruction>& program,
-                            memory::Memory* memory, StepStatistics& statistics);
+                            memory::Memory* memory, StepStatistics& statistics,
+                            std::size_t bank_count = 32, std::size_t bank_ports = 1);
 
     // Executes one warp-synchronous instruction across every active lane.
     [[nodiscard]] u64 execute(const Instruction& instruction);
     [[nodiscard]] u64 execute(const Instruction& instruction, memory::Memory* memory,
                               u64& memory_operations, u64& memory_transactions);
+    [[nodiscard]] u64 execute(const Instruction& instruction, memory::Memory* memory,
+                              u64& memory_operations, u64& memory_transactions,
+                              u64& memory_bank_conflicts, std::size_t bank_count = 32,
+                              std::size_t bank_ports = 1);
 
 private:
     std::array<Lane, SIZE> lanes_{};

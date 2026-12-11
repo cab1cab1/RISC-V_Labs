@@ -1,0 +1,460 @@
+#include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/common/errors.hpp"
+
+#include <iostream>
+#include <vector>
+
+int main() {
+    using namespace rvlabs::cpu;
+    int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::cerr << "CHECK failed: " #x << '\n'; ++failures; } } while (false)
+
+    std::vector<OoInstruction> program{
+        {OoOpcode::AddImmediate, 1, 0, 0, 10}, // x1 = 10
+        {OoOpcode::AddImmediate, 2, 0, 0, 3},  // x2 = 3
+        {OoOpcode::Div, 3, 1, 2, 0},           // slow: x3 = 3
+        {OoOpcode::Add, 4, 1, 2, 0},           // independent: x4 = 13
+        {OoOpcode::Add, 5, 3, 4, 0},           // waits for x3 and x4
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    };
+    OoOCore core(program);
+    core.run(200);
+    CHECK(core.halted());
+    CHECK(core.read_register(1) == 10);
+    CHECK(core.read_register(2) == 3);
+    CHECK(core.read_register(3) == 3);
+    CHECK(core.read_register(4) == 13);
+    CHECK(core.read_register(5) == 16);
+    CHECK(core.read_register(0) == 0);
+    CHECK(core.statistics().retired == 5);
+    CHECK(core.statistics().out_of_order_completions > 0);
+    CHECK(core.reorder_buffer_size() == 0);
+    CHECK(core.reservation_station_size() == 0);
+
+    // Unsigned division and divide-by-zero follow the RISC-V integer rules.
+    OoOCore unsigned_div({
+        {OoOpcode::AddImmediate, 1, 0, 0, -1},
+        {OoOpcode::AddImmediate, 2, 0, 0, 2},
+        {OoOpcode::DivUnsigned, 3, 1, 2, 0},
+        {OoOpcode::DivUnsigned, 4, 1, 0, 0},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    unsigned_div.run(100);
+    CHECK(unsigned_div.read_register(3) == (static_cast<rvlabs::u64>(-1) / 2));
+    CHECK(unsigned_div.read_register(4) == ~rvlabs::u64{0});
+
+    // A retired mapping must not be recycled while an older physical value
+    // remains an operand of a waiting younger instruction.
+    OoOCore mapping_lifetime({
+        {OoOpcode::AddImmediate, 1, 0, 0, 7},
+        {OoOpcode::Mul, 2, 0, 0, 0},
+        {OoOpcode::Add, 3, 1, 2, 0},
+        {OoOpcode::AddImmediate, 1, 0, 0, 99},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    mapping_lifetime.run(100);
+    CHECK(mapping_lifetime.read_register(3) == 7);
+    CHECK(mapping_lifetime.read_register(1) == 99);
+
+    // Taken branches recover the fetch stream and discard younger wrong-path work.
+    OoOCore branch_core({
+        {OoOpcode::AddImmediate, 1, 0, 0, 5},
+        {OoOpcode::BranchEqual, 0, 1, 0, 5}, // not taken
+        {OoOpcode::AddImmediate, 2, 0, 0, 11},
+        {OoOpcode::BranchNotEqual, 0, 1, 0, 5}, // taken to instruction 5
+        {OoOpcode::AddImmediate, 2, 0, 0, 99}, // squashed
+        {OoOpcode::AddImmediate, 3, 2, 0, 1},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    branch_core.run(200);
+    CHECK(branch_core.read_register(2) == 11);
+    CHECK(branch_core.read_register(3) == 12);
+    CHECK(branch_core.statistics().branch_mispredictions == 1);
+    CHECK(branch_core.statistics().squashed_instructions >= 1);
+
+    // The OoO frontend now consumes real decoded RV64 instruction words.
+    const auto encode_i_raw = [](int immediate, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x13U;
+    };
+    const auto encode_j_raw = [](int offset, int rd) {
+        const rvlabs::u32 value = static_cast<rvlabs::u32>(offset);
+        return ((value >> 20U) & 1U) << 31U |
+            ((value >> 1U) & 0x3FFU) << 21U |
+            ((value >> 11U) & 1U) << 20U |
+            ((value >> 12U) & 0xFFU) << 12U |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x6FU;
+    };
+    const auto encode_jalr_raw = [](int immediate, int rs1, int rd) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x67U;
+    };
+    const auto encode_b_raw = [](int offset, int rs2, int rs1, int funct3) {
+        const rvlabs::u32 value = static_cast<rvlabs::u32>(offset);
+        return ((value >> 12U) & 1U) << 31U |
+            ((value >> 5U) & 0x3FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            ((value >> 1U) & 0xFU) << 8U |
+            ((value >> 11U) & 1U) << 7U | 0x63U;
+    };
+    const std::vector<rvlabs::u32> encoded_program{
+        encode_i_raw(5, 0, 0, 1),
+        encode_i_raw(5, 0, 0, 2),
+        encode_b_raw(8, 2, 1, 0),                 // BEQ skips the wrong path.
+        encode_i_raw(99, 0, 0, 3),
+        encode_i_raw(7, 0, 0, 3),
+        0x00100073U
+    };
+    OoOCore decoded_core(OoOCore::decode_rv64(encoded_program));
+    decoded_core.run(200);
+    CHECK(decoded_core.halted());
+    CHECK(decoded_core.read_register(3) == 7);
+    CHECK(decoded_core.statistics().branch_mispredictions == 1);
+    CHECK(decoded_core.statistics().squashed_instructions >= 1);
+
+    // Decoded RV64M and RV64I word operations cover the complete integer
+    // multiply/divide/remainder families, including sign-extension rules.
+    const auto encode_r_raw = [](int funct7, int rs2, int rs1, int funct3, int rd, int opcode = 0x33) {
+        return (static_cast<rvlabs::u32>(funct7) << 25U) |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
+    };
+    const auto encode_i_opcode = [](int immediate, int rs1, int funct3, int rd, int opcode) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
+    };
+    const std::vector<rvlabs::u32> decoded_m_program{
+        encode_i_raw(-9, 0, 0, 1),
+        encode_i_raw(4, 0, 0, 2),
+        encode_r_raw(1, 2, 1, 1, 3),              // MULH
+        encode_r_raw(1, 2, 1, 2, 4),              // MULHSU
+        encode_r_raw(1, 2, 1, 3, 5),              // MULHU
+        encode_r_raw(1, 2, 1, 6, 6),              // REM
+        encode_r_raw(1, 2, 1, 7, 7),              // REMU
+        encode_r_raw(1, 2, 1, 4, 8, 0x3B),        // DIVW
+        encode_r_raw(1, 2, 1, 6, 9, 0x3B),        // REMW
+        encode_r_raw(1, 2, 1, 5, 10, 0x3B),       // DIVUW
+        encode_r_raw(1, 2, 1, 7, 11, 0x3B),       // REMUW
+        encode_r_raw(1, 2, 1, 0, 12, 0x3B),       // MULW
+        encode_i_opcode(5, 1, 0, 13, 0x1B),       // ADDIW
+        encode_i_opcode(0x401, 1, 5, 14, 0x1B),   // SRAIW
+        encode_i_opcode(3, 2, 1, 15, 0x1B),       // SLLIW
+        encode_i_opcode(0x001, 1, 5, 16, 0x1B),   // SRLIW
+        encode_r_raw(0, 2, 1, 0, 17, 0x3B),       // ADDW
+        0x00100073U
+    };
+    OoOCore decoded_m_core(OoOCore::decode_rv64(decoded_m_program));
+    decoded_m_core.run(500);
+    CHECK(decoded_m_core.halted());
+    CHECK(decoded_m_core.read_register(3) == ~rvlabs::u64{0});
+    CHECK(decoded_m_core.read_register(4) == ~rvlabs::u64{0});
+    CHECK(decoded_m_core.read_register(5) == 3);
+    CHECK(decoded_m_core.read_register(6) == static_cast<rvlabs::u64>(-1));
+    CHECK(decoded_m_core.read_register(7) == 3);
+    CHECK(decoded_m_core.read_register(8) == static_cast<rvlabs::u64>(-2));
+    CHECK(decoded_m_core.read_register(9) == static_cast<rvlabs::u64>(-1));
+    CHECK(decoded_m_core.read_register(10) == 1073741821U);
+    CHECK(decoded_m_core.read_register(11) == 3);
+    CHECK(decoded_m_core.read_register(12) == static_cast<rvlabs::u64>(-36));
+    CHECK(decoded_m_core.read_register(13) == static_cast<rvlabs::u64>(-4));
+    CHECK(decoded_m_core.read_register(14) == static_cast<rvlabs::u64>(-5));
+    CHECK(decoded_m_core.read_register(15) == 32);
+    CHECK(decoded_m_core.read_register(16) == 0x7FFFFFFBU);
+    CHECK(decoded_m_core.read_register(17) == static_cast<rvlabs::u64>(-5));
+
+    const auto encode_u_raw = [](int immediate, int rd, int opcode) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFFFU) << 12U |
+            (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
+    };
+    const std::vector<rvlabs::u32> upper_immediate_program{
+        encode_u_raw(0x12345, 1, 0x37), // LUI x1, 0x12345
+        encode_u_raw(0x10, 2, 0x17),    // AUIPC x2, 0x10 (PC=4)
+        0x00100073U
+    };
+    OoOCore upper_immediate_core(OoOCore::decode_rv64(upper_immediate_program));
+    upper_immediate_core.run(100);
+    CHECK(upper_immediate_core.read_register(1) == 0x12345000U);
+    CHECK(upper_immediate_core.read_register(2) == 0x10004U);
+
+    // Decoded JAL preserves its link-register rename while squashing younger work.
+    const std::vector<rvlabs::u32> jal_program{
+        encode_j_raw(8, 1),                       // JAL x1, +8
+        encode_i_raw(99, 0, 0, 2),               // wrong path
+        encode_i_raw(7, 0, 0, 3),
+        0x00100073U
+    };
+    OoOCore jal_core(OoOCore::decode_rv64(jal_program));
+    jal_core.run(200);
+    CHECK(jal_core.halted());
+    CHECK(jal_core.read_register(1) == 4);
+    CHECK(jal_core.read_register(2) == 0);
+    CHECK(jal_core.read_register(3) == 7);
+    CHECK(jal_core.statistics().branch_mispredictions == 1);
+
+    // Decoded JALR waits for its base register, redirects, and writes PC+4.
+    const std::vector<rvlabs::u32> jalr_program{
+        encode_i_raw(17, 0, 0, 5),               // JALR clears target bit 0, yielding byte address 16
+        encode_jalr_raw(0, 5, 1),                // JALR x1, 0(x5)
+        encode_i_raw(99, 0, 0, 2),               // wrong path
+        encode_i_raw(88, 0, 0, 3),               // wrong path
+        encode_i_raw(7, 0, 0, 4),
+        0x00100073U
+    };
+    OoOCore jalr_core(OoOCore::decode_rv64(jalr_program));
+    jalr_core.run(300);
+    CHECK(jalr_core.halted());
+    CHECK(jalr_core.read_register(1) == 8);
+    CHECK(jalr_core.read_register(2) == 0);
+    CHECK(jalr_core.read_register(3) == 0);
+    CHECK(jalr_core.read_register(4) == 7);
+    CHECK(jalr_core.statistics().branch_mispredictions == 1);
+
+    // If multiple branches resolve together, the oldest redirect wins.
+    OoOCore competing_branches({
+        {OoOpcode::AddImmediate, 1, 0, 0, 1},
+        {OoOpcode::AddImmediate, 2, 0, 0, 1},
+        {OoOpcode::BranchNotEqual, 0, 1, 0, 6},
+        {OoOpcode::BranchNotEqual, 0, 2, 0, 8}, // younger redirect must be discarded
+        {OoOpcode::AddImmediate, 3, 0, 0, 40},
+        {OoOpcode::AddImmediate, 3, 0, 0, 50},
+        {OoOpcode::AddImmediate, 3, 0, 0, 60},
+        {OoOpcode::Halt, 0, 0, 0, 0},
+        {OoOpcode::AddImmediate, 3, 0, 0, 80},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    competing_branches.run(200);
+    CHECK(competing_branches.read_register(3) == 60);
+    CHECK(competing_branches.statistics().branch_mispredictions == 1);
+
+    // Same architectural destination is renamed independently (WAW).
+    OoOCore waw({
+        {OoOpcode::AddImmediate, 1, 0, 0, 7},
+        {OoOpcode::AddImmediate, 1, 0, 0, 19},
+        {OoOpcode::AddImmediate, 2, 1, 0, 1},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    waw.run(100);
+    CHECK(waw.read_register(1) == 19);
+    CHECK(waw.read_register(2) == 20);
+
+    OoOCore signed_div({
+        {OoOpcode::AddImmediate, 1, 0, 0, -21},
+        {OoOpcode::AddImmediate, 2, 0, 0, 4},
+        {OoOpcode::Div, 3, 1, 2, 0},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    signed_div.run(100);
+    CHECK(signed_div.read_register(3) == static_cast<rvlabs::u64>(-5));
+
+    // OoO load/store queue: stores become visible only at retirement, and
+    // a younger same-address load may forward from the youngest older store.
+    rvlabs::memory::Memory lsq_memory(1024);
+    std::vector<OoInstruction> lsq_program{
+        {OoOpcode::AddImmediate, 1, 0, 0, 256},
+        {OoOpcode::AddImmediate, 2, 0, 0, 42},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Load, 3, 1, 0, 0, 4, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    };
+    OoOCore lsq_core(std::move(lsq_program), lsq_memory);
+    lsq_core.run(200);
+    CHECK(lsq_core.halted());
+    CHECK(lsq_core.read_register(3) == 42);
+    CHECK(lsq_memory.read32(256) == 42);
+    CHECK(lsq_core.statistics().load_forwardings == 1);
+    CHECK(lsq_core.statistics().memory_operations_retired == 2);
+    CHECK(lsq_core.statistics().store_queue_entries == 1);
+
+    // Partial-overlap loads forward only the overlapping bytes from an
+    // older store without waiting for that store to retire.
+    rvlabs::memory::Memory overlap_memory(1024);
+    OoOCore overlap_core({
+        {OoOpcode::AddImmediate, 1, 0, 0, 300},
+        {OoOpcode::AddImmediate, 2, 0, 0, 0x11223344},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Load, 3, 1, 0, 1, 1, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, overlap_memory);
+    overlap_core.run(200);
+    CHECK(overlap_core.read_register(3) == 0x33);
+    CHECK(overlap_memory.read32(300) == 0x11223344);
+    CHECK(overlap_core.statistics().load_forwardings == 1);
+
+    // Overlapping stores are applied oldest-to-youngest per byte, so the
+    // latest older store supplies the final value of each byte it touches.
+    rvlabs::memory::Memory layered_memory(1024);
+    OoOCore layered_forwarding({
+        {OoOpcode::AddImmediate, 1, 0, 0, 400},
+        {OoOpcode::AddImmediate, 2, 0, 0, 0x11223344},
+        {OoOpcode::AddImmediate, 3, 0, 0, 0xAA},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Store, 0, 1, 3, 1, 1},
+        {OoOpcode::Load, 4, 1, 0, 0, 4, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, layered_memory);
+    layered_forwarding.run(200);
+    CHECK(layered_forwarding.read_register(4) == 0x1122AA44);
+    CHECK(layered_memory.read32(400) == 0x1122AA44);
+    CHECK(layered_forwarding.statistics().load_forwardings == 1);
+
+    // The actual RV64 decoder feeds loads/stores into the OoO LSQ.
+    const auto encode_s_raw = [](int immediate, int rs2, int rs1, int funct3) {
+        const rvlabs::u32 value = static_cast<rvlabs::u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | 0x23U;
+    };
+    const auto encode_load_raw = [](int immediate, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x03U;
+    };
+    const std::vector<rvlabs::u32> decoded_memory_program{
+        encode_i_raw(320, 0, 0, 1),
+        encode_i_raw(55, 0, 0, 2),
+        encode_s_raw(0, 2, 1, 2),
+        encode_load_raw(0, 1, 2, 3),
+        0x00100073U
+    };
+    rvlabs::memory::Memory decoded_memory(1024);
+    OoOCore decoded_memory_core(OoOCore::decode_rv64(decoded_memory_program), decoded_memory);
+    decoded_memory_core.run(200);
+    CHECK(decoded_memory_core.read_register(3) == 55);
+    CHECK(decoded_memory.read32(320) == 55);
+    CHECK(decoded_memory_core.statistics().load_forwardings == 1);
+
+    // Speculative stores on a mispredicted path never become architecturally visible.
+    rvlabs::memory::Memory squash_memory(1024);
+    OoOCore squash_store({
+        {OoOpcode::AddImmediate, 1, 0, 0, 400},
+        {OoOpcode::AddImmediate, 2, 0, 0, 99},
+        {OoOpcode::BranchEqual, 0, 0, 0, 4},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, squash_memory);
+    squash_store.run(200);
+    CHECK(squash_memory.read32(400) == 0);
+    CHECK(squash_store.statistics().squashed_instructions >= 1);
+
+    // A fence cannot issue until older memory operations have retired.
+    rvlabs::memory::Memory fence_memory(1024);
+    std::vector<OoInstruction> fence_program{
+        {OoOpcode::AddImmediate, 1, 0, 0, 128},
+        {OoOpcode::AddImmediate, 2, 0, 0, 77},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Fence, 0, 0, 0, 0},
+        {OoOpcode::Load, 3, 1, 0, 0, 4, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    };
+    OoOCore fence_core(std::move(fence_program), fence_memory);
+    fence_core.run(200);
+    CHECK(fence_core.read_register(3) == 77);
+    CHECK(fence_core.statistics().memory_operations_retired == 2);
+
+    // Precise OoO traps are reported only when the faulting instruction
+    // reaches the ROB head. Older writes retire; younger writes are squashed.
+    rvlabs::memory::Memory trap_memory(1024);
+    OoOCore misaligned_load({
+        {OoOpcode::AddImmediate, 1, 0, 0, 301},
+        {OoOpcode::Load, 2, 1, 0, 0, 4, true},
+        {OoOpcode::AddImmediate, 3, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, trap_memory);
+    misaligned_load.run(200);
+    CHECK(misaligned_load.halted());
+    CHECK(misaligned_load.last_trap().valid);
+    CHECK(misaligned_load.last_trap().cause == OoOTrapCause::LoadAddressMisaligned);
+    CHECK(misaligned_load.last_trap().pc == 4);
+    CHECK(misaligned_load.last_trap().value == 301);
+    CHECK(misaligned_load.read_register(1) == 301);
+    CHECK(misaligned_load.read_register(3) == 0);
+
+    OoOCore out_of_bounds_load({
+        {OoOpcode::AddImmediate, 1, 0, 0, 1024},
+        {OoOpcode::Load, 2, 1, 0, 0, 4, true},
+        {OoOpcode::AddImmediate, 3, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, trap_memory);
+    out_of_bounds_load.run(200);
+    CHECK(out_of_bounds_load.last_trap().valid);
+    CHECK(out_of_bounds_load.last_trap().cause == OoOTrapCause::LoadAccessFault);
+    CHECK(out_of_bounds_load.last_trap().pc == 4);
+    CHECK(out_of_bounds_load.last_trap().value == 1024);
+    CHECK(out_of_bounds_load.read_register(3) == 0);
+
+    OoOCore out_of_bounds_store({
+        {OoOpcode::AddImmediate, 1, 0, 0, 1024},
+        {OoOpcode::AddImmediate, 2, 0, 0, 55},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::AddImmediate, 3, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, trap_memory);
+    out_of_bounds_store.run(200);
+    CHECK(out_of_bounds_store.last_trap().valid);
+    CHECK(out_of_bounds_store.last_trap().cause == OoOTrapCause::StoreAccessFault);
+    CHECK(out_of_bounds_store.last_trap().pc == 8);
+    CHECK(out_of_bounds_store.last_trap().value == 1024);
+    CHECK(out_of_bounds_store.read_register(3) == 0);
+
+    OoOCore misaligned_jalr({
+        {OoOpcode::AddImmediate, 5, 0, 0, 2},
+        {OoOpcode::JumpRegisterAndLink, 1, 5, 0, 0, 0, false, 8},
+        {OoOpcode::AddImmediate, 2, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    misaligned_jalr.run(200);
+    CHECK(misaligned_jalr.last_trap().valid);
+    CHECK(misaligned_jalr.last_trap().cause == OoOTrapCause::InstructionAddressMisaligned);
+    CHECK(misaligned_jalr.last_trap().pc == 4);
+    CHECK(misaligned_jalr.last_trap().value == 2);
+    CHECK(misaligned_jalr.read_register(1) == 0);
+    CHECK(misaligned_jalr.read_register(2) == 0);
+
+    // Expanded decoded integer ALU and signed/unsigned branch predicates.
+    OoOCore integer_alu({
+        {OoOpcode::AddImmediate, 1, 0, 0, -9},
+        {OoOpcode::AddImmediate, 2, 0, 0, 4},
+        {OoOpcode::SetLessThan, 3, 1, 2, 0},
+        {OoOpcode::SetLessThanUnsigned, 4, 1, 2, 0},
+        {OoOpcode::ShiftRightArithmeticImmediate, 5, 1, 0, 1},
+        {OoOpcode::XorImmediate, 6, 2, 0, 3},
+        {OoOpcode::BranchLessThan, 0, 1, 2, 8},
+        {OoOpcode::AddImmediate, 7, 0, 0, 99},
+        {OoOpcode::AddImmediate, 7, 0, 0, 11},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    integer_alu.run(200);
+    CHECK(integer_alu.read_register(3) == 1);
+    CHECK(integer_alu.read_register(4) == 0);
+    CHECK(integer_alu.read_register(5) == static_cast<rvlabs::u64>(-5));
+    CHECK(integer_alu.read_register(6) == 7);
+    CHECK(integer_alu.read_register(7) == 11);
+
+    bool rejected_configuration = false;
+    try {
+        OoOCore invalid({}, OoOConfig{32});
+        (void)invalid;
+    } catch (const rvlabs::Error&) {
+        rejected_configuration = true;
+    }
+    CHECK(rejected_configuration);
+
+    // Reset restores the initial rename map and architectural state.
+    core.reset();
+    CHECK(core.read_register(1) == 0);
+    CHECK(core.statistics().cycles == 0);
+
+    return failures == 0 ? 0 : 1;
+}

@@ -1,6 +1,9 @@
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/alu.hpp"
+#include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/cpu/rv64c.hpp"
+#include "rvlabs/memory/coherence.hpp"
 
 #include <bit>
 #include <cstdint>
@@ -22,8 +25,16 @@ PipelineCPU::PipelineCPU(memory::Memory& memory) : memory_(memory) { reset(); }
 PipelineCPU::PipelineCPU(memory::Memory& memory, memory::Cache& data_cache)
     : memory_(memory), data_cache_(&data_cache) { reset(); }
 
+PipelineCPU::PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id)
+    : memory_(memory), coherent_(&coherent), core_id_(core_id) {
+    if (core_id >= coherent.core_count())
+        throw std::out_of_range("Coherent-memory core index out of range");
+    reset();
+}
+
 void PipelineCPU::reset() {
     registers_.reset();
+    fp_registers_.fill(0);
     fetch_pc_ = 0;
     halted_ = false;
     stop_fetch_ = false;
@@ -40,11 +51,20 @@ void PipelineCPU::reset() {
 
 bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     switch (op) {
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+        return false;
+    case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
     case Opcode::Blt: case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
     case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
     case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
     case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu:
     case Opcode::Xori: case Opcode::Ori: case Opcode::Andi:
     case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
@@ -52,6 +72,9 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
+    case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+    case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+    case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
@@ -60,12 +83,24 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
 }
 bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+        return false;
+    case Opcode::Atomic: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
     case Opcode::Bltu: case Opcode::Bgeu:
     case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
+    case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+    case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+    case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
@@ -73,6 +108,15 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
 }
 bool PipelineCPU::writes_register(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+        return false;
+    case Opcode::Atomic: return true;
     case Opcode::Lui: case Opcode::Auipc: case Opcode::Jal: case Opcode::Jalr:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
     case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
@@ -82,6 +126,9 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
+    case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+    case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+    case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci:
@@ -91,15 +138,64 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     }
 }
 bool PipelineCPU::is_load(Opcode op) noexcept {
-    return op == Opcode::Lb || op == Opcode::Lh || op == Opcode::Lw ||
+    return op == Opcode::Flw || op == Opcode::Fld || op == Opcode::Atomic || op == Opcode::Lb || op == Opcode::Lh || op == Opcode::Lw ||
         op == Opcode::Ld || op == Opcode::Lbu || op == Opcode::Lhu || op == Opcode::Lwu;
 }
 bool PipelineCPU::is_store(Opcode op) noexcept {
-    return op == Opcode::Sb || op == Opcode::Sh || op == Opcode::Sw || op == Opcode::Sd;
+    return op == Opcode::Fsw || op == Opcode::Fsd || op == Opcode::Sb || op == Opcode::Sh || op == Opcode::Sw || op == Opcode::Sd;
+}
+
+u64 PipelineCPU::read_fp_register(u8 index) const {
+    if (index >= fp_registers_.size())
+        throw std::out_of_range("Floating-point register index out of range");
+    return fp_registers_[index];
+}
+
+void PipelineCPU::write_fp_register(u8 index, u64 value) {
+    if (index >= fp_registers_.size())
+        throw std::out_of_range("Floating-point register index out of range");
+    fp_registers_[index] = value;
 }
 
 u64 PipelineCPU::writeback_value(const Latch& latch) const {
     return latch.result;
+}
+
+bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::Flw: case Opcode::Fld:
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: return true;
+    default: return false;
+    }
+}
+bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+        return true;
+    default: return false;
+    }
+}
+bool PipelineCPU::uses_fp_rs2(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::Fsw: case Opcode::Fsd: return true;
+    default: return false;
+    }
 }
 
 bool PipelineCPU::drained() const noexcept {
@@ -113,7 +209,13 @@ void PipelineCPU::tick() {
 
     // WB: architectural register updates happen only at the end of the pipeline.
     if (mem_wb_.valid) {
-        if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
+        if (trace_ != nullptr) {
+            trace_->record({stats_.cycles, "cpu", "retire",
+                std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                mem_wb_.pc, 0, mem_wb_.instruction.raw});
+        }
+        if (mem_wb_.writes_fp) fp_registers_[mem_wb_.instruction.rd] = mem_wb_.result;
+        else if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
         if (mem_wb_.halt) halted_ = true;
         ++stats_.retired;
     }
@@ -121,6 +223,11 @@ void PipelineCPU::tick() {
 
     // A variable-latency data access freezes the pipeline behind MEM.
     if (memory_wait_cycles_ != 0) {
+        if (trace_ != nullptr) {
+            trace_->record({stats_.cycles, "cpu", "memory_stall",
+                std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                pending_mem_wb_.pc, pending_mem_wb_.address, memory_wait_cycles_});
+        }
         --memory_wait_cycles_;
         ++stats_.memory_stall_cycles;
         if (memory_wait_cycles_ == 0) {
@@ -172,6 +279,28 @@ void PipelineCPU::tick() {
             if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
             else next_mem_wb.result = memory_.read64(address);
             break;
+        case Opcode::Flw:
+            ensure_alignment(4);
+            if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = FPU::box_single(r.value); access_latency = r.latency; }
+            else next_mem_wb.result = FPU::box_single(coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address));
+            break;
+        case Opcode::Fld:
+            ensure_alignment(8);
+            if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
+            else next_mem_wb.result = coherent_ ? coherent_->read64(core_id_, address) : memory_.read64(address);
+            break;
+        case Opcode::Fsw:
+            ensure_alignment(4);
+            if (data_cache_) access_latency = data_cache_->write32(address, static_cast<u32>(ex_mem_.store_value));
+            else if (coherent_) coherent_->write32(core_id_, address, static_cast<u32>(ex_mem_.store_value));
+            else memory_.write32(address, static_cast<u32>(ex_mem_.store_value));
+            break;
+        case Opcode::Fsd:
+            ensure_alignment(8);
+            if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
+            else if (coherent_) coherent_->write64(core_id_, address, ex_mem_.store_value);
+            else memory_.write64(address, ex_mem_.store_value);
+            break;
         case Opcode::Lbu:
             if (data_cache_) { const auto r = data_cache_->read8(address); next_mem_wb.result = r.value; access_latency = r.latency; }
             else next_mem_wb.result = memory_.read8(address);
@@ -205,6 +334,35 @@ void PipelineCPU::tick() {
             if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
             else memory_.write64(address, ex_mem_.store_value);
             break;
+        case Opcode::Atomic: {
+            if (!coherent_) throw DecodeError("RV64A pipeline execution requires coherent memory");
+            const std::size_t width = ex_mem_.instruction.funct3 == 2 ? 4U : 8U;
+            ensure_alignment(width);
+            const u8 operation = static_cast<u8>((ex_mem_.instruction.raw >> 27U) & 0x1FU);
+            if (operation == 0b00010) {
+                next_mem_wb.result = coherent_->load_reserved(core_id_, address, width);
+            } else if (operation == 0b00011) {
+                next_mem_wb.result = coherent_->store_conditional(core_id_, address, ex_mem_.store_value, width);
+            } else {
+                using Atomic = memory::CoherentMemory::AtomicOp;
+                Atomic op = Atomic::Add;
+                switch (operation) {
+                case 0b00000: op = Atomic::Add; break;
+                case 0b00001: op = Atomic::Swap; break;
+                case 0b00100: op = Atomic::Xor; break;
+                case 0b01000: op = Atomic::Or; break;
+                case 0b01100: op = Atomic::And; break;
+                case 0b10000: op = Atomic::Min; break;
+                case 0b10100: op = Atomic::Max; break;
+                case 0b11000: op = Atomic::MinUnsigned; break;
+                case 0b11100: op = Atomic::MaxUnsigned; break;
+                default: throw DecodeError("Unsupported RV64A operation");
+                }
+                next_mem_wb.result = coherent_->atomic_rmw(core_id_, address, ex_mem_.store_value, width, op);
+            }
+            break;
+        }
+
         default: break;
         }
         } catch (const Error& error) {
@@ -226,7 +384,20 @@ void PipelineCPU::tick() {
             redirect = true;
             trap_in_mem = true;
             ++stats_.traps;
+            if (trace_ != nullptr) {
+                trace_->record({stats_.cycles, "cpu", "trap",
+                    std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                    ex_mem_.pc, address, static_cast<u64>(cause)});
+            }
             next_mem_wb = {};
+        }
+        if (!trap_in_mem && trace_ != nullptr &&
+            (is_load(ex_mem_.instruction.opcode) || is_store(ex_mem_.instruction.opcode))) {
+            trace_->record({stats_.cycles, "cpu",
+                is_load(ex_mem_.instruction.opcode) ? "memory_read" : "memory_write",
+                std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                ex_mem_.pc, address,
+                is_load(ex_mem_.instruction.opcode) ? next_mem_wb.result : ex_mem_.store_value});
         }
         if (!trap_in_mem && data_cache_ && access_latency > 1) {
             pending_mem_wb_ = next_mem_wb;
@@ -266,17 +437,17 @@ void PipelineCPU::tick() {
         case Opcode::Lui: result = imm; break;
         case Opcode::Auipc: result = id_ex_.pc + imm; break;
         case Opcode::Jal:
-            result = id_ex_.pc + 4U;
+            result = id_ex_.pc + id_ex_.instruction_length;
             redirect_target = id_ex_.pc + imm;
             redirect = id_ex_.predicted_next_pc != redirect_target ||
-                (redirect_target & 3U) != 0;
+                (redirect_target & 1U) != 0;
             break;
         case Opcode::Jalr:
-            result = id_ex_.pc + 4U;
+            result = id_ex_.pc + id_ex_.instruction_length;
             redirect_target = (lhs + imm) & ~u64{1};
             predictor_.update(id_ex_.pc, true, redirect_target, id_ex_.predicted_next_pc == redirect_target);
             redirect = id_ex_.predicted_next_pc != redirect_target ||
-                (redirect_target & 3U) != 0;
+                (redirect_target & 1U) != 0;
             break;
         case Opcode::Beq: case Opcode::Bne: case Opcode::Blt:
         case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu: {
@@ -288,10 +459,10 @@ void PipelineCPU::tick() {
             else if (op == Opcode::Bltu) taken = lhs < rhs_reg;
             else taken = lhs >= rhs_reg;
             const address_t target = id_ex_.pc + imm;
-            const address_t actual_next = taken ? target : id_ex_.pc + 4U;
+            const address_t actual_next = taken ? target : id_ex_.pc + id_ex_.instruction_length;
             predictor_.update(id_ex_.pc, taken, target, id_ex_.predicted_next_pc == actual_next);
             redirect = id_ex_.predicted_next_pc != actual_next ||
-                (taken && (target & 3U) != 0);
+                (taken && (target & 1U) != 0);
             redirect_target = actual_next;
             break;
         }
@@ -301,6 +472,9 @@ void PipelineCPU::tick() {
         case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
         case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
         case Opcode::Or: case Opcode::And:
+        case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+        case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+        case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
             result = ALU::execute(op, lhs, rhs_reg); break;
         case Opcode::Addiw: result = signed_word(static_cast<u32>(lhs + imm)); break;
         case Opcode::Slliw: result = signed_word(static_cast<u32>(lhs) << (imm & 31U)); break;
@@ -313,7 +487,7 @@ void PipelineCPU::tick() {
         case Opcode::Sraw: result = signed_word(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (rhs_reg & 31U))); break;
         case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
         case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
-        case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+        case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd: case Opcode::Atomic:
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = store_value;
             break;
@@ -356,6 +530,40 @@ void PipelineCPU::tick() {
                 ++stats_.traps;
             }
             break;
+        case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+            next_ex_mem.address = lhs + imm;
+            next_ex_mem.store_value = id_ex_.fp_rhs;
+            break;
+        case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+        case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+        case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+        case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+        case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+        case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD: {
+            FpOperation fp_op = FpOperation::Add;
+            switch (op) {
+            case Opcode::FaddS: case Opcode::FaddD: fp_op = FpOperation::Add; break;
+            case Opcode::FsubS: case Opcode::FsubD: fp_op = FpOperation::Subtract; break;
+            case Opcode::FmulS: case Opcode::FmulD: fp_op = FpOperation::Multiply; break;
+            case Opcode::FdivS: case Opcode::FdivD: fp_op = FpOperation::Divide; break;
+            case Opcode::FminS: case Opcode::FminD: fp_op = FpOperation::Minimum; break;
+            case Opcode::FmaxS: case Opcode::FmaxD: fp_op = FpOperation::Maximum; break;
+            case Opcode::FsgnjS: case Opcode::FsgnjD: fp_op = FpOperation::SignInject; break;
+            case Opcode::FsgnjnS: case Opcode::FsgnjnD: fp_op = FpOperation::SignInjectNegate; break;
+            case Opcode::FsgnjxS: case Opcode::FsgnjxD: fp_op = FpOperation::SignInjectXor; break;
+            case Opcode::FeqS: case Opcode::FeqD: fp_op = FpOperation::Equal; break;
+            case Opcode::FltS: case Opcode::FltD: fp_op = FpOperation::LessThan; break;
+            case Opcode::FleS: case Opcode::FleD: fp_op = FpOperation::LessEqual; break;
+            default: break;
+            }
+            const bool single = op == Opcode::FaddS || op == Opcode::FsubS ||
+                op == Opcode::FmulS || op == Opcode::FdivS || op == Opcode::FminS ||
+                op == Opcode::FmaxS || op == Opcode::FsgnjS || op == Opcode::FsgnjnS ||
+                op == Opcode::FsgnjxS || op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS;
+            result = FPU::execute(fp_op, id_ex_.fp_lhs, id_ex_.fp_rhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64);
+            break;
+        }
         case Opcode::Fence: break;
         case Opcode::Ebreak: next_ex_mem.halt = true; stop_fetch_ = true; squash_younger = true; break;
         case Opcode::Ecall:
@@ -371,11 +579,20 @@ void PipelineCPU::tick() {
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
         next_ex_mem.result = result;
-        next_ex_mem.writes_rd = writes_register(op);
+        next_ex_mem.writes_rd = writes_register(op) ||
+            op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS ||
+            op == Opcode::FeqD || op == Opcode::FltD || op == Opcode::FleD;
+        next_ex_mem.writes_fp = writes_fp_register(op);
         next_ex_mem.is_load = is_load(op);
         next_ex_mem.is_store = is_store(op);
         if (redirect) {
-            if ((redirect_target & 3U) != 0) {
+            if (trace_ != nullptr) {
+                trace_->record({stats_.cycles, "cpu", "control_redirect",
+                    std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                    id_ex_.pc, redirect_target,
+                    op == Opcode::Jal || op == Opcode::Jalr ? 1U : 0U});
+            }
+            if ((redirect_target & 1U) != 0) {
                 redirect_target = csrs_.enter_trap(
                     TrapCause::InstructionAddressMisaligned, id_ex_.pc, redirect_target);
                 next_ex_mem.valid = false;
@@ -388,11 +605,27 @@ void PipelineCPU::tick() {
     // ID: detect the classic load-use dependency; one bubble is inserted.
     bool stall = false;
     if (if_id_.valid && id_ex_.valid && is_load(id_ex_.instruction.opcode) &&
-        id_ex_.instruction.rd != 0) {
+        id_ex_.instruction.rd != 0 && id_ex_.instruction.opcode != Opcode::Flw &&
+        id_ex_.instruction.opcode != Opcode::Fld) {
         const auto op = decoder_.decode(if_id_.instruction.raw).opcode;
         const Instruction consumer = decoder_.decode(if_id_.instruction.raw);
         stall = (uses_rs1(op) && consumer.rs1 == id_ex_.instruction.rd) ||
                 (uses_rs2(op) && consumer.rs2 == id_ex_.instruction.rd);
+    }
+    if (if_id_.valid && !stall) {
+        const Instruction consumer = decoder_.decode(if_id_.instruction.raw);
+        const auto pending_fp_write = [](const Latch& latch) {
+            return latch.valid && PipelineCPU::writes_fp_register(latch.instruction.opcode);
+        };
+        const bool reads_fp1 = uses_fp_rs1(consumer.opcode);
+        const bool reads_fp2 = uses_fp_rs2(consumer.opcode);
+        const bool dep_id = pending_fp_write(id_ex_) &&
+            ((reads_fp1 && consumer.rs1 == id_ex_.instruction.rd) ||
+             (reads_fp2 && consumer.rs2 == id_ex_.instruction.rd));
+        const bool dep_ex = pending_fp_write(ex_mem_) &&
+            ((reads_fp1 && consumer.rs1 == ex_mem_.instruction.rd) ||
+             (reads_fp2 && consumer.rs2 == ex_mem_.instruction.rd));
+        stall = dep_id || dep_ex;
     }
 
     if (redirect || squash_younger) {
@@ -423,23 +656,46 @@ void PipelineCPU::tick() {
                     next_id_ex.valid = true;
                     next_id_ex.instruction = ins;
                     next_id_ex.pc = if_id_.pc;
+                    next_id_ex.instruction_length = if_id_.instruction_length;
                     next_id_ex.predicted_next_pc = if_id_.predicted_next_pc;
                     next_id_ex.lhs = registers_.read(ins.rs1);
                     next_id_ex.rhs = registers_.read(ins.rs2);
                     next_id_ex.store_value = next_id_ex.rhs;
+                    next_id_ex.fp_lhs = fp_registers_[ins.rs1];
+                    next_id_ex.fp_rhs = fp_registers_[ins.rs2];
                 }
             }
         }
         if (!trapped_in_decode && !halted_ && !stop_fetch_) {
             next_if_id.valid = true;
             next_if_id.pc = fetch_pc_;
-            if ((fetch_pc_ & 3U) != 0) {
+            if ((fetch_pc_ & 1U) != 0) {
                 next_if_id.fault = true;
                 next_if_id.fault_cause = TrapCause::InstructionAddressMisaligned;
                 next_if_id.fault_value = fetch_pc_;
             } else {
                 try {
-                    next_if_id.instruction.raw = memory_.read32(fetch_pc_);
+                    const u16 first_half = memory_.read16(fetch_pc_);
+                    if ((first_half & 3U) != 3U) {
+                        const auto expanded = RV64CDecompressor::decompress(first_half);
+                        if (!expanded) {
+                            next_if_id.fault = true;
+                            next_if_id.fault_cause = TrapCause::IllegalInstruction;
+                            next_if_id.fault_value = first_half;
+                        } else {
+                            next_if_id.instruction.raw = *expanded;
+                            next_if_id.instruction_length = 2;
+                        }
+                    } else if (!RV64CDecompressor::is_32bit_prefix(first_half)) {
+                        next_if_id.fault = true;
+                        next_if_id.fault_cause = TrapCause::IllegalInstruction;
+                        // mtval reports the low 32 bits of the unsupported
+                        // instruction-length prefix when the bytes are readable.
+                        next_if_id.fault_value = memory_.read32(fetch_pc_);
+                    } else {
+                        next_if_id.instruction.raw = memory_.read32(fetch_pc_);
+                        next_if_id.instruction_length = 4;
+                    }
                 } catch (const Error& error) {
                     if (error.code() != ErrorCode::OutOfBounds &&
                         error.code() != ErrorCode::MemoryAccessViolation) throw;
@@ -449,7 +705,7 @@ void PipelineCPU::tick() {
                 }
             }
             if (!next_if_id.fault) {
-                next_if_id.predicted_next_pc = fetch_pc_ + 4U;
+                next_if_id.predicted_next_pc = fetch_pc_ + next_if_id.instruction_length;
                 const Instruction fetched = decoder_.decode(next_if_id.instruction.raw);
                 const Opcode fetched_op = fetched.opcode;
                 const bool conditional = fetched_op == Opcode::Beq || fetched_op == Opcode::Bne ||
@@ -460,11 +716,11 @@ void PipelineCPU::tick() {
                     if (prediction.taken && prediction.target_valid) {
                         next_if_id.predicted_next_pc = prediction.target;
                         fetch_pc_ = prediction.target;
-                    } else fetch_pc_ += 4U;
+                    } else fetch_pc_ += next_if_id.instruction_length;
                 } else if (fetched_op == Opcode::Jal) {
                     next_if_id.predicted_next_pc = fetch_pc_ + immediate_bits(fetched.immediate);
                     fetch_pc_ = next_if_id.predicted_next_pc;
-                } else fetch_pc_ += 4U;
+                } else fetch_pc_ += next_if_id.instruction_length;
             }
         }
     }

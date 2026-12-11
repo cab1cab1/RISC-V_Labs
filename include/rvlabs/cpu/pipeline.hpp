@@ -1,12 +1,16 @@
 #pragma once
 
+#include <array>
+
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/coherence.hpp"
 #include "rvlabs/memory/cache.hpp"
+#include "rvlabs/simulation/trace.hpp"
 
 namespace rvlabs::cpu {
 
@@ -26,12 +30,16 @@ public:
 
     explicit PipelineCPU(memory::Memory& memory);
     PipelineCPU(memory::Memory& memory, memory::Cache& data_cache);
+    PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id);
 
     void reset();
     void tick();
+    void set_trace_recorder(simulation::TraceRecorder* recorder) noexcept { trace_ = recorder; }
     void run(cycle_t max_cycles = 0);
 
     [[nodiscard]] u64 read_register(u8 index) const { return registers_.read(index); }
+    [[nodiscard]] u64 read_fp_register(u8 index) const;
+    void write_fp_register(u8 index, u64 value);
     [[nodiscard]] address_t fetch_pc() const noexcept { return fetch_pc_; }
     [[nodiscard]] bool halted() const noexcept { return halted_; }
     [[nodiscard]] bool drained() const noexcept;
@@ -45,10 +53,14 @@ private:
         bool valid = false;
         Instruction instruction{};
         address_t pc = 0;
+        u8 instruction_length = 4;
         u64 lhs = 0;
         u64 rhs = 0;
         u64 result = 0;
         u64 store_value = 0;
+        u64 fp_lhs = 0;
+        u64 fp_rhs = 0;
+        bool writes_fp = false;
         address_t address = 0;
         bool writes_rd = false;
         bool is_load = false;
@@ -65,9 +77,12 @@ private:
 
     memory::Memory& memory_;
     memory::Cache* data_cache_ = nullptr;
+    memory::CoherentMemory* coherent_ = nullptr;
+    std::size_t core_id_ = 0;
     Latch pending_mem_wb_{};
     cycle_t memory_wait_cycles_ = 0;
     Registers registers_{};
+    std::array<u64, 32> fp_registers_{};
     Decoder decoder_{};
     BranchPredictor predictor_{};
     CSRFile csrs_{};
@@ -75,6 +90,7 @@ private:
     bool halted_ = false;
     bool stop_fetch_ = false;
     Statistics stats_{};
+    simulation::TraceRecorder* trace_ = nullptr;
     Latch if_id_{};
     Latch id_ex_{};
     Latch ex_mem_{};
@@ -86,6 +102,9 @@ private:
     [[nodiscard]] static bool is_load(Opcode opcode) noexcept;
     [[nodiscard]] static bool is_store(Opcode opcode) noexcept;
     [[nodiscard]] u64 writeback_value(const Latch& latch) const;
+    [[nodiscard]] static bool writes_fp_register(Opcode opcode) noexcept;
+    [[nodiscard]] static bool uses_fp_rs1(Opcode opcode) noexcept;
+    [[nodiscard]] static bool uses_fp_rs2(Opcode opcode) noexcept;
 };
 
 } // namespace rvlabs::cpu

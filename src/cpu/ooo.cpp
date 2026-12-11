@@ -1,0 +1,825 @@
+#include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/common/errors.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <limits>
+#include <iterator>
+#include <stdexcept>
+#include <utility>
+
+namespace rvlabs::cpu {
+
+std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program) {
+    Decoder decoder;
+    std::vector<OoInstruction> decoded;
+    decoded.reserve(program.size());
+    for (std::size_t pc = 0; pc < program.size(); ++pc) {
+        const Instruction ins = decoder.decode(program[pc]);
+        if (!ins.valid())
+            throw Error(ErrorCode::InvalidInstruction, "Unsupported or illegal instruction in OoO input program");
+        OoInstruction out{};
+        out.rd = ins.rd;
+        out.rs1 = ins.rs1;
+        out.rs2 = ins.rs2;
+        out.immediate = ins.immediate;
+        switch (ins.opcode) {
+        case Opcode::Jal: {
+            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
+            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
+                static_cast<u64>(target_bytes / 4) >= program.size())
+                throw Error(ErrorCode::InvalidInstruction, "OoO JAL target is outside the encoded program");
+            out.opcode = ins.rd == 0 ? OoOpcode::Jump : OoOpcode::JumpAndLink;
+            out.immediate = target_bytes / 4;
+            out.link_value = static_cast<u64>((pc + 1U) * 4U);
+            break;
+        }
+        case Opcode::Jalr:
+            out.opcode = ins.rd == 0 ? OoOpcode::JumpRegister : OoOpcode::JumpRegisterAndLink;
+            out.link_value = static_cast<u64>((pc + 1U) * 4U);
+            break;
+        case Opcode::Lui:
+            out.opcode = OoOpcode::LoadUpperImmediate;
+            break;
+        case Opcode::Auipc:
+            out.opcode = OoOpcode::AddUpperImmediate;
+            out.immediate = static_cast<i64>(
+                static_cast<u64>(pc * 4U) + static_cast<u64>(ins.immediate));
+            break;
+        case Opcode::Addi: out.opcode = OoOpcode::AddImmediate; break;
+        case Opcode::Andi: out.opcode = OoOpcode::AndImmediate; break;
+        case Opcode::Ori: out.opcode = OoOpcode::OrImmediate; break;
+        case Opcode::Xori: out.opcode = OoOpcode::XorImmediate; break;
+        case Opcode::Slli: out.opcode = OoOpcode::ShiftLeftImmediate; break;
+        case Opcode::Srli: out.opcode = OoOpcode::ShiftRightLogicalImmediate; break;
+        case Opcode::Srai: out.opcode = OoOpcode::ShiftRightArithmeticImmediate; break;
+        case Opcode::Slti: out.opcode = OoOpcode::SetLessThanImmediate; break;
+        case Opcode::Sltiu: out.opcode = OoOpcode::SetLessThanUnsignedImmediate; break;
+        case Opcode::And: out.opcode = OoOpcode::And; break;
+        case Opcode::Or: out.opcode = OoOpcode::Or; break;
+        case Opcode::Xor: out.opcode = OoOpcode::Xor; break;
+        case Opcode::Sll: out.opcode = OoOpcode::ShiftLeft; break;
+        case Opcode::Srl: out.opcode = OoOpcode::ShiftRightLogical; break;
+        case Opcode::Sra: out.opcode = OoOpcode::ShiftRightArithmetic; break;
+        case Opcode::Slt: out.opcode = OoOpcode::SetLessThan; break;
+        case Opcode::Sltu: out.opcode = OoOpcode::SetLessThanUnsigned; break;
+        case Opcode::Add:
+            out.opcode = OoOpcode::Add;
+            break;
+        case Opcode::Sub:
+            out.opcode = OoOpcode::Sub;
+            break;
+        case Opcode::Mul: out.opcode = OoOpcode::Mul; break;
+        case Opcode::Mulh: out.opcode = OoOpcode::MulHigh; break;
+        case Opcode::Mulhsu: out.opcode = OoOpcode::MulHighSignedUnsigned; break;
+        case Opcode::Mulhu: out.opcode = OoOpcode::MulHighUnsigned; break;
+        case Opcode::Div: out.opcode = OoOpcode::Div; break;
+        case Opcode::Divu: out.opcode = OoOpcode::DivUnsigned; break;
+        case Opcode::Rem: out.opcode = OoOpcode::Remainder; break;
+        case Opcode::Remu: out.opcode = OoOpcode::RemainderUnsigned; break;
+        case Opcode::Addw: out.opcode = OoOpcode::AddWord; break;
+        case Opcode::Subw: out.opcode = OoOpcode::SubWord; break;
+        case Opcode::Mulw: out.opcode = OoOpcode::MultiplyWord; break;
+        case Opcode::Divw: out.opcode = OoOpcode::DivideWord; break;
+        case Opcode::Divuw: out.opcode = OoOpcode::DivideWordUnsigned; break;
+        case Opcode::Remw: out.opcode = OoOpcode::RemainderWord; break;
+        case Opcode::Remuw: out.opcode = OoOpcode::RemainderWordUnsigned; break;
+        case Opcode::Sllw: out.opcode = OoOpcode::ShiftLeftWord; break;
+        case Opcode::Srlw: out.opcode = OoOpcode::ShiftRightLogicalWord; break;
+        case Opcode::Sraw: out.opcode = OoOpcode::ShiftRightArithmeticWord; break;
+        case Opcode::Addiw: out.opcode = OoOpcode::AddImmediateWord; break;
+        case Opcode::Slliw: out.opcode = OoOpcode::ShiftLeftImmediateWord; break;
+        case Opcode::Srliw: out.opcode = OoOpcode::ShiftRightLogicalImmediateWord; break;
+        case Opcode::Sraiw: out.opcode = OoOpcode::ShiftRightArithmeticImmediateWord; break;
+        case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
+        case Opcode::Bltu: case Opcode::Bgeu: {
+            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
+            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
+                static_cast<u64>(target_bytes / 4) >= program.size())
+                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the encoded program");
+            switch (ins.opcode) {
+            case Opcode::Beq: out.opcode = OoOpcode::BranchEqual; break;
+            case Opcode::Bne: out.opcode = OoOpcode::BranchNotEqual; break;
+            case Opcode::Blt: out.opcode = OoOpcode::BranchLessThan; break;
+            case Opcode::Bge: out.opcode = OoOpcode::BranchGreaterEqual; break;
+            case Opcode::Bltu: out.opcode = OoOpcode::BranchLessThanUnsigned; break;
+            case Opcode::Bgeu: out.opcode = OoOpcode::BranchGreaterEqualUnsigned; break;
+            default: break;
+            }
+            out.immediate = target_bytes / 4;
+            break;
+        }
+        case Opcode::Ebreak:
+            out.opcode = OoOpcode::Halt;
+            break;
+        case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
+        case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
+            out.opcode = OoOpcode::Load;
+            out.memory_width = ins.opcode == Opcode::Lb || ins.opcode == Opcode::Lbu ? 1 :
+                ins.opcode == Opcode::Lh || ins.opcode == Opcode::Lhu ? 2 :
+                ins.opcode == Opcode::Ld ? 8 : 4;
+            out.unsigned_load = ins.opcode == Opcode::Lbu || ins.opcode == Opcode::Lhu || ins.opcode == Opcode::Lwu;
+            break;
+        case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+            out.opcode = OoOpcode::Store;
+            out.memory_width = ins.opcode == Opcode::Sb ? 1 : ins.opcode == Opcode::Sh ? 2 :
+                ins.opcode == Opcode::Sw ? 4 : 8;
+            break;
+        case Opcode::Fence:
+            out.opcode = OoOpcode::Fence;
+            out.rd = 0;
+            out.rs1 = 0;
+            out.rs2 = 0;
+            break;
+        case Opcode::Ecall: case Opcode::Mret:
+            throw Error(ErrorCode::InvalidInstruction, "System instruction is not supported by the OoO core");
+        default:
+            throw Error(ErrorCode::InvalidInstruction, "Instruction is not implemented by the OoO decoder adapter");
+        }
+        decoded.push_back(out);
+    }
+    return decoded;
+}
+
+OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
+    : program_(std::move(program)), config_(config) {
+    if (std::any_of(program_.begin(), program_.end(), [](const OoInstruction& ins) {
+        return ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store;
+    })) throw Error(ErrorCode::InvalidConfiguration, "Memory instructions require the OoO memory constructor");
+    if (config_.physical_registers <= architectural_registers ||
+        config_.reorder_buffer_entries == 0 ||
+        config_.reservation_station_entries == 0 ||
+        config_.dispatch_width == 0 || config_.issue_width == 0 ||
+        config_.commit_width == 0 || config_.multiply_latency == 0 ||
+        config_.divide_latency == 0) {
+        throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
+    }
+    reset();
+}
+
+OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoOConfig config)
+    : program_(std::move(program)), config_(config), memory_(&memory) {
+    if (config_.physical_registers <= architectural_registers ||
+        config_.reorder_buffer_entries == 0 || config_.reservation_station_entries == 0 ||
+        config_.dispatch_width == 0 || config_.issue_width == 0 || config_.commit_width == 0 ||
+        config_.multiply_latency == 0 || config_.divide_latency == 0)
+        throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
+    for (const auto& instruction : program_)
+        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
+            instruction.memory_width != 1 && instruction.memory_width != 2 &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+    reset();
+}
+
+void OoOCore::reset() {
+    rename_map_.fill(0);
+    physical_.assign(config_.physical_registers, {});
+    free_physical_.clear();
+    retired_physical_.clear();
+    rob_.clear();
+    stations_.clear();
+    executing_.clear();
+    load_store_queue_.clear();
+    architectural_.fill(0);
+    pc_ = 0;
+    next_sequence_ = 0;
+    halt_dispatched_ = false;
+    halted_ = false;
+    recovery_pending_ = false;
+    recovery_sequence_ = 0;
+    recovery_target_ = 0;
+    stats_ = {};
+    trap_ = {};
+
+    // Physical register zero is the immutable architectural x0.
+    physical_[0] = {0, true};
+    for (std::size_t i = 1; i < architectural_registers; ++i) {
+        rename_map_[i] = i;
+        physical_[i] = {0, true};
+    }
+    for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
+        free_physical_.push_back(i);
+}
+
+bool OoOCore::drained() const noexcept {
+    return pc_ >= program_.size() && rob_.empty() && stations_.empty() &&
+        executing_.empty() && load_store_queue_.empty();
+}
+
+u64 OoOCore::read_register(u8 index) const {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Architectural register index out of range");
+    return index == 0 ? 0 : architectural_[index];
+}
+
+cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
+    if (opcode == OoOpcode::Mul || opcode == OoOpcode::MulHigh ||
+        opcode == OoOpcode::MulHighSignedUnsigned || opcode == OoOpcode::MulHighUnsigned ||
+        opcode == OoOpcode::MultiplyWord) return config_.multiply_latency;
+    if (opcode == OoOpcode::Div || opcode == OoOpcode::DivUnsigned ||
+        opcode == OoOpcode::Remainder || opcode == OoOpcode::RemainderUnsigned ||
+        opcode == OoOpcode::DivideWord || opcode == OoOpcode::DivideWordUnsigned ||
+        opcode == OoOpcode::RemainderWord || opcode == OoOpcode::RemainderWordUnsigned)
+        return config_.divide_latency;
+    return 1;
+}
+
+bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
+    if (rob_.size() >= config_.reorder_buffer_entries ||
+        stations_.size() >= config_.reservation_station_entries)
+        return false;
+    return instruction.opcode == OoOpcode::Halt || instruction.opcode == OoOpcode::Store ||
+        instruction.opcode == OoOpcode::Fence || instruction.rd == 0 || !free_physical_.empty();
+}
+
+void OoOCore::dispatch() {
+    std::size_t count = 0;
+    while (pc_ < program_.size() && count < config_.dispatch_width &&
+           !halt_dispatched_) {
+        const auto& instruction = program_[pc_];
+        if (!can_dispatch(instruction)) {
+            if (rob_.size() >= config_.reorder_buffer_entries) ++stats_.rob_stalls;
+            else if (stations_.size() >= config_.reservation_station_entries)
+                ++stats_.reservation_stalls;
+            else ++stats_.rename_stalls;
+            break;
+        }
+
+        ReorderEntry reorder{};
+        reorder.sequence = next_sequence_++;
+        reorder.pc = static_cast<u64>(pc_) * 4U;
+        reorder.halt = instruction.opcode == OoOpcode::Halt;
+        reorder.complete = reorder.halt;
+        ReservationEntry station{};
+        station.rob_index = reorder.sequence;
+        station.opcode = instruction.opcode;
+        station.immediate = instruction.immediate;
+        station.link_value = instruction.link_value;
+        reorder.store = instruction.opcode == OoOpcode::Store;
+        reorder.fence = instruction.opcode == OoOpcode::Fence;
+        reorder.memory_width = instruction.memory_width;
+        reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
+            instruction.opcode == OoOpcode::JumpRegister || instruction.opcode == OoOpcode::JumpRegisterAndLink ||
+            instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
+            instruction.opcode == OoOpcode::BranchLessThan || instruction.opcode == OoOpcode::BranchGreaterEqual ||
+            instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
+            instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned;
+        if (reorder.branch) {
+            if (instruction.opcode != OoOpcode::JumpRegister && instruction.opcode != OoOpcode::JumpRegisterAndLink &&
+                (instruction.immediate < 0 || static_cast<u64>(instruction.immediate) >= program_.size()))
+                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the program");
+            reorder.rename_checkpoint = rename_map_;
+        }
+
+        if (instruction.opcode != OoOpcode::Halt) {
+            if (instruction.rs1 >= architectural_registers ||
+                instruction.rs2 >= architectural_registers ||
+                instruction.rd >= architectural_registers)
+                throw Error(ErrorCode::InvalidInstruction, "Out-of-range architectural register in OoO instruction");
+
+            if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
+                instruction.opcode != OoOpcode::LoadUpperImmediate &&
+                instruction.opcode != OoOpcode::AddUpperImmediate &&
+                instruction.opcode != OoOpcode::Fence) {
+                station.source1 = rename_map_[instruction.rs1];
+                station.source1_ready = physical_[station.source1].ready;
+                station.value1 = physical_[station.source1].value;
+            }
+            if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::AndImmediate &&
+                instruction.opcode != OoOpcode::OrImmediate && instruction.opcode != OoOpcode::XorImmediate &&
+                instruction.opcode != OoOpcode::ShiftLeftImmediate &&
+                instruction.opcode != OoOpcode::ShiftRightLogicalImmediate &&
+                instruction.opcode != OoOpcode::ShiftRightArithmeticImmediate &&
+                instruction.opcode != OoOpcode::SetLessThanImmediate &&
+                instruction.opcode != OoOpcode::SetLessThanUnsignedImmediate &&
+                instruction.opcode != OoOpcode::AddImmediateWord &&
+                instruction.opcode != OoOpcode::ShiftLeftImmediateWord &&
+                instruction.opcode != OoOpcode::ShiftRightLogicalImmediateWord &&
+                instruction.opcode != OoOpcode::ShiftRightArithmeticImmediateWord &&
+                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Jump &&
+                instruction.opcode != OoOpcode::LoadUpperImmediate &&
+                instruction.opcode != OoOpcode::AddUpperImmediate &&
+                instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
+                instruction.opcode != OoOpcode::JumpRegisterAndLink && instruction.opcode != OoOpcode::Fence) {
+                station.source2 = rename_map_[instruction.rs2];
+                station.source2_ready = physical_[station.source2].ready;
+                station.value2 = physical_[station.source2].value;
+            }
+
+            if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) {
+                if (!memory_) throw Error(ErrorCode::InvalidConfiguration, "OoO memory instruction has no memory");
+                load_store_queue_.push_back({reorder.sequence, instruction.opcode == OoOpcode::Store,
+                    false, 0, instruction.memory_width, 0, instruction.unsigned_load});
+                if (instruction.opcode == OoOpcode::Store) ++stats_.store_queue_entries;
+            }
+            if (instruction.rd != 0) {
+                reorder.architectural_destination = instruction.rd;
+                reorder.old_physical = rename_map_[instruction.rd];
+                reorder.new_physical = free_physical_.front();
+                free_physical_.pop_front();
+                rename_map_[instruction.rd] = reorder.new_physical;
+                physical_[reorder.new_physical].ready = false;
+                physical_[reorder.new_physical].value = 0;
+                station.destination = reorder.new_physical;
+            }
+        }
+
+        rob_.push_back(reorder);
+        if (!reorder.halt) stations_.push_back(station);
+        else halt_dispatched_ = true;
+        ++pc_;
+        ++count;
+        ++stats_.dispatched;
+    }
+}
+
+void OoOCore::issue() {
+    std::size_t issued = 0;
+    for (auto it = stations_.begin(); it != stations_.end() &&
+         issued < config_.issue_width;) {
+        if (!it->source1_ready || !it->source2_ready) { ++it; continue; }
+        if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store || it->opcode == OoOpcode::Fence) &&
+            !memory_issue_allowed(*it)) { ++stats_.load_queue_stalls; ++it; continue; }
+        const bool is_branch = it->opcode == OoOpcode::BranchEqual || it->opcode == OoOpcode::BranchNotEqual ||
+            it->opcode == OoOpcode::BranchLessThan || it->opcode == OoOpcode::BranchGreaterEqual ||
+            it->opcode == OoOpcode::BranchLessThanUnsigned ||
+            it->opcode == OoOpcode::BranchGreaterEqualUnsigned || it->opcode == OoOpcode::Jump ||
+            it->opcode == OoOpcode::JumpAndLink || it->opcode == OoOpcode::JumpRegister ||
+            it->opcode == OoOpcode::JumpRegisterAndLink;
+        if (is_branch) {
+            const auto current = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (current == rob_.end())
+                throw Error(ErrorCode::SimulationError, "OoO branch lost its ROB entry before issue");
+            const bool older_branch_unresolved = std::any_of(rob_.begin(), current,
+                [](const ReorderEntry& entry) { return entry.branch && !entry.complete; });
+            if (older_branch_unresolved) { ++it; continue; }
+        }
+        if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store) {
+            const auto queue = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
+                [&](const LoadStoreEntry& entry) { return entry.sequence == it->rob_index; });
+            if (queue == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO LSQ entry missing");
+            queue->address = static_cast<address_t>(it->value1 + static_cast<u64>(it->immediate));
+            queue->address_ready = true;
+            queue->data = it->value2;
+            auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (rob_entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO memory ROB entry missing");
+            rob_entry->memory_address = queue->address;
+            if (queue->width > 1U &&
+                (queue->address & static_cast<address_t>(queue->width - 1U)) != 0) {
+                rob_entry->fault = true;
+                rob_entry->fault_cause = queue->store
+                    ? OoOTrapCause::StoreAddressMisaligned
+                    : OoOTrapCause::LoadAddressMisaligned;
+                rob_entry->fault_value = queue->address;
+                rob_entry->complete = true;
+                ++stats_.completed;
+                it = stations_.erase(it);
+                ++issued;
+                ++stats_.issued;
+                continue;
+            }
+            rob_entry->memory_width = queue->width;
+            rob_entry->store_value = queue->data;
+            if (it->opcode == OoOpcode::Load) {
+                u64 value = 0;
+                try {
+                    value = execute_load(*it);
+                } catch (const Error& error) {
+                    if (error.code() != ErrorCode::OutOfBounds) throw;
+                    rob_entry->fault = true;
+                    rob_entry->fault_cause = OoOTrapCause::LoadAccessFault;
+                    rob_entry->fault_value = queue->address;
+                    rob_entry->complete = true;
+                    ++stats_.completed;
+                    it = stations_.erase(it);
+                    ++issued;
+                    ++stats_.issued;
+                    continue;
+                }
+                if (it->destination != no_register) {
+                    physical_[it->destination].value = value;
+                    physical_[it->destination].ready = true;
+                }
+                rob_entry->result = value;
+                rob_entry->complete = true;
+                ++stats_.completed;
+                for (auto& waiting : stations_) {
+                    if (waiting.source1 == it->destination && it->destination != no_register) {
+                        waiting.value1 = value; waiting.source1_ready = true;
+                    }
+                    if (waiting.source2 == it->destination && it->destination != no_register) {
+                        waiting.value2 = value; waiting.source2_ready = true;
+                    }
+                }
+            } else {
+                rob_entry->complete = true;
+                ++stats_.completed;
+            }
+            it = stations_.erase(it);
+            ++issued; ++stats_.issued;
+            continue;
+        }
+        if (it->opcode == OoOpcode::Fence) {
+            auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (rob_entry != rob_.end()) rob_entry->complete = true;
+            it = stations_.erase(it);
+            ++issued; ++stats_.issued;
+            continue;
+        }
+        executing_.push_back({*it, latency(it->opcode)});
+        it = stations_.erase(it);
+        ++issued;
+        ++stats_.issued;
+    }
+}
+
+bool OoOCore::memory_issue_allowed(const ReservationEntry& operation) const {
+    const auto current = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
+        [&](const LoadStoreEntry& entry) { return entry.sequence == operation.rob_index; });
+    if (operation.opcode == OoOpcode::Fence) {
+        return std::none_of(load_store_queue_.begin(), load_store_queue_.end(),
+            [&](const LoadStoreEntry& entry) { return entry.sequence < operation.rob_index; });
+    }
+    if (current == load_store_queue_.end()) return false;
+    for (auto it = load_store_queue_.begin(); it != current; ++it) {
+        if (!it->store) continue;
+        if (!it->address_ready) return false;
+        // Once an older store's address is known, any overlap can be
+        // resolved by byte-wise forwarding at load execution. Waiting here
+        // would unnecessarily serialize partial-overlap accesses and can
+        // prevent the LSQ from modeling common store-to-load forwarding.
+    }
+    const auto rob_current = std::find_if(rob_.begin(), rob_.end(),
+        [&](const ReorderEntry& entry) { return entry.sequence == operation.rob_index; });
+    if (rob_current != rob_.end() && std::any_of(rob_.begin(), rob_current,
+        [](const ReorderEntry& entry) { return entry.fence; })) return false;
+    return true;
+}
+
+u64 OoOCore::execute_load(const ReservationEntry& operation) {
+    const auto current = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
+        [&](const LoadStoreEntry& entry) { return entry.sequence == operation.rob_index; });
+    if (current == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO load missing LSQ entry");
+    u64 raw = 0;
+    switch (current->width) {
+    case 1: raw = memory_->read8(current->address); break;
+    case 2: raw = memory_->read16(current->address); break;
+    case 4: raw = memory_->read32(current->address); break;
+    case 8: raw = memory_->read64(current->address); break;
+    default: throw Error(ErrorCode::SimulationError, "Invalid OoO load width");
+    }
+
+    // Overlay bytes from all older stores in program order. Later older
+    // stores overwrite earlier ones, so the youngest matching store wins
+    // independently for each byte of a partially-overlapping load.
+    bool forwarded = false;
+    const u64 load_begin = current->address;
+    const u64 load_end = load_begin + current->width;
+    for (auto it = load_store_queue_.begin(); it != current; ++it) {
+        if (!it->store || !it->address_ready) continue;
+        const u64 store_begin = it->address;
+        const u64 store_end = store_begin + it->width;
+        const u64 overlap_begin = std::max(load_begin, store_begin);
+        const u64 overlap_end = std::min(load_end, store_end);
+        for (u64 address = overlap_begin; address < overlap_end; ++address) {
+            const unsigned store_shift = static_cast<unsigned>((address - store_begin) * 8U);
+            const unsigned load_shift = static_cast<unsigned>((address - load_begin) * 8U);
+            const u64 byte_value = (it->data >> store_shift) & 0xFFU;
+            raw = (raw & ~(u64{0xFF} << load_shift)) | (byte_value << load_shift);
+            forwarded = true;
+        }
+    }
+    if (forwarded) ++stats_.load_forwardings;
+    if (!current->unsigned_load) {
+        if (current->width == 1) return static_cast<u64>(static_cast<i64>(static_cast<std::int8_t>(raw)));
+        if (current->width == 2) return static_cast<u64>(static_cast<i64>(static_cast<std::int16_t>(raw)));
+        if (current->width == 4) return static_cast<u64>(static_cast<i64>(static_cast<std::int32_t>(raw)));
+    }
+    return raw;
+}
+
+void OoOCore::commit_store(const ReorderEntry& entry) {
+    if (!memory_) throw Error(ErrorCode::SimulationError, "OoO store has no memory");
+    switch (entry.memory_width) {
+    case 1: memory_->write8(entry.memory_address, static_cast<u8>(entry.store_value)); break;
+    case 2: memory_->write16(entry.memory_address, static_cast<u16>(entry.store_value)); break;
+    case 4: memory_->write32(entry.memory_address, static_cast<u32>(entry.store_value)); break;
+    case 8: memory_->write64(entry.memory_address, entry.store_value); break;
+    default: throw Error(ErrorCode::SimulationError, "Invalid OoO store width");
+    }
+}
+
+u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
+    const auto sign_extend_word = [](u32 value) -> u64 {
+        return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
+    };
+    const auto high_unsigned = [](u64 a, u64 b) -> u64 {
+        const u64 a0 = static_cast<u32>(a), a1 = a >> 32U;
+        const u64 b0 = static_cast<u32>(b), b1 = b >> 32U;
+        const u64 p0 = a0 * b0, p1 = a0 * b1, p2 = a1 * b0, p3 = a1 * b1;
+        const u64 carry = (p0 >> 32U) + static_cast<u32>(p1) + static_cast<u32>(p2);
+        return p3 + (p1 >> 32U) + (p2 >> 32U) + (carry >> 32U);
+    };
+    switch (opcode) {
+    case OoOpcode::Add: return lhs + rhs;
+    case OoOpcode::Sub: return lhs - rhs;
+    case OoOpcode::Mul: return lhs * rhs;
+    case OoOpcode::MulHighUnsigned: return high_unsigned(lhs, rhs);
+    case OoOpcode::MulHigh: return high_unsigned(lhs, rhs) -
+        ((lhs >> 63U) ? rhs : 0U) - ((rhs >> 63U) ? lhs : 0U);
+    case OoOpcode::MulHighSignedUnsigned: return high_unsigned(lhs, rhs) -
+        ((lhs >> 63U) ? rhs : 0U);
+    case OoOpcode::MultiplyWord: return sign_extend_word(static_cast<u32>(lhs * rhs));
+    case OoOpcode::DivUnsigned:
+        return rhs == 0 ? std::numeric_limits<u64>::max() : lhs / rhs;
+    case OoOpcode::Div: {
+        const auto signed_lhs = std::bit_cast<std::int64_t>(lhs);
+        const auto signed_rhs = std::bit_cast<std::int64_t>(rhs);
+        if (rhs == 0) return std::numeric_limits<u64>::max();
+        if (signed_lhs == std::numeric_limits<std::int64_t>::min() && signed_rhs == -1)
+            return lhs; // RISC-V signed division overflow result.
+        return std::bit_cast<u64>(signed_lhs / signed_rhs);
+    }
+    case OoOpcode::RemainderUnsigned: return rhs == 0 ? lhs : lhs % rhs;
+    case OoOpcode::Remainder: {
+        const auto a = std::bit_cast<std::int64_t>(lhs);
+        const auto b = std::bit_cast<std::int64_t>(rhs);
+        if (b == 0) return lhs;
+        if (a == std::numeric_limits<std::int64_t>::min() && b == -1) return 0;
+        return std::bit_cast<u64>(a % b);
+    }
+    case OoOpcode::AddWord: return sign_extend_word(static_cast<u32>(lhs + rhs));
+    case OoOpcode::SubWord: return sign_extend_word(static_cast<u32>(lhs - rhs));
+    case OoOpcode::ShiftLeftWord: return sign_extend_word(static_cast<u32>(lhs) << (rhs & 31U));
+    case OoOpcode::ShiftRightLogicalWord: return sign_extend_word(static_cast<u32>(lhs) >> (rhs & 31U));
+    case OoOpcode::ShiftRightArithmeticWord:
+        return sign_extend_word(static_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (rhs & 31U)));
+    case OoOpcode::DivideWord: {
+        const auto a = std::bit_cast<std::int32_t>(static_cast<u32>(lhs));
+        const auto b = std::bit_cast<std::int32_t>(static_cast<u32>(rhs));
+        if (b == 0) return sign_extend_word(~u32{0});
+        if (a == std::numeric_limits<std::int32_t>::min() && b == -1)
+            return sign_extend_word(static_cast<u32>(a));
+        return sign_extend_word(static_cast<u32>(a / b));
+    }
+    case OoOpcode::DivideWordUnsigned: {
+        const u32 a = static_cast<u32>(lhs), b = static_cast<u32>(rhs);
+        return sign_extend_word(b == 0 ? ~u32{0} : a / b);
+    }
+    case OoOpcode::RemainderWord: {
+        const auto a = std::bit_cast<std::int32_t>(static_cast<u32>(lhs));
+        const auto b = std::bit_cast<std::int32_t>(static_cast<u32>(rhs));
+        if (b == 0) return sign_extend_word(static_cast<u32>(a));
+        if (a == std::numeric_limits<std::int32_t>::min() && b == -1) return 0;
+        return sign_extend_word(static_cast<u32>(a % b));
+    }
+    case OoOpcode::RemainderWordUnsigned: {
+        const u32 a = static_cast<u32>(lhs), b = static_cast<u32>(rhs);
+        return sign_extend_word(b == 0 ? a : a % b);
+    }
+    case OoOpcode::AddImmediateWord: return sign_extend_word(static_cast<u32>(lhs + static_cast<u64>(immediate)));
+    case OoOpcode::ShiftLeftImmediateWord: return sign_extend_word(static_cast<u32>(lhs) << (static_cast<u64>(immediate) & 31U));
+    case OoOpcode::ShiftRightLogicalImmediateWord: return sign_extend_word(static_cast<u32>(lhs) >> (static_cast<u64>(immediate) & 31U));
+    case OoOpcode::ShiftRightArithmeticImmediateWord:
+        return sign_extend_word(static_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (static_cast<u64>(immediate) & 31U)));
+    case OoOpcode::LoadUpperImmediate: return static_cast<u64>(immediate);
+    case OoOpcode::AddUpperImmediate: return static_cast<u64>(immediate);
+    case OoOpcode::AddImmediate: return lhs + static_cast<u64>(immediate);
+    case OoOpcode::AndImmediate: return lhs & static_cast<u64>(immediate);
+    case OoOpcode::OrImmediate: return lhs | static_cast<u64>(immediate);
+    case OoOpcode::XorImmediate: return lhs ^ static_cast<u64>(immediate);
+    case OoOpcode::ShiftLeftImmediate: return lhs << (static_cast<u64>(immediate) & 63U);
+    case OoOpcode::ShiftRightLogicalImmediate: return lhs >> (static_cast<u64>(immediate) & 63U);
+    case OoOpcode::ShiftRightArithmeticImmediate:
+        return std::bit_cast<u64>(std::bit_cast<i64>(lhs) >> (static_cast<u64>(immediate) & 63U));
+    case OoOpcode::SetLessThanImmediate:
+        return std::bit_cast<i64>(lhs) < immediate ? 1U : 0U;
+    case OoOpcode::SetLessThanUnsignedImmediate:
+        return lhs < static_cast<u64>(immediate) ? 1U : 0U;
+    case OoOpcode::And: return lhs & rhs;
+    case OoOpcode::Or: return lhs | rhs;
+    case OoOpcode::Xor: return lhs ^ rhs;
+    case OoOpcode::ShiftLeft: return lhs << (rhs & 63U);
+    case OoOpcode::ShiftRightLogical: return lhs >> (rhs & 63U);
+    case OoOpcode::ShiftRightArithmetic:
+        return std::bit_cast<u64>(std::bit_cast<i64>(lhs) >> (rhs & 63U));
+    case OoOpcode::SetLessThan: return std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs) ? 1U : 0U;
+    case OoOpcode::SetLessThanUnsigned: return lhs < rhs ? 1U : 0U;
+    case OoOpcode::BranchEqual: return lhs == rhs ? 1U : 0U;
+    case OoOpcode::BranchNotEqual: return lhs != rhs ? 1U : 0U;
+    case OoOpcode::BranchLessThan: return std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs) ? 1U : 0U;
+    case OoOpcode::BranchGreaterEqual: return std::bit_cast<i64>(lhs) >= std::bit_cast<i64>(rhs) ? 1U : 0U;
+    case OoOpcode::BranchLessThanUnsigned: return lhs < rhs ? 1U : 0U;
+    case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
+    case OoOpcode::Jump: case OoOpcode::JumpAndLink:
+    case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
+    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence: return 0;
+    case OoOpcode::Halt: return 0;
+    }
+    return 0;
+}
+
+void OoOCore::complete(const Executing& item) {
+    u64 result = evaluate(item.operation.opcode, item.operation.value1,
+        item.operation.value2, item.operation.immediate);
+    if (item.operation.opcode == OoOpcode::JumpAndLink ||
+        item.operation.opcode == OoOpcode::JumpRegisterAndLink)
+        result = item.operation.link_value;
+    if (item.operation.destination != no_register) {
+        auto& destination = physical_[item.operation.destination];
+        destination.value = result;
+        destination.ready = true;
+    }
+
+    auto entry = std::find_if(rob_.begin(), rob_.end(), [&](const ReorderEntry& e) {
+        return e.sequence == item.operation.rob_index;
+    });
+    if (entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO completion lost its ROB entry");
+    entry->result = result;
+    entry->complete = true;
+    ++stats_.completed;
+    if (entry->branch && result != 0 &&
+        (!recovery_pending_ || entry->sequence < recovery_sequence_)) {
+        std::size_t target_index = 0;
+        if (item.operation.opcode == OoOpcode::JumpRegister ||
+            item.operation.opcode == OoOpcode::JumpRegisterAndLink) {
+            const u64 target_bytes = (item.operation.value1 +
+                static_cast<u64>(item.operation.immediate)) & ~u64{1};
+            if ((target_bytes & 3U) != 0 || target_bytes / 4U >= program_.size()) {
+                entry->fault = true;
+                entry->fault_cause = (target_bytes & 3U) != 0
+                    ? OoOTrapCause::InstructionAddressMisaligned
+                    : OoOTrapCause::InstructionAccessFault;
+                entry->fault_value = target_bytes;
+                return;
+            }
+            target_index = static_cast<std::size_t>(target_bytes / 4U);
+        } else {
+            target_index = static_cast<std::size_t>(item.operation.immediate);
+        }
+        recovery_pending_ = true;
+        recovery_sequence_ = entry->sequence;
+        recovery_target_ = target_index;
+    }
+
+    // A completed younger operation while an older one remains incomplete is
+    // evidence of genuine out-of-order completion.
+    if (entry != rob_.begin() &&
+        std::any_of(rob_.begin(), entry, [](const ReorderEntry& e) { return !e.complete; }))
+        ++stats_.out_of_order_completions;
+
+    // Wake dependent reservation-station operands from the physical register.
+    for (auto& station : stations_) {
+        if (station.source1 == item.operation.destination &&
+            item.operation.destination != no_register) {
+            station.value1 = result;
+            station.source1_ready = true;
+        }
+        if (station.source2 == item.operation.destination &&
+            item.operation.destination != no_register) {
+            station.value2 = result;
+            station.source2_ready = true;
+        }
+    }
+}
+
+void OoOCore::execute() {
+    for (auto it = executing_.begin(); it != executing_.end();) {
+        if (it->remaining > 0) --it->remaining;
+        if (it->remaining == 0) {
+            complete(*it);
+            it = executing_.erase(it);
+        } else ++it;
+    }
+}
+
+void OoOCore::retire() {
+    std::size_t count = 0;
+    while (!rob_.empty() && count < config_.commit_width && rob_.front().complete) {
+        const auto entry = rob_.front();
+        if (entry.fault) {
+            trap_ = {true, entry.pc, entry.fault_cause, entry.fault_value};
+            halted_ = true;
+            rob_.clear();
+            stations_.clear();
+            executing_.clear();
+            load_store_queue_.clear();
+            recovery_pending_ = false;
+            halt_dispatched_ = true;
+            return;
+        }
+        if (entry.store) {
+            try {
+                commit_store(entry);
+            } catch (const Error& error) {
+                if (error.code() != ErrorCode::OutOfBounds) throw;
+                trap_ = {true, entry.pc, OoOTrapCause::StoreAccessFault, entry.memory_address};
+                halted_ = true;
+                rob_.clear();
+                stations_.clear();
+                executing_.clear();
+                load_store_queue_.clear();
+                recovery_pending_ = false;
+                halt_dispatched_ = true;
+                return;
+            }
+        }
+        rob_.pop_front();
+        if (entry.memory_width != 0) {
+            load_store_queue_.erase(std::remove_if(load_store_queue_.begin(), load_store_queue_.end(),
+                [&](const LoadStoreEntry& item) { return item.sequence == entry.sequence; }), load_store_queue_.end());
+            ++stats_.memory_operations_retired;
+        }
+        if (entry.halt) {
+            halted_ = true;
+            break;
+        }
+        if (entry.new_physical != no_register) {
+            architectural_[entry.architectural_destination] =
+                physical_[entry.new_physical].value;
+            if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
+        }
+        ++stats_.retired;
+        ++count;
+    }
+}
+
+void OoOCore::reclaim_physical_registers() {
+    for (auto it = retired_physical_.begin(); it != retired_physical_.end();) {
+        const auto physical = *it;
+        const bool referenced = std::any_of(stations_.begin(), stations_.end(),
+            [physical](const ReservationEntry& station) {
+                return station.source1 == physical || station.source2 == physical;
+            });
+        if (!referenced) {
+            free_physical_.push_back(physical);
+            it = retired_physical_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void OoOCore::recover_branch() {
+    if (!recovery_pending_) return;
+    auto branch = std::find_if(rob_.begin(), rob_.end(), [&](const ReorderEntry& entry) {
+        return entry.sequence == recovery_sequence_;
+    });
+    if (branch == rob_.end())
+        throw Error(ErrorCode::SimulationError, "OoO branch recovery lost its ROB entry");
+    rename_map_ = branch->rename_checkpoint;
+    // A link-register write belongs to the branch itself, not the squashed
+    // younger path, so preserve its renamed destination across recovery.
+    if (branch->new_physical != no_register)
+        rename_map_[branch->architectural_destination] = branch->new_physical;
+    const auto first_younger = std::next(branch);
+    for (auto it = first_younger; it != rob_.end(); ++it) {
+        if (it->new_physical != no_register)
+            free_physical_.push_back(it->new_physical);
+        ++stats_.squashed_instructions;
+    }
+    rob_.erase(first_younger, rob_.end());
+    load_store_queue_.erase(std::remove_if(load_store_queue_.begin(), load_store_queue_.end(),
+        [&](const LoadStoreEntry& entry) { return entry.sequence > recovery_sequence_; }), load_store_queue_.end());
+    stations_.erase(std::remove_if(stations_.begin(), stations_.end(), [&](const ReservationEntry& station) {
+        return station.rob_index > recovery_sequence_;
+    }), stations_.end());
+    executing_.erase(std::remove_if(executing_.begin(), executing_.end(), [&](const Executing& operation) {
+        return operation.operation.rob_index > recovery_sequence_;
+    }), executing_.end());
+    pc_ = recovery_target_;
+    halt_dispatched_ = false;
+    ++stats_.branch_mispredictions;
+    recovery_pending_ = false;
+}
+
+void OoOCore::tick() {
+    if (halted_) return;
+    ++stats_.cycles;
+    retire();
+    execute();
+    recover_branch();
+    issue();
+    reclaim_physical_registers();
+    dispatch();
+    if (halted_) return;
+    if (drained()) halted_ = true;
+}
+
+void OoOCore::run(cycle_t max_cycles) {
+    cycle_t elapsed = 0;
+    while (!halted_) {
+        if (max_cycles != 0 && elapsed >= max_cycles)
+            throw Error(ErrorCode::SimulationError, "Out-of-order core cycle limit exceeded");
+        tick();
+        ++elapsed;
+    }
+}
+
+} // namespace rvlabs::cpu

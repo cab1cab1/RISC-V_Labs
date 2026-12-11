@@ -1,6 +1,8 @@
 #include "rvlabs/common/config.hpp"
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/cpu.hpp"
+#include "rvlabs/cpu/multicore.hpp"
+#include "rvlabs/cpu/alu.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/csr.hpp"
@@ -12,6 +14,7 @@
 #include "rvlabs/simulation/scheduler.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -141,6 +144,10 @@ int main() {
     CHECK(decoder.decode(0x00000073U).opcode == cpu::Opcode::Ecall);
     CHECK(decoder.decode(encode_csr(cpu::CSRFile::MEPC, 0, 2, 5)).opcode == cpu::Opcode::Csrrs);
     CHECK(decoder.decode(0x30200073U).opcode == cpu::Opcode::Mret);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 0, 3)).opcode == cpu::Opcode::Mul);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 4, 3)).opcode == cpu::Opcode::Div);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 7, 3)).opcode == cpu::Opcode::Remu);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 0, 3, 0x3B)).opcode == cpu::Opcode::Mulw);
     CHECK(!decoder.decode(0xFFFFFFFFU).valid());
 
     // Bimodal predictor learns taken branches and their targets.
@@ -163,6 +170,8 @@ int main() {
 
     // Machine CSR state, trap entry/return, and vectored interrupt addresses.
     cpu::CSRFile csrs;
+    CHECK((csrs.read(cpu::CSRFile::MISA) & (u64{1} << 12U)) != 0); // M extension advertised.
+    CHECK((csrs.read(cpu::CSRFile::MISA) & (u64{1} << 2U)) != 0); // C extension advertised.
     csrs.write(cpu::CSRFile::MTVEC, 0x100);
     csrs.write(cpu::CSRFile::MSTATUS, u64{1} << 3U);
     const address_t trap_handler = csrs.enter_trap(
@@ -176,7 +185,7 @@ int main() {
     CHECK(csrs.return_from_trap() == 0x24);
     CHECK((csrs.read(cpu::CSRFile::MSTATUS) & (u64{1} << 3U)) != 0);
     csrs.write(cpu::CSRFile::MEPC, 0x27);
-    CHECK(csrs.read(cpu::CSRFile::MEPC) == 0x24);
+    CHECK(csrs.read(cpu::CSRFile::MEPC) == 0x26);
     csrs.write(cpu::CSRFile::MTVEC, 0x201);
     CHECK(csrs.enter_interrupt(7, 0x40) == 0x21C);
     CHECK((csrs.read(cpu::CSRFile::MCAUSE) >> 63U) == 1);
@@ -218,6 +227,14 @@ int main() {
     CHECK(core.registers().read(2) == 42);
     CHECK(core.registers().read(3) == 49);
     CHECK(core.pc() == 16);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Mul, 21, 4) == 84);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Div, 21, 4) == 5);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Rem, 21, 4) == 1);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Divu, 123, 0) == ~u64{0});
+    CHECK(cpu::ALU::execute(cpu::Opcode::Remu, 123, 0) == 123);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Div, ~u64{0}, 4) == 0);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Rem, ~u64{0}, 4) == ~u64{0});
+    CHECK(cpu::ALU::execute(cpu::Opcode::Mulw, 21, 4) == 84);
 
     // The functional interpreter enters an ECALL trap and returns through MRET.
     memory::Memory trap_interpreter_memory(128);
@@ -292,9 +309,20 @@ int main() {
     for (std::size_t i = 0; i < piped_program.size(); ++i)
         piped_memory.write32(static_cast<address_t>(i * 4U), piped_program[i]);
     cpu::PipelineCPU pipeline(piped_memory);
+    simulation::TraceRecorder pipeline_trace;
+    pipeline.set_trace_recorder(&pipeline_trace);
     pipeline.run(100);
     CHECK(pipeline.halted());
     CHECK(pipeline.drained());
+    bool saw_pipeline_retire = false;
+    bool saw_pipeline_read = false;
+    bool saw_pipeline_write = false;
+    for (const auto& event : pipeline_trace.events()) {
+        saw_pipeline_retire = saw_pipeline_retire || event.event == "retire";
+        saw_pipeline_read = saw_pipeline_read || event.event == "memory_read";
+        saw_pipeline_write = saw_pipeline_write || event.event == "memory_write";
+    }
+    CHECK(saw_pipeline_retire && saw_pipeline_read && saw_pipeline_write);
     CHECK(pipeline.read_register(3) == 19);
     CHECK(pipeline.read_register(4) == 19);
     CHECK(pipeline.read_register(5) == 20);
@@ -357,22 +385,15 @@ int main() {
         static_cast<u64>(cpu::TrapCause::LoadAddressMisaligned));
     CHECK(misaligned_load_pipeline.csrs().last_trap().value == 1);
 
-    // Misaligned JAL targets trap at the branch instruction, not at speculative fetch.
+    // With C enabled, a JAL may legally target a halfword-aligned address.
     memory::Memory pipeline_misaligned_jump_memory(128);
-    pipeline_misaligned_jump_memory.write32(0, encode_j(2, 0));
-    pipeline_misaligned_jump_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
-    pipeline_misaligned_jump_memory.write32(36, encode_i(4, 5, 0, 5));
-    pipeline_misaligned_jump_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
-    pipeline_misaligned_jump_memory.write32(44, 0x30200073U);
-    pipeline_misaligned_jump_memory.write32(4, 0x00100073U);
+    pipeline_misaligned_jump_memory.write32(0, encode_j(6, 0));
+    pipeline_misaligned_jump_memory.write16(4, 0x0001U); // C.NOP at PC=4
+    pipeline_misaligned_jump_memory.write16(6, 0x9002U); // C.EBREAK at PC=6
     cpu::PipelineCPU misaligned_jump_pipeline(pipeline_misaligned_jump_memory);
-    misaligned_jump_pipeline.csrs().write(cpu::CSRFile::MTVEC, 32);
     misaligned_jump_pipeline.run(100);
     CHECK(misaligned_jump_pipeline.halted() && misaligned_jump_pipeline.drained());
-    CHECK(misaligned_jump_pipeline.csrs().last_trap().cause ==
-        static_cast<u64>(cpu::TrapCause::InstructionAddressMisaligned));
-    CHECK(misaligned_jump_pipeline.csrs().last_trap().pc == 0);
-    CHECK(misaligned_jump_pipeline.csrs().last_trap().value == 2);
+    CHECK(!misaligned_jump_pipeline.csrs().last_trap().valid);
 
     // A taken direct jump to unmapped memory becomes an instruction access trap.
     memory::Memory pipeline_fetch_fault_memory(16);
@@ -528,6 +549,75 @@ int main() {
     for (address_t offset = 512; offset < 528; ++offset)
         CHECK(pipeline_memory.read8(offset) == reference_memory.read8(offset));
 
+    // End-to-end RV64A decode/execute through the functional CPU and coherent memory.
+    const auto encode_amo = [](u8 funct5, u8 rs2, u8 rs1, u8 funct3, u8 rd) {
+        return (static_cast<u32>(funct5) << 27U) |
+            (static_cast<u32>(rs2) << 20U) |
+            (static_cast<u32>(rs1) << 15U) |
+            (static_cast<u32>(funct3) << 12U) |
+            (static_cast<u32>(rd) << 7U) | 0x2FU;
+    };
+    memory::Memory atomic_cpu_memory(1024);
+    atomic_cpu_memory.write32(512, 5);
+    const std::array<u32, 6> atomic_program{
+        encode_i(512, 0, 0, 1),                    // data pointer
+        encode_i(2, 0, 0, 2),                      // operand
+        encode_amo(0b00010, 0, 1, 2, 3),            // LR.W x3, (x1)
+        encode_amo(0b00011, 2, 1, 2, 4),            // SC.W x4, x2, (x1)
+        encode_amo(0b00000, 2, 1, 2, 5),            // AMOADD.W x5, x2, (x1)
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < atomic_program.size(); ++i)
+        atomic_cpu_memory.write32(static_cast<address_t>(i * 4U), atomic_program[i]);
+    memory::CoherentMemory atomic_coherence(atomic_cpu_memory, 1);
+    cpu::CPU atomic_cpu(atomic_cpu_memory, atomic_coherence, 0);
+    atomic_cpu.run(16);
+    CHECK(atomic_cpu.halted());
+    CHECK(atomic_cpu.registers().read(3) == 5);
+    CHECK(atomic_cpu.registers().read(4) == 0);
+    CHECK(atomic_cpu.registers().read(5) == 2);
+    CHECK(atomic_coherence.read32(0, 512) == 4);
+    CHECK((atomic_cpu.csrs().read(cpu::CSRFile::MISA) & 1U) != 0);
+
+    memory::Memory atomic_pipeline_memory(1024);
+    atomic_pipeline_memory.write32(512, 5);
+    for (std::size_t i = 0; i < atomic_program.size(); ++i)
+        atomic_pipeline_memory.write32(static_cast<address_t>(i * 4U), atomic_program[i]);
+    memory::CoherentMemory atomic_pipeline_coherence(atomic_pipeline_memory, 1);
+    cpu::PipelineCPU atomic_pipeline(atomic_pipeline_memory, atomic_pipeline_coherence, 0);
+    atomic_pipeline.run(100);
+    CHECK(atomic_pipeline.halted() && atomic_pipeline.drained());
+    CHECK(atomic_pipeline.read_register(3) == 5);
+    CHECK(atomic_pipeline.read_register(4) == 0);
+    CHECK(atomic_pipeline.read_register(5) == 2);
+    CHECK(atomic_pipeline_coherence.read32(0, 512) == 4);
+
+    // Two deterministic round-robin cores contend on LR/SC and both complete
+    // one increment without losing an update.
+    memory::Memory multicore_memory(1024);
+    multicore_memory.write64(512, 0);
+    const std::array<u32, 6> multicore_program{
+        encode_i(512, 0, 0, 1),
+        encode_amo(0b00010, 0, 1, 3, 2),            // LR.D x2, (x1)
+        encode_i(1, 2, 0, 2),                      // ADDI x2, x2, 1
+        encode_amo(0b00011, 2, 1, 3, 3),            // SC.D x3, x2, (x1)
+        encode_b(-12, 0, 3, 1),                    // BNE x3, x0, retry
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < multicore_program.size(); ++i)
+        multicore_memory.write32(static_cast<address_t>(i * 4U), multicore_program[i]);
+    cpu::MulticoreSystem multicore(multicore_memory, 2, 4, 16);
+    multicore.set_entry_point(0, 0);
+    multicore.set_entry_point(1, 0);
+    multicore.run(100);
+    CHECK(multicore.halted());
+    CHECK(multicore.core_count() == 2);
+    CHECK(multicore_memory.read64(512) == 2);
+    CHECK(multicore.statistics().instructions >= 16);
+    CHECK(multicore.statistics().cycles > 0);
+    CHECK(multicore.coherent_memory().statistics(0).atomic_operations >= 2);
+    CHECK(multicore.coherent_memory().statistics(1).atomic_operations >= 2);
+
     // Deterministic scheduler callback order and reset behavior.
     simulation::Scheduler scheduler;
     std::vector<cycle_t> seen;
@@ -651,10 +741,113 @@ int main() {
     }
     CHECK(memory_gpu.statistics().memory_operations == 64);
     CHECK(memory_gpu.statistics().memory_transactions == 2);
+    CHECK(memory_gpu.statistics().memory_bank_conflicts == 0);
+
+    // Strided accesses mapping distinct words to one of 32 banks conflict.
+    memory::Memory bank_memory(4096);
+    gpu::GPU bank_gpu(1);
+    simulation::TraceRecorder gpu_trace;
+    bank_gpu.set_trace_recorder(&gpu_trace);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+        bank_gpu.warp(0).lane(lane).write_address_register(1, lane * 128U);
+        bank_gpu.warp(0).lane(lane).write_register(2, static_cast<u32>(lane + 1U));
+    }
+    bank_gpu.run({{gpu::Opcode::Store32, 0, 1, 2, 0},
+                  {gpu::Opcode::Halt, 0, 0, 0, 0}}, bank_memory, 40);
+    CHECK(bank_gpu.statistics().memory_bank_conflicts == 31);
+    CHECK(bank_gpu.statistics().memory_transactions == 32);
+    CHECK(bank_gpu.statistics().memory_stall_cycles == 31);
+    CHECK(gpu_trace.size() == 3);
+    CHECK(gpu_trace.events()[0].event == "warp_issue");
+    CHECK(gpu_trace.events()[1].event == "bank_conflict");
+    CHECK(gpu_trace.events()[1].value == 31);
+    CHECK(bank_gpu.cycles() == 33);
+    CHECK(bank_gpu.statistics().bank_conflict_stall_cycles == 31);
+
+    // Two ports per bank service two distinct words per cycle.
+    gpu::GPU dual_port_gpu(1);
+    dual_port_gpu.set_shared_memory_banks(32);
+    dual_port_gpu.set_shared_memory_bank_ports(2);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        dual_port_gpu.warp(0).lane(lane).write_address_register(1, lane * 128U);
+    dual_port_gpu.run({{gpu::Opcode::Load32, 2, 1, 0, 0},
+                       {gpu::Opcode::Halt, 0, 0, 0, 0}}, bank_memory, 30);
+    CHECK(dual_port_gpu.statistics().memory_bank_conflicts == 15);
+    CHECK(dual_port_gpu.statistics().bank_conflict_stall_cycles == 15);
+    CHECK(dual_port_gpu.cycles() == 17);
+
+    // A single warp issue slot is shared fairly between resident warps.
+    gpu::GPU narrow_issue_gpu(2);
+    narrow_issue_gpu.set_warp_issue_width(1);
+    narrow_issue_gpu.run({{gpu::Opcode::AddImmediate, 1, 0, 0, 1},
+                          {gpu::Opcode::Halt, 0, 0, 0, 0}}, 8);
+    CHECK(narrow_issue_gpu.cycles() == 4);
+    CHECK(narrow_issue_gpu.statistics().warp_instructions == 4);
+    CHECK(narrow_issue_gpu.warp(0).lane(0).read_register(1) == 1);
+    CHECK(narrow_issue_gpu.warp(1).lane(0).read_register(1) == 1);
+
+    check_error([&] {
+        gpu::GPU invalid_banks(1);
+        invalid_banks.set_shared_memory_banks(0);
+    });
+    check_error([&] {
+        gpu::GPU invalid_ports(1);
+        invalid_ports.set_shared_memory_bank_ports(0);
+    });
     check_error([&] {
         gpu::GPU no_memory_gpu(1);
         no_memory_gpu.run({{gpu::Opcode::Load32, 1, 2, 0, 0}}, 4);
     });
+
+    // RV64F arithmetic, comparisons, NaN-boxed loads, and stores in the
+    // functional interpreter. This is the implemented arithmetic subset;
+    // conversions, rounding-mode control, and accrued fflags remain future work.
+    const auto encode_fp = [](u8 funct7, u8 rs2, u8 rs1, u8 funct3, u8 rd) {
+        return (static_cast<u32>(funct7) << 25U) |
+            (static_cast<u32>(rs2) << 20U) |
+            (static_cast<u32>(rs1) << 15U) |
+            (static_cast<u32>(funct3) << 12U) |
+            (static_cast<u32>(rd) << 7U) | 0x53U;
+    };
+    const auto encode_fp_store = [](int immediate, int rs2, int rs1, int funct3) {
+        const u32 value = static_cast<u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<u32>(rs2) << 20U) |
+            (static_cast<u32>(rs1) << 15U) |
+            (static_cast<u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | 0x27U;
+    };
+    memory::Memory fp_memory(1024);
+    const std::array<u32, 7> fp_program{
+        encode_i(256, 0, 0, 1),
+        encode_fp(0x00, 2, 1, 0, 3),              // FADD.S f3, f1, f2
+        encode_fp(0x14, 2, 1, 0, 4),              // FMIN.S f4, f1, f2
+        encode_fp(0x50, 2, 1, 2, 5),              // FEQ.S x5, f1, f2
+        encode_fp_store(0, 3, 1, 2),              // FSW f3, 0(x1)
+        (0U << 20U) | (1U << 15U) | (2U << 12U) | (6U << 7U) | 0x07U, // FLW f6, 0(x1)
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < fp_program.size(); ++i)
+        fp_memory.write32(static_cast<address_t>(i * 4U), fp_program[i]);
+    cpu::CPU fp_cpu(fp_memory);
+    fp_cpu.write_fp_register(1, cpu::FPU::box_single(std::bit_cast<u32>(1.5F)));
+    fp_cpu.write_fp_register(2, cpu::FPU::box_single(std::bit_cast<u32>(2.25F)));
+    fp_cpu.run(20);
+    CHECK(fp_cpu.halted());
+    CHECK(std::bit_cast<float>(cpu::FPU::unbox_single(fp_cpu.read_fp_register(3))) == 3.75F);
+    CHECK(std::bit_cast<float>(cpu::FPU::unbox_single(fp_cpu.read_fp_register(4))) == 1.5F);
+    CHECK(fp_cpu.registers().read(5) == 0);
+    CHECK(fp_memory.read32(256) == std::bit_cast<u32>(3.75F));
+    CHECK(fp_cpu.read_fp_register(6) == fp_cpu.read_fp_register(3));
+
+    memory::Memory fp64_memory(128);
+    fp64_memory.write32(0, encode_fp(0x01, 2, 1, 0, 3)); // FADD.D f3, f1, f2
+    fp64_memory.write32(4, 0x00100073U);
+    cpu::CPU fp64_cpu(fp64_memory);
+    fp64_cpu.write_fp_register(1, std::bit_cast<u64>(1.25));
+    fp64_cpu.write_fp_register(2, std::bit_cast<u64>(2.5));
+    fp64_cpu.run(4);
+    CHECK(std::bit_cast<double>(fp64_cpu.read_fp_register(3)) == 3.75);
 
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";

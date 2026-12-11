@@ -40,12 +40,16 @@ endif()
 
 add_library(rvlabs_core STATIC
     src/cpu/cpu.cpp
+    src/cpu/multicore.cpp
     src/cpu/branch_predictor.cpp
     src/cpu/csr.cpp
     src/cpu/pipeline.cpp
+    src/cpu/ooo.cpp
+    src/cpu/fpu.cpp
     src/gpu/gpu.cpp
     src/memory/memory.cpp
     src/memory/cache.cpp
+    src/memory/coherence.cpp
     src/simulation/scheduler.cpp
     src/header_check.cpp)
 add_library(RISCVLabs::Core ALIAS rvlabs_core)

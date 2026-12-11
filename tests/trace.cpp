@@ -1,0 +1,40 @@
+#include "rvlabs/simulation/trace.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <string>
+
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "FAILED: " #expr << '\n'; ++failures; } } while (false)
+
+int main() {
+    using namespace rvlabs;
+    int failures = 0;
+
+    simulation::TraceRecorder trace;
+    trace.record({1, "cpu", "retire", 0, 0, 0x1000, 0, 42});
+    trace.record({2, "gpu", "bank\"conflict", 1, 3, 0x20, 0x180, 31});
+    const std::string json = trace.to_json_lines();
+    CHECK(trace.size() == 2);
+    CHECK(json.find("bank\\\"conflict") != std::string::npos);
+    CHECK(json.find("\"core\":1") != std::string::npos);
+    CHECK(json.find("\"value\":31") != std::string::npos);
+    trace.clear();
+    CHECK(trace.empty());
+
+    simulation::Profiler profiler;
+    profiler.add("instructions", 4);
+    profiler.add("instructions", 3);
+    profiler.set("cycles", 9);
+    CHECK(profiler.get("instructions") == 7);
+    CHECK(profiler.get("cycles") == 9);
+    CHECK(profiler.get("missing") == 0);
+    CHECK(profiler.snapshot().size() == 2);
+    profiler.set("saturating", std::numeric_limits<u64>::max());
+    profiler.add("saturating", 1);
+    CHECK(profiler.get("saturating") == std::numeric_limits<u64>::max());
+    profiler.reset();
+    CHECK(profiler.snapshot().empty());
+
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

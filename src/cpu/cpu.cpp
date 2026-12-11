@@ -1,5 +1,7 @@
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/alu.hpp"
+#include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/cpu/rv64c.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <bit>
@@ -63,6 +65,16 @@ void Registers::reset() noexcept {
     registers_.fill(0);
 }
 
+u64 CPU::read_fp_register(u8 index) const {
+    if (index >= fp_registers_.size()) throw std::out_of_range("Floating-point register index out of range");
+    return fp_registers_[index];
+}
+
+void CPU::write_fp_register(u8 index, u64 value) {
+    if (index >= fp_registers_.size()) throw std::out_of_range("Floating-point register index out of range");
+    fp_registers_[index] = value;
+}
+
 Instruction Decoder::decode(u32 raw) const {
     Instruction out{};
     out.raw = raw;
@@ -92,6 +104,68 @@ Instruction Decoder::decode(u32 raw) const {
         default: break;
         }
         break;
+    case 0x07:
+        out.immediate = imm_i(raw);
+        if (out.funct3 == 2) out.opcode = Opcode::Flw;
+        else if (out.funct3 == 3) out.opcode = Opcode::Fld;
+        break;
+    case 0x27:
+        out.immediate = imm_s(raw);
+        if (out.funct3 == 2) out.opcode = Opcode::Fsw;
+        else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
+        break;
+    case 0x53: {
+        const bool is_single = out.funct7 == 0x00 || out.funct7 == 0x04 ||
+            out.funct7 == 0x08 || out.funct7 == 0x0C || out.funct7 == 0x10 ||
+            out.funct7 == 0x14 || out.funct7 == 0x50;
+        const bool is_double = out.funct7 == 0x01 || out.funct7 == 0x05 ||
+            out.funct7 == 0x09 || out.funct7 == 0x0D || out.funct7 == 0x11 ||
+            out.funct7 == 0x15 || out.funct7 == 0x51;
+        if (!is_single && !is_double) break;
+        Opcode selected = Opcode::Invalid;
+        switch (out.funct7 & 0x7EU) {
+        case 0x00: selected = Opcode::FaddS; break;
+        case 0x04: selected = Opcode::FsubS; break;
+        case 0x08: selected = Opcode::FmulS; break;
+        case 0x0C: selected = Opcode::FdivS; break;
+        case 0x10:
+            selected = out.funct3 == 0 ? Opcode::FsgnjS :
+                out.funct3 == 1 ? Opcode::FsgnjnS :
+                out.funct3 == 2 ? Opcode::FsgnjxS : Opcode::Invalid;
+            break;
+        case 0x14:
+            selected = out.funct3 == 0 ? Opcode::FminS :
+                out.funct3 == 1 ? Opcode::FmaxS : Opcode::Invalid;
+            break;
+        case 0x50:
+            selected = out.funct3 == 2 ? Opcode::FeqS :
+                out.funct3 == 1 ? Opcode::FltS :
+                out.funct3 == 0 ? Opcode::FleS : Opcode::Invalid;
+            break;
+        default: break;
+        }
+        if (is_double && selected != Opcode::Invalid) {
+            switch (selected) {
+            case Opcode::FaddS: selected = Opcode::FaddD; break;
+            case Opcode::FsubS: selected = Opcode::FsubD; break;
+            case Opcode::FmulS: selected = Opcode::FmulD; break;
+            case Opcode::FdivS: selected = Opcode::FdivD; break;
+            case Opcode::FsgnjS: selected = Opcode::FsgnjD; break;
+            case Opcode::FsgnjnS: selected = Opcode::FsgnjnD; break;
+            case Opcode::FsgnjxS: selected = Opcode::FsgnjxD; break;
+            case Opcode::FminS: selected = Opcode::FminD; break;
+            case Opcode::FmaxS: selected = Opcode::FmaxD; break;
+            case Opcode::FeqS: selected = Opcode::FeqD; break;
+            case Opcode::FltS: selected = Opcode::FltD; break;
+            case Opcode::FleS: selected = Opcode::FleD; break;
+            default: break;
+            }
+        }
+        if ((out.funct7 & 0x7EU) <= 0x0CU && out.funct3 != 0)
+            selected = Opcode::Invalid; // Only RNE is implemented until FCSR rounding modes land.
+        out.opcode = selected;
+        break;
+    }
     case 0x03:
         out.immediate = imm_i(raw);
         switch (out.funct3) {
@@ -137,6 +211,11 @@ Instruction Decoder::decode(u32 raw) const {
             out.opcode == Opcode::Srai) out.immediate = static_cast<i64>(bits(raw, 25, 20));
         break;
     case 0x33:
+        if (out.funct7 == 1) {
+            constexpr Opcode m_ops[] = {Opcode::Mul, Opcode::Mulh, Opcode::Mulhsu, Opcode::Mulhu, Opcode::Div, Opcode::Divu, Opcode::Rem, Opcode::Remu};
+            out.opcode = m_ops[out.funct3];
+            break;
+        }
         switch (out.funct3) {
         case 0:
             if (out.funct7 == 0) out.opcode = Opcode::Add;
@@ -175,6 +254,17 @@ Instruction Decoder::decode(u32 raw) const {
         }
         break;
     case 0x3B:
+        if (out.funct7 == 1) {
+            switch (out.funct3) {
+            case 0: out.opcode = Opcode::Mulw; break;
+            case 4: out.opcode = Opcode::Divw; break;
+            case 5: out.opcode = Opcode::Divuw; break;
+            case 6: out.opcode = Opcode::Remw; break;
+            case 7: out.opcode = Opcode::Remuw; break;
+            default: break;
+            }
+            break;
+        }
         switch (out.funct3) {
         case 0:
             if (out.funct7 == 0) out.opcode = Opcode::Addw;
@@ -188,6 +278,20 @@ Instruction Decoder::decode(u32 raw) const {
         default: break;
         }
         break;
+    case 0x2F: {
+        if (out.funct3 != 2 && out.funct3 != 3) break;
+        const u8 funct5 = static_cast<u8>(bits(raw, 31, 27));
+        if (funct5 == 0b00010 && out.rs2 != 0) break;
+        switch (funct5) {
+        case 0b00000: case 0b00001: case 0b00010: case 0b00011:
+        case 0b00100: case 0b01000: case 0b01100:
+        case 0b10000: case 0b10100: case 0b11000: case 0b11100:
+            out.opcode = Opcode::Atomic;
+            break;
+        default: break;
+        }
+        break;
+    }
     case 0x0F:
         if (out.funct3 == 0) out.opcode = Opcode::Fence;
         break;
@@ -213,6 +317,17 @@ Instruction Decoder::decode(u32 raw) const {
     return out;
 }
 
+namespace {
+[[nodiscard]] constexpr u64 mul_high_u(u64 a, u64 b) noexcept {
+    const u64 a0=static_cast<u32>(a), a1=a>>32U, b0=static_cast<u32>(b), b1=b>>32U;
+    const u64 p0=a0*b0, p1=a0*b1, p2=a1*b0, p3=a1*b1;
+    const u64 carry=(p0>>32U)+static_cast<u32>(p1)+static_cast<u32>(p2);
+    return p3+(p1>>32U)+(p2>>32U)+(carry>>32U);
+}
+[[nodiscard]] constexpr u64 sext_word(u32 x) noexcept {
+    return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<i32>(x)));
+}
+}
 u64 ALU::execute(Opcode operation, u64 lhs, u64 rhs) {
     switch (operation) {
     case Opcode::Add: case Opcode::Addi: return lhs + rhs;
@@ -227,14 +342,35 @@ u64 ALU::execute(Opcode operation, u64 lhs, u64 rhs) {
     case Opcode::Slt: case Opcode::Slti:
         return std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs) ? 1U : 0U;
     case Opcode::Sltu: case Opcode::Sltiu: return lhs < rhs ? 1U : 0U;
+    case Opcode::Mul: return lhs * rhs;
+    case Opcode::Mulhu: return mul_high_u(lhs, rhs);
+    case Opcode::Mulh: return mul_high_u(lhs,rhs)-((lhs>>63U)?rhs:0U)-((rhs>>63U)?lhs:0U);
+    case Opcode::Mulhsu: return mul_high_u(lhs,rhs)-((lhs>>63U)?rhs:0U);
+    case Opcode::Div: { const i64 a=std::bit_cast<i64>(lhs), b=std::bit_cast<i64>(rhs); if(!b)return ~u64{0}; if(a==std::numeric_limits<i64>::min()&&b==-1)return lhs; return std::bit_cast<u64>(a/b); }
+    case Opcode::Divu: return rhs ? lhs/rhs : ~u64{0};
+    case Opcode::Rem: { const i64 a=std::bit_cast<i64>(lhs), b=std::bit_cast<i64>(rhs); if(!b)return lhs; if(a==std::numeric_limits<i64>::min()&&b==-1)return 0; return std::bit_cast<u64>(a%b); }
+    case Opcode::Remu: return rhs ? lhs%rhs : lhs;
+    case Opcode::Mulw: return sext_word(static_cast<u32>(lhs*rhs));
+    case Opcode::Divw: { const i32 a=std::bit_cast<i32>(static_cast<u32>(lhs)), b=std::bit_cast<i32>(static_cast<u32>(rhs)); if(!b)return sext_word(~u32{0}); if(a==std::numeric_limits<i32>::min()&&b==-1)return sext_word(static_cast<u32>(a)); return sext_word(static_cast<u32>(a/b)); }
+    case Opcode::Divuw: { const u32 a=static_cast<u32>(lhs), b=static_cast<u32>(rhs); return sext_word(b?a/b:~u32{0}); }
+    case Opcode::Remw: { const i32 a=std::bit_cast<i32>(static_cast<u32>(lhs)), b=std::bit_cast<i32>(static_cast<u32>(rhs)); if(!b)return sext_word(static_cast<u32>(a)); if(a==std::numeric_limits<i32>::min()&&b==-1)return 0; return sext_word(static_cast<u32>(a%b)); }
+    case Opcode::Remuw: { const u32 a=static_cast<u32>(lhs), b=static_cast<u32>(rhs); return sext_word(b?a%b:a); }
     default: throw DecodeError("Unsupported operation passed to the ALU");
     }
 }
 
 CPU::CPU(memory::Memory& memory) : memory_(memory) { reset(); }
 
+CPU::CPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id)
+    : memory_(memory), coherent_(&coherent), core_id_(core_id) {
+    if (core_id >= coherent.core_count())
+        throw std::out_of_range("Coherent-memory core index out of range");
+    reset();
+}
+
 void CPU::reset() {
     registers_.reset();
+    fp_registers_.fill(0);
     csrs_.reset();
     pc_ = 0;
     halted_ = false;
@@ -250,18 +386,34 @@ void CPU::step() {
     address_t fault_address = pc_;
 
     try {
-        if ((pc_ & 3U) != 0)
+        if ((pc_ & 1U) != 0)
             throw MemoryError(ErrorCode::MemoryAlignmentError,
-                "Instruction address is not 4-byte aligned");
+                "Instruction address is not halfword aligned");
 
-        raw = memory_.read32(pc_);
+        const u16 first_half = memory_.read16(pc_);
+        u8 instruction_length = 4;
+        if ((first_half & 3U) != 3U) {
+            raw = first_half;
+            const auto expanded = RV64CDecompressor::decompress(first_half);
+            if (!expanded) throw DecodeError("Reserved or unsupported RV64C instruction");
+            raw = *expanded;
+            instruction_length = 2;
+        } else {
+            if (!RV64CDecompressor::is_32bit_prefix(first_half)) {
+                // Preserve the low 32 instruction bits in mtval for unsupported
+                // longer encodings when those bytes are available.
+                raw = memory_.read32(pc_);
+                throw DecodeError("Unsupported instruction length prefix");
+            }
+            raw = memory_.read32(pc_);
+        }
         const Instruction ins = decoder_.decode(raw);
         if (!ins.valid()) throw DecodeError("Illegal or unsupported RV64I instruction");
         active_opcode = ins.opcode;
 
         const u64 a = registers_.read(ins.rs1);
         const u64 b = registers_.read(ins.rs2);
-        const u64 next_pc = pc_ + 4U;
+        const u64 next_pc = pc_ + instruction_length;
         u64 result = 0;
         bool write_rd = false;
         bool synchronous_trap = false;
@@ -275,6 +427,15 @@ void CPU::step() {
                     "Misaligned data access");
             return address;
         };
+
+        const auto load8 = [&](address_t x) { return coherent_ ? coherent_->read8(core_id_, x) : memory_.read8(x); };
+        const auto load16 = [&](address_t x) { return coherent_ ? coherent_->read16(core_id_, x) : memory_.read16(x); };
+        const auto load32 = [&](address_t x) { return coherent_ ? coherent_->read32(core_id_, x) : memory_.read32(x); };
+        const auto load64 = [&](address_t x) { return coherent_ ? coherent_->read64(core_id_, x) : memory_.read64(x); };
+        const auto store8 = [&](address_t x, u8 v) { if (coherent_) coherent_->write8(core_id_, x, v); else memory_.write8(x, v); };
+        const auto store16 = [&](address_t x, u16 v) { if (coherent_) coherent_->write16(core_id_, x, v); else memory_.write16(x, v); };
+        const auto store32 = [&](address_t x, u32 v) { if (coherent_) coherent_->write32(core_id_, x, v); else memory_.write32(x, v); };
+        const auto store64 = [&](address_t x, u64 v) { if (coherent_) coherent_->write64(core_id_, x, v); else memory_.write64(x, v); };
 
         switch (ins.opcode) {
         case Opcode::Lui: result = std::bit_cast<u64>(ins.immediate); write_rd = true; break;
@@ -293,17 +454,21 @@ void CPU::step() {
         case Opcode::Bge: if (std::bit_cast<i64>(a) >= std::bit_cast<i64>(b)) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
         case Opcode::Bltu: if (a < b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
         case Opcode::Bgeu: if (a >= b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-        case Opcode::Lb: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(data_address(1))))); write_rd = true; break;
-        case Opcode::Lh: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(data_address(2))))); write_rd = true; break;
-        case Opcode::Lw: result = sext32(memory_.read32(data_address(4))); write_rd = true; break;
-        case Opcode::Ld: result = memory_.read64(data_address(8)); write_rd = true; break;
-        case Opcode::Lbu: result = memory_.read8(data_address(1)); write_rd = true; break;
-        case Opcode::Lhu: result = memory_.read16(data_address(2)); write_rd = true; break;
-        case Opcode::Lwu: result = memory_.read32(data_address(4)); write_rd = true; break;
-        case Opcode::Sb: memory_.write8(data_address(1), static_cast<u8>(b)); break;
-        case Opcode::Sh: memory_.write16(data_address(2), static_cast<u16>(b)); break;
-        case Opcode::Sw: memory_.write32(data_address(4), static_cast<u32>(b)); break;
-        case Opcode::Sd: memory_.write64(data_address(8), b); break;
+        case Opcode::Lb: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(load8(data_address(1))))); write_rd = true; break;
+        case Opcode::Lh: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(load16(data_address(2))))); write_rd = true; break;
+        case Opcode::Lw: result = sext32(load32(data_address(4))); write_rd = true; break;
+        case Opcode::Ld: result = load64(data_address(8)); write_rd = true; break;
+        case Opcode::Lbu: result = load8(data_address(1)); write_rd = true; break;
+        case Opcode::Lhu: result = load16(data_address(2)); write_rd = true; break;
+        case Opcode::Lwu: result = load32(data_address(4)); write_rd = true; break;
+        case Opcode::Sb: store8(data_address(1), static_cast<u8>(b)); break;
+        case Opcode::Sh: store16(data_address(2), static_cast<u16>(b)); break;
+        case Opcode::Sw: store32(data_address(4), static_cast<u32>(b)); break;
+        case Opcode::Sd: store64(data_address(8), b); break;
+        case Opcode::Flw: fp_registers_[ins.rd] = FPU::box_single(load32(data_address(4))); break;
+        case Opcode::Fld: fp_registers_[ins.rd] = load64(data_address(8)); break;
+        case Opcode::Fsw: store32(data_address(4), static_cast<u32>(fp_registers_[ins.rs2])); break;
+        case Opcode::Fsd: store64(data_address(8), fp_registers_[ins.rs2]); break;
         case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
         case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli:
         case Opcode::Srai:
@@ -311,6 +476,9 @@ void CPU::step() {
         case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
         case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
         case Opcode::Or: case Opcode::And:
+        case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+        case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+        case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
             result = ALU::execute(ins.opcode, a, b); write_rd = true; break;
         case Opcode::Addiw: result = sext32(static_cast<u32>(a + std::bit_cast<u64>(ins.immediate))); write_rd = true; break;
         case Opcode::Slliw: result = sext32(static_cast<u32>(a) << (static_cast<u64>(ins.immediate) & 31U)); write_rd = true; break;
@@ -321,6 +489,41 @@ void CPU::step() {
         case Opcode::Sllw: result = sext32(static_cast<u32>(a) << (b & 31U)); write_rd = true; break;
         case Opcode::Srlw: result = sext32(static_cast<u32>(a) >> (b & 31U)); write_rd = true; break;
         case Opcode::Sraw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (b & 31U))); write_rd = true; break;
+        case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+        case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+        case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+        case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+        case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+        case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD: {
+            const bool single = ins.opcode == Opcode::FaddS || ins.opcode == Opcode::FsubS ||
+                ins.opcode == Opcode::FmulS || ins.opcode == Opcode::FdivS ||
+                ins.opcode == Opcode::FminS || ins.opcode == Opcode::FmaxS ||
+                ins.opcode == Opcode::FsgnjS || ins.opcode == Opcode::FsgnjnS ||
+                ins.opcode == Opcode::FsgnjxS || ins.opcode == Opcode::FeqS ||
+                ins.opcode == Opcode::FltS || ins.opcode == Opcode::FleS;
+            FpOperation operation = FpOperation::Add;
+            switch (ins.opcode) {
+            case Opcode::FsubS: case Opcode::FsubD: operation = FpOperation::Subtract; break;
+            case Opcode::FmulS: case Opcode::FmulD: operation = FpOperation::Multiply; break;
+            case Opcode::FdivS: case Opcode::FdivD: operation = FpOperation::Divide; break;
+            case Opcode::FminS: case Opcode::FminD: operation = FpOperation::Minimum; break;
+            case Opcode::FmaxS: case Opcode::FmaxD: operation = FpOperation::Maximum; break;
+            case Opcode::FsgnjS: case Opcode::FsgnjD: operation = FpOperation::SignInject; break;
+            case Opcode::FsgnjnS: case Opcode::FsgnjnD: operation = FpOperation::SignInjectNegate; break;
+            case Opcode::FsgnjxS: case Opcode::FsgnjxD: operation = FpOperation::SignInjectXor; break;
+            case Opcode::FeqS: case Opcode::FeqD: operation = FpOperation::Equal; break;
+            case Opcode::FltS: case Opcode::FltD: operation = FpOperation::LessThan; break;
+            case Opcode::FleS: case Opcode::FleD: operation = FpOperation::LessEqual; break;
+            default: break;
+            }
+            result = FPU::execute(operation, fp_registers_[ins.rs1], fp_registers_[ins.rs2],
+                single ? FpFormat::Binary32 : FpFormat::Binary64);
+            const bool compare = operation == FpOperation::Equal ||
+                operation == FpOperation::LessThan || operation == FpOperation::LessEqual;
+            if (compare) write_rd = true;
+            else fp_registers_[ins.rd] = result;
+            break;
+        }
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
             const u16 csr = static_cast<u16>(ins.raw >> 20U);
@@ -351,15 +554,44 @@ void CPU::step() {
                 pc_, 0);
             synchronous_trap = true;
             break;
+        case Opcode::Atomic: {
+            if (!coherent_) throw DecodeError("RV64A requires a coherent-memory attachment");
+            const std::size_t width = ins.funct3 == 2 ? 4U : 8U;
+            const address_t address = data_address(width);
+            const u8 operation = static_cast<u8>((ins.raw >> 27U) & 0x1FU);
+            if (operation == 0b00010) {
+                result = coherent_->load_reserved(core_id_, address, width);
+            } else if (operation == 0b00011) {
+                result = coherent_->store_conditional(core_id_, address, b, width);
+            } else {
+                using Atomic = memory::CoherentMemory::AtomicOp;
+                Atomic op = Atomic::Add;
+                switch (operation) {
+                case 0b00000: op = Atomic::Add; break;
+                case 0b00001: op = Atomic::Swap; break;
+                case 0b00100: op = Atomic::Xor; break;
+                case 0b01000: op = Atomic::Or; break;
+                case 0b01100: op = Atomic::And; break;
+                case 0b10000: op = Atomic::Min; break;
+                case 0b10100: op = Atomic::Max; break;
+                case 0b11000: op = Atomic::MinUnsigned; break;
+                case 0b11100: op = Atomic::MaxUnsigned; break;
+                default: throw DecodeError("Unsupported RV64A operation");
+                }
+                result = coherent_->atomic_rmw(core_id_, address, b, width, op);
+            }
+            write_rd = true;
+            break;
+        }
         case Opcode::Fence: break;
         case Opcode::Ebreak: halted_ = true; break;
         case Opcode::Invalid: throw DecodeError("Invalid instruction");
         }
 
         fault_address = target;
-        if ((target & 3U) != 0)
+        if ((target & 1U) != 0)
             throw MemoryError(ErrorCode::MemoryAlignmentError,
-                "Control transfer target is not 4-byte aligned");
+                "Control transfer target is not halfword aligned");
 
         if (write_rd) registers_.write(ins.rd, result);
         pc_ = target;
@@ -377,10 +609,10 @@ void CPU::step() {
             if (active_opcode == Opcode::Lb || active_opcode == Opcode::Lh ||
                 active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
                 active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
-                active_opcode == Opcode::Lwu)
+                active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld)
                 cause = TrapCause::LoadAddressMisaligned;
             else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
-                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd)
+                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw || active_opcode == Opcode::Fsd)
                 cause = TrapCause::StoreAddressMisaligned;
             else
                 cause = TrapCause::InstructionAddressMisaligned;
@@ -391,10 +623,10 @@ void CPU::step() {
             if (active_opcode == Opcode::Lb || active_opcode == Opcode::Lh ||
                 active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
                 active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
-                active_opcode == Opcode::Lwu)
+                active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld)
                 cause = TrapCause::LoadAccessFault;
             else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
-                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd)
+                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw || active_opcode == Opcode::Fsd)
                 cause = TrapCause::StoreAccessFault;
             else
                 cause = TrapCause::InstructionAccessFault;

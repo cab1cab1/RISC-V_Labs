@@ -1,0 +1,200 @@
+#pragma once
+
+#include "rvlabs/common/types.hpp"
+#include "rvlabs/memory/memory.hpp"
+
+#include <array>
+#include <cstddef>
+#include <deque>
+#include <optional>
+#include <vector>
+
+namespace rvlabs::cpu {
+
+// A decoded RV64 integer subset for the experimental out-of-order core.
+// The static adapter consumes raw 32-bit instructions; unsupported opcodes fault.
+enum class OoOpcode : u8 {
+    Add, Sub, Mul, MulHigh, MulHighSignedUnsigned, MulHighUnsigned,
+    Div, DivUnsigned, Remainder, RemainderUnsigned,
+    AddWord, SubWord, MultiplyWord, DivideWord, DivideWordUnsigned,
+    RemainderWord, RemainderWordUnsigned,
+    ShiftLeftWord, ShiftRightLogicalWord, ShiftRightArithmeticWord,
+    AddImmediateWord, ShiftLeftImmediateWord, ShiftRightLogicalImmediateWord,
+    ShiftRightArithmeticImmediateWord,
+    LoadUpperImmediate, AddUpperImmediate,
+    AddImmediate, AndImmediate, OrImmediate, XorImmediate,
+    ShiftLeftImmediate, ShiftRightLogicalImmediate, ShiftRightArithmeticImmediate,
+    SetLessThanImmediate, SetLessThanUnsignedImmediate,
+    And, Or, Xor, ShiftLeft, ShiftRightLogical, ShiftRightArithmetic,
+    SetLessThan, SetLessThanUnsigned,
+    BranchEqual, BranchNotEqual, BranchLessThan, BranchGreaterEqual,
+    BranchLessThanUnsigned, BranchGreaterEqualUnsigned,
+    Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence
+};
+
+struct OoInstruction {
+    OoOpcode opcode = OoOpcode::Halt;
+    u8 rd = 0;
+    u8 rs1 = 0;
+    u8 rs2 = 0;
+    i64 immediate = 0;
+    u8 memory_width = 0;
+    bool unsigned_load = false;
+    u64 link_value = 0;
+};
+
+enum class OoOTrapCause : u64 {
+    InstructionAddressMisaligned = 0,
+    InstructionAccessFault = 1,
+    LoadAddressMisaligned = 4,
+    LoadAccessFault = 5,
+    StoreAddressMisaligned = 6,
+    StoreAccessFault = 7
+};
+
+struct OoOTrap {
+    bool valid = false;
+    u64 pc = 0;
+    OoOTrapCause cause = OoOTrapCause::InstructionAccessFault;
+    u64 value = 0;
+};
+
+struct OoOConfig {
+    std::size_t physical_registers = 64;
+    std::size_t reorder_buffer_entries = 24;
+    std::size_t reservation_station_entries = 12;
+    std::size_t dispatch_width = 2;
+    std::size_t issue_width = 2;
+    std::size_t commit_width = 2;
+    cycle_t multiply_latency = 3;
+    cycle_t divide_latency = 8;
+};
+
+class OoOCore {
+public:
+    struct Statistics {
+        cycle_t cycles = 0;
+        u64 dispatched = 0;
+        u64 issued = 0;
+        u64 completed = 0;
+        u64 retired = 0;
+        u64 rename_stalls = 0;
+        u64 rob_stalls = 0;
+        u64 reservation_stalls = 0;
+        u64 out_of_order_completions = 0;
+        u64 branch_mispredictions = 0;
+        u64 squashed_instructions = 0;
+        u64 load_queue_stalls = 0;
+        u64 store_queue_entries = 0;
+        u64 load_forwardings = 0;
+        u64 memory_operations_retired = 0;
+    };
+
+    explicit OoOCore(std::vector<OoInstruction> program, OoOConfig config = {});
+    OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoOConfig config = {});
+
+    // Decode a raw 32-bit RV64 program into the supported OoO micro-op subset.
+    [[nodiscard]] static std::vector<OoInstruction> decode_rv64(const std::vector<u32>& program);
+
+    void reset();
+    void tick();
+    void run(cycle_t max_cycles = 0);
+
+    [[nodiscard]] bool halted() const noexcept { return halted_; }
+    [[nodiscard]] bool drained() const noexcept;
+    [[nodiscard]] u64 read_register(u8 index) const;
+    [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
+    [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
+    [[nodiscard]] std::size_t reorder_buffer_size() const noexcept { return rob_.size(); }
+    [[nodiscard]] std::size_t reservation_station_size() const noexcept { return stations_.size(); }
+
+private:
+    static constexpr std::size_t architectural_registers = 32;
+    static constexpr std::size_t no_register = static_cast<std::size_t>(-1);
+
+    struct PhysicalRegister { u64 value = 0; bool ready = true; };
+    struct ReorderEntry {
+        std::size_t sequence = 0;
+        u64 pc = 0;
+        u8 architectural_destination = 0;
+        std::size_t new_physical = no_register;
+        std::size_t old_physical = no_register;
+        bool complete = false;
+        bool halt = false;
+        bool branch = false;
+        bool store = false;
+        bool fence = false;
+        bool fault = false;
+        OoOTrapCause fault_cause = OoOTrapCause::InstructionAccessFault;
+        u64 fault_value = 0;
+        address_t memory_address = 0;
+        u64 store_value = 0;
+        u8 memory_width = 0;
+        std::array<std::size_t, architectural_registers> rename_checkpoint{};
+        u64 result = 0;
+    };
+    struct ReservationEntry {
+        std::size_t rob_index = 0;
+        OoOpcode opcode = OoOpcode::Halt;
+        std::size_t destination = no_register;
+        std::size_t source1 = no_register;
+        std::size_t source2 = no_register;
+        u64 value1 = 0;
+        u64 value2 = 0;
+        i64 immediate = 0;
+        u64 link_value = 0;
+        bool source1_ready = true;
+        bool source2_ready = true;
+    };
+    struct LoadStoreEntry {
+        std::size_t sequence = 0;
+        bool store = false;
+        bool address_ready = false;
+        address_t address = 0;
+        u8 width = 0;
+        u64 data = 0;
+        bool unsigned_load = false;
+    };
+    struct Executing {
+        ReservationEntry operation;
+        cycle_t remaining = 0;
+    };
+
+    std::vector<OoInstruction> program_;
+    OoOConfig config_;
+    memory::Memory* memory_ = nullptr;
+    std::array<std::size_t, architectural_registers> rename_map_{};
+    std::vector<PhysicalRegister> physical_;
+    std::deque<std::size_t> free_physical_;
+    std::deque<std::size_t> retired_physical_;
+    std::deque<ReorderEntry> rob_;
+    std::vector<ReservationEntry> stations_;
+    std::vector<Executing> executing_;
+    std::deque<LoadStoreEntry> load_store_queue_;
+    std::array<u64, architectural_registers> architectural_{};
+    std::size_t pc_ = 0;
+    std::size_t next_sequence_ = 0;
+    bool halt_dispatched_ = false;
+    bool halted_ = false;
+    bool recovery_pending_ = false;
+    std::size_t recovery_sequence_ = 0;
+    std::size_t recovery_target_ = 0;
+    Statistics stats_{};
+    OoOTrap trap_{};
+
+    [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
+    [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
+    void dispatch();
+    void issue();
+    void execute();
+    void complete(const Executing& item);
+    [[nodiscard]] bool memory_issue_allowed(const ReservationEntry& operation) const;
+    [[nodiscard]] u64 execute_load(const ReservationEntry& operation);
+    void commit_store(const ReorderEntry& entry);
+    void retire();
+    void reclaim_physical_registers();
+    void recover_branch();
+    [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
+};
+
+} // namespace rvlabs::cpu
