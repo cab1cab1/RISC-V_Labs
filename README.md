@@ -134,7 +134,7 @@ The GitHub Actions workflow at
 Linux, Windows, and macOS variants on pushes and pull requests. It uploads
 platform-specific CPack archives as workflow artifacts.
 
-Pushing a version tag such as `v0.1.0` additionally creates a GitHub Release
+Pushing a version tag such as `v1.0.0` additionally creates a GitHub Release
 with the generated platform packages attached.
 
 ## Development roadmap
