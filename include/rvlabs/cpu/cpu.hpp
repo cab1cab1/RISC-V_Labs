@@ -37,6 +37,9 @@ public:
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
     [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
 
+    [[nodiscard]] u64 read_fp_register(u8 index) const;
+    void write_fp_register(u8 index, u64 value);
+
     [[nodiscard]]
     const Registers& registers() const noexcept {
         return registers_;

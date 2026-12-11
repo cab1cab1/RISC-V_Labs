@@ -48,6 +48,14 @@ void PipelineCPU::reset() {
 
 bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+        return false;
     case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
     case Opcode::Blt: case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu:
@@ -72,6 +80,14 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
 }
 bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+        return false;
     case Opcode::Atomic: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
     case Opcode::Bltu: case Opcode::Bgeu:
@@ -89,6 +105,14 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
 }
 bool PipelineCPU::writes_register(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+        return false;
     case Opcode::Atomic: return true;
     case Opcode::Lui: case Opcode::Auipc: case Opcode::Jal: case Opcode::Jalr:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
@@ -431,6 +455,14 @@ void PipelineCPU::tick() {
                 ++stats_.traps;
             }
             break;
+        case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+        case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+        case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+        case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+        case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+        case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+        case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+            throw DecodeError("Floating-point instructions are not implemented in the in-order pipeline");
         case Opcode::Fence: break;
         case Opcode::Ebreak: next_ex_mem.halt = true; stop_fetch_ = true; squash_younger = true; break;
         case Opcode::Ecall:

@@ -14,6 +14,7 @@
 #include "rvlabs/simulation/scheduler.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
