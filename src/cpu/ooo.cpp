@@ -26,6 +26,20 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         out.rs2 = ins.rs2;
         out.immediate = ins.immediate;
         switch (ins.opcode) {
+        case Opcode::Jal: {
+            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
+            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
+                static_cast<u64>(target_bytes / 4) >= program.size())
+                throw Error(ErrorCode::InvalidInstruction, "OoO JAL target is outside the encoded program");
+            out.opcode = ins.rd == 0 ? OoOpcode::Jump : OoOpcode::JumpAndLink;
+            out.immediate = target_bytes / 4;
+            out.link_value = static_cast<u64>((pc + 1U) * 4U);
+            break;
+        }
+        case Opcode::Jalr:
+            out.opcode = ins.rd == 0 ? OoOpcode::JumpRegister : OoOpcode::JumpRegisterAndLink;
+            out.link_value = static_cast<u64>((pc + 1U) * 4U);
+            break;
         case Opcode::Addi: out.opcode = OoOpcode::AddImmediate; break;
         case Opcode::Andi: out.opcode = OoOpcode::AndImmediate; break;
         case Opcode::Ori: out.opcode = OoOpcode::OrImmediate; break;
@@ -214,16 +228,21 @@ void OoOCore::dispatch() {
         station.rob_index = reorder.sequence;
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
+        station.link_value = instruction.link_value;
         reorder.store = instruction.opcode == OoOpcode::Store;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.memory_width = instruction.memory_width;
-        reorder.branch = instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
+        reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
+            instruction.opcode == OoOpcode::JumpRegister || instruction.opcode == OoOpcode::JumpRegisterAndLink ||
+            instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
             instruction.opcode == OoOpcode::BranchLessThan || instruction.opcode == OoOpcode::BranchGreaterEqual ||
             instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
-            instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned || instruction.opcode == OoOpcode::Jump;
+            instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned || instruction.opcode == OoOpcode::Jump ||
+            instruction.opcode == OoOpcode::JumpAndLink || instruction.opcode == OoOpcode::JumpRegister ||
+            instruction.opcode == OoOpcode::JumpRegisterAndLink;
         if (reorder.branch) {
-            if (instruction.immediate < 0 ||
-                static_cast<u64>(instruction.immediate) >= program_.size())
+            if (instruction.opcode != OoOpcode::JumpRegister && instruction.opcode != OoOpcode::JumpRegisterAndLink &&
+                (instruction.immediate < 0 || static_cast<u64>(instruction.immediate) >= program_.size()))
                 throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the program");
             reorder.rename_checkpoint = rename_map_;
         }
@@ -234,7 +253,8 @@ void OoOCore::dispatch() {
                 instruction.rd >= architectural_registers)
                 throw Error(ErrorCode::InvalidInstruction, "Out-of-range architectural register in OoO instruction");
 
-            if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::Fence) {
+            if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
+                instruction.opcode != OoOpcode::Fence) {
                 station.source1 = rename_map_[instruction.rs1];
                 station.source1_ready = physical_[station.source1].ready;
                 station.value1 = physical_[station.source1].value;
@@ -246,8 +266,9 @@ void OoOCore::dispatch() {
                 instruction.opcode != OoOpcode::ShiftRightArithmeticImmediate &&
                 instruction.opcode != OoOpcode::SetLessThanImmediate &&
                 instruction.opcode != OoOpcode::SetLessThanUnsignedImmediate &&
-                instruction.opcode != OoOpcode::Load &&
-                instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::Fence) {
+                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Jump &&
+                instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
+                instruction.opcode != OoOpcode::JumpRegisterAndLink && instruction.opcode != OoOpcode::Fence) {
                 station.source2 = rename_map_[instruction.rs2];
                 station.source2_ready = physical_[station.source2].ready;
                 station.value2 = physical_[station.source2].value;
@@ -465,7 +486,8 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::BranchGreaterEqual: return std::bit_cast<i64>(lhs) >= std::bit_cast<i64>(rhs) ? 1U : 0U;
     case OoOpcode::BranchLessThanUnsigned: return lhs < rhs ? 1U : 0U;
     case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
-    case OoOpcode::Jump: return 1U;
+    case OoOpcode::Jump: case OoOpcode::JumpAndLink:
+    case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
     case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence: return 0;
     case OoOpcode::Halt: return 0;
     }
@@ -473,8 +495,11 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
 }
 
 void OoOCore::complete(const Executing& item) {
-    const auto result = evaluate(item.operation.opcode, item.operation.value1,
+    u64 result = evaluate(item.operation.opcode, item.operation.value1,
         item.operation.value2, item.operation.immediate);
+    if (item.operation.opcode == OoOpcode::JumpAndLink ||
+        item.operation.opcode == OoOpcode::JumpRegisterAndLink)
+        result = item.operation.link_value;
     if (item.operation.destination != no_register) {
         auto& destination = physical_[item.operation.destination];
         destination.value = result;
@@ -490,9 +515,20 @@ void OoOCore::complete(const Executing& item) {
     ++stats_.completed;
     if (entry->branch && result != 0 &&
         (!recovery_pending_ || entry->sequence < recovery_sequence_)) {
+        std::size_t target_index = 0;
+        if (item.operation.opcode == OoOpcode::JumpRegister ||
+            item.operation.opcode == OoOpcode::JumpRegisterAndLink) {
+            const u64 target_bytes = (item.operation.value1 +
+                static_cast<u64>(item.operation.immediate)) & ~u64{1};
+            if ((target_bytes & 3U) != 0 || target_bytes / 4U >= program_.size())
+                throw Error(ErrorCode::InvalidInstruction, "OoO JALR target is misaligned or outside the program");
+            target_index = static_cast<std::size_t>(target_bytes / 4U);
+        } else {
+            target_index = static_cast<std::size_t>(item.operation.immediate);
+        }
         recovery_pending_ = true;
         recovery_sequence_ = entry->sequence;
-        recovery_target_ = static_cast<std::size_t>(item.operation.immediate);
+        recovery_target_ = target_index;
     }
 
     // A completed younger operation while an older one remains incomplete is
