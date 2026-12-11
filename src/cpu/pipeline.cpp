@@ -1,6 +1,7 @@
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/alu.hpp"
+#include "rvlabs/memory/coherence.hpp"
 
 #include <bit>
 #include <cstdint>
@@ -22,6 +23,13 @@ PipelineCPU::PipelineCPU(memory::Memory& memory) : memory_(memory) { reset(); }
 PipelineCPU::PipelineCPU(memory::Memory& memory, memory::Cache& data_cache)
     : memory_(memory), data_cache_(&data_cache) { reset(); }
 
+PipelineCPU::PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id)
+    : memory_(memory), coherent_(&coherent), core_id_(core_id) {
+    if (core_id >= coherent.core_count())
+        throw std::out_of_range("Coherent-memory core index out of range");
+    reset();
+}
+
 void PipelineCPU::reset() {
     registers_.reset();
     fetch_pc_ = 0;
@@ -40,6 +48,7 @@ void PipelineCPU::reset() {
 
 bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
     case Opcode::Blt: case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
@@ -63,6 +72,7 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
 }
 bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Atomic: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
     case Opcode::Bltu: case Opcode::Bgeu:
     case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
@@ -79,6 +89,7 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
 }
 bool PipelineCPU::writes_register(Opcode op) noexcept {
     switch (op) {
+    case Opcode::Atomic: return true;
     case Opcode::Lui: case Opcode::Auipc: case Opcode::Jal: case Opcode::Jalr:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
     case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
@@ -100,7 +111,7 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     }
 }
 bool PipelineCPU::is_load(Opcode op) noexcept {
-    return op == Opcode::Lb || op == Opcode::Lh || op == Opcode::Lw ||
+    return op == Opcode::Atomic || op == Opcode::Lb || op == Opcode::Lh || op == Opcode::Lw ||
         op == Opcode::Ld || op == Opcode::Lbu || op == Opcode::Lhu || op == Opcode::Lwu;
 }
 bool PipelineCPU::is_store(Opcode op) noexcept {
@@ -224,6 +235,35 @@ void PipelineCPU::tick() {
             if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
             else memory_.write64(address, ex_mem_.store_value);
             break;
+        case Opcode::Atomic: {
+            if (!coherent_) throw DecodeError("RV64A pipeline execution requires coherent memory");
+            const std::size_t width = ex_mem_.instruction.funct3 == 2 ? 4U : 8U;
+            ensure_alignment(width);
+            const u8 operation = static_cast<u8>(ex_mem_.instruction.immediate);
+            if (operation == 0b00010) {
+                next_mem_wb.result = coherent_->load_reserved(core_id_, address, width);
+            } else if (operation == 0b00011) {
+                next_mem_wb.result = coherent_->store_conditional(core_id_, address, ex_mem_.store_value, width);
+            } else {
+                using Atomic = memory::CoherentMemory::AtomicOp;
+                Atomic op = Atomic::Add;
+                switch (operation) {
+                case 0b00000: op = Atomic::Add; break;
+                case 0b00001: op = Atomic::Swap; break;
+                case 0b00100: op = Atomic::Xor; break;
+                case 0b01000: op = Atomic::Or; break;
+                case 0b01100: op = Atomic::And; break;
+                case 0b10000: op = Atomic::Min; break;
+                case 0b10100: op = Atomic::Max; break;
+                case 0b11000: op = Atomic::MinUnsigned; break;
+                case 0b11100: op = Atomic::MaxUnsigned; break;
+                default: throw DecodeError("Unsupported RV64A operation");
+                }
+                next_mem_wb.result = coherent_->atomic_rmw(core_id_, address, ex_mem_.store_value, width, op);
+            }
+            break;
+        }
+
         default: break;
         }
         } catch (const Error& error) {
@@ -348,7 +388,7 @@ void PipelineCPU::tick() {
         case Opcode::Sraw: result = signed_word(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(lhs)) >> (rhs_reg & 31U))); break;
         case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
         case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
-        case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+        case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd: case Opcode::Atomic:
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = store_value;
             break;

@@ -6,6 +6,7 @@
 #include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/coherence.hpp"
 #include "rvlabs/memory/cache.hpp"
 #include "rvlabs/simulation/trace.hpp"
 
@@ -27,6 +28,7 @@ public:
 
     explicit PipelineCPU(memory::Memory& memory);
     PipelineCPU(memory::Memory& memory, memory::Cache& data_cache);
+    PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id);
 
     void reset();
     void tick();
@@ -67,6 +69,8 @@ private:
 
     memory::Memory& memory_;
     memory::Cache* data_cache_ = nullptr;
+    memory::CoherentMemory* coherent_ = nullptr;
+    std::size_t core_id_ = 0;
     Latch pending_mem_wb_{};
     cycle_t memory_wait_cycles_ = 0;
     Registers registers_{};
