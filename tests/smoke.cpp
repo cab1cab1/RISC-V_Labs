@@ -1,6 +1,7 @@
 #include "rvlabs/common/config.hpp"
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/cpu.hpp"
+#include "rvlabs/cpu/multicore.hpp"
 #include "rvlabs/cpu/alu.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/branch_predictor.hpp"
