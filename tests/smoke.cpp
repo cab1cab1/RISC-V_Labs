@@ -767,6 +767,38 @@ int main() {
     CHECK(gpu_trace.events()[1].event == "bank_conflict");
     CHECK(gpu_trace.events()[1].value == 31);
     CHECK(bank_gpu.cycles() == 33);
+    CHECK(bank_gpu.statistics().bank_conflict_stall_cycles == 31);
+
+    // Two ports per bank service two distinct words per cycle.
+    gpu::GPU dual_port_gpu(1);
+    dual_port_gpu.set_shared_memory_banks(32);
+    dual_port_gpu.set_shared_memory_bank_ports(2);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        dual_port_gpu.warp(0).lane(lane).write_address_register(1, lane * 128U);
+    dual_port_gpu.run({{gpu::Opcode::Load32, 2, 1, 0, 0},
+                       {gpu::Opcode::Halt, 0, 0, 0, 0}}, bank_memory, 30);
+    CHECK(dual_port_gpu.statistics().memory_bank_conflicts == 15);
+    CHECK(dual_port_gpu.statistics().bank_conflict_stall_cycles == 15);
+    CHECK(dual_port_gpu.cycles() == 17);
+
+    // A single warp issue slot is shared fairly between resident warps.
+    gpu::GPU narrow_issue_gpu(2);
+    narrow_issue_gpu.set_warp_issue_width(1);
+    narrow_issue_gpu.run({{gpu::Opcode::AddImmediate, 1, 0, 0, 1},
+                          {gpu::Opcode::Halt, 0, 0, 0, 0}}, 8);
+    CHECK(narrow_issue_gpu.cycles() == 4);
+    CHECK(narrow_issue_gpu.statistics().warp_instructions == 4);
+    CHECK(narrow_issue_gpu.warp(0).lane(0).read_register(1) == 1);
+    CHECK(narrow_issue_gpu.warp(1).lane(0).read_register(1) == 1);
+
+    check_error([&] {
+        gpu::GPU invalid_banks(1);
+        invalid_banks.set_shared_memory_banks(0);
+    });
+    check_error([&] {
+        gpu::GPU invalid_ports(1);
+        invalid_ports.set_shared_memory_bank_ports(0);
+    });
     check_error([&] {
         gpu::GPU no_memory_gpu(1);
         no_memory_gpu.run({{gpu::Opcode::Load32, 1, 2, 0, 0}}, 4);
