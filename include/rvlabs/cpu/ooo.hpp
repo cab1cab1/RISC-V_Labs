@@ -11,8 +11,8 @@
 
 namespace rvlabs::cpu {
 
-// A deliberately small decoded-integer interface for the out-of-order
-// microarchitecture model. It is not an RV64 instruction decoder.
+// A decoded RV64 integer subset for the experimental out-of-order core.
+// The static adapter consumes raw 32-bit instructions; unsupported opcodes fault.
 enum class OoOpcode : u8 {
     Add, Sub, Mul, Div, DivUnsigned,
     AddImmediate, AndImmediate, OrImmediate, XorImmediate,

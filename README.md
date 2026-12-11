@@ -172,10 +172,13 @@ with the generated platform packages attached.
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
 - [x] RV64M integer multiply/divide extension in interpreter and five-stage pipeline
-- [ ] Full RV64A instruction integration, RV64F/D execution, RV64C compressed, RVV vector extensions (coherent-memory LR/SC and AMOADD primitives and standalone FPU arithmetic exist)
-- [ ] Integrated RV64 out-of-order execution and load/store queue (standalone OoO micro-op scheduler exists)
-- [ ] Multicore CPU execution and concurrent memory ordering (deterministic coherent-memory substrate exists)
-- [ ] Trace-driven visualization and comprehensive profiling/benchmark suite (trace recorder and basic profiler primitives exist)
+- [x] RV64A LR/SC and full AMO.W/AMO.D family in the functional interpreter and five-stage pipeline (aq/rl currently use the model's stronger serialized ordering)
+- [ ] RV64F/D architectural register state and instruction execution; standalone binary32/binary64 arithmetic primitives exist
+- [ ] RV64C compressed instruction fetch/decompression and RVV vector extensions
+- [ ] Full integrated RV64 OoO execution (decoded integer subset and experimental ROB/renaming engine exist)
+- [x] OoO load/store queue foundation with in-order store retirement, exact-match store-to-load forwarding, conservative partial-overlap blocking, and FENCE ordering
+- [x] Deterministic round-robin multicore functional CPU execution over coherent shared memory; a cycle-accurate multicore pipeline and full RVWMO model remain
+- [ ] Trace-driven visualization and comprehensive profiling/benchmark suite (JSONL trace, counters, CPU/GPU events, and dependency-free CPU/GPU microbenchmarks exist)
 
 ## Design principles
 

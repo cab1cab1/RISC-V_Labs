@@ -161,21 +161,31 @@ make CPU or GPU execution cycle-accurate.
 The following items are intentionally tracked separately from the existing
 experimental foundations:
 
-1. Connect the OoO engine to decoded RV64 instructions and precise retirement.
-2. Add a load/store queue, forwarding, fences, and an explicit memory-order model.
-3. Complete branch speculation/checkpoint handling across the decoded ISA and
-   memory side effects.
-4. Decode and execute the RV64A AMO family in the interpreter and pipeline;
-   the current coherent-memory LR/SC and AMOADD methods are only a substrate.
-5. Add architectural floating-point register state, conversions, rounding modes,
-   exception flags, RV64F/D decode/execute, and RV64C decompression.
-6. Schedule multiple CPU cores against shared coherent memory with deterministic
-   interleaving and memory-order tests.
-7. Extend GPU timing to configurable banks, ports, queues, cache behavior, and
-   compute-unit/resource contention.
-8. Add CPU/pipeline/OoO/multicore/GPU event instrumentation, trace analysis,
-   visualization, and representative benchmark suites. The current trace API
-   and GPU trace events are the first infrastructure layer only.
+1. The OoO engine now accepts a decoded RV64 integer subset, including arithmetic,
+   comparisons, branches, loads, stores, and FENCE. Full RV64I coverage, precise
+   architectural traps, and all RV64M operations remain outstanding.
+2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
+   stores to younger loads, blocks unresolved older stores and partial-overlap
+   hazards conservatively, and commits stores in ROB order. It is not a complete
+   RVWMO implementation and does not yet integrate atomics into the OoO path.
+3. The OoO core has rename checkpoints and wrong-path recovery for the supported
+   conditional branch set. Stores are deferred until retirement so squashed
+   paths cannot update memory. JAL/JALR and full exception recovery remain.
+4. RV64A LR/SC and the full AMO.W/AMO.D operation family are decoded and executed
+   by the functional interpreter and in-order pipeline through coherent memory.
+   The model serializes atomics, so aq/rl receive stronger ordering than requested.
+5. Standalone binary32/binary64 FPU arithmetic primitives exist, but architectural
+   floating-point registers, conversions, rounding modes, exception flags,
+   RV64F/D instruction integration, and RV64C decompression remain.
+6. A deterministic round-robin multicore functional executor runs interpreter
+   cores against shared coherent memory. It is not a cycle-accurate multicore
+   pipeline or a complete RVWMO concurrency simulator.
+7. GPU timing now supports configurable shared-memory bank counts, bank ports,
+   per-conflict penalties, and a configurable round-robin warp issue width.
+   GPU cache hierarchies, queues, and compute-unit occupancy/resource models remain.
+8. JSONL tracing, a named-counter profiler, CPU/GPU trace events, and dependency-
+   free CPU/GPU microbenchmarks exist. Trace analysis/visualization and a broad
+   representative benchmark suite remain.
 
 ## Planned implementation sequence
 
