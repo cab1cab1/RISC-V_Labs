@@ -198,7 +198,8 @@ void OoOCore::complete(const Executing& item) {
     entry->result = result;
     entry->complete = true;
     ++stats_.completed;
-    if (entry->branch && result != 0) {
+    if (entry->branch && result != 0 &&
+        (!recovery_pending_ || entry->sequence < recovery_sequence_)) {
         recovery_pending_ = true;
         recovery_sequence_ = entry->sequence;
         recovery_target_ = static_cast<std::size_t>(item.operation.immediate);
