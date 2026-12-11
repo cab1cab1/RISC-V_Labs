@@ -2,6 +2,7 @@
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <stdexcept>
 #include <utility>

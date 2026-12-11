@@ -61,6 +61,38 @@ int main() {
     narrow_lines.write32(1, 4, 123);
     CHECK(narrow_lines.store_conditional64(0, 0, 6) == 1);
 
+    // Full serialized AMO family, with RV64 word results sign-extended.
+    using Atomic = memory::CoherentMemory::AtomicOp;
+    shared.write32(0, 160, 0xFFFF'FFFFU);
+    CHECK(shared.load_reserved(0, 160, 4) == ~u64{0});
+    CHECK(shared.store_conditional(0, 160, 7, 4) == 0);
+    CHECK(shared.atomic_rmw(0, 160, 9, 4, Atomic::Add) == 7);
+    CHECK(shared.read32(0, 160) == 16);
+    CHECK(shared.atomic_rmw(0, 160, 0xA, 4, Atomic::Xor) == 16);
+    CHECK(shared.read32(0, 160) == 26);
+    CHECK(shared.atomic_rmw(0, 160, 0x12, 4, Atomic::And) == 26);
+    CHECK(shared.read32(0, 160) == 18);
+    CHECK(shared.atomic_rmw(0, 160, 0x40, 4, Atomic::Or) == 18);
+    CHECK(shared.read32(0, 160) == 82);
+    CHECK(shared.atomic_rmw(0, 160, 0xFFFF'FFF0U, 4, Atomic::Min) == 82);
+    CHECK(shared.read32(0, 160) == 0xFFFF'FFF0U);
+    CHECK(shared.atomic_rmw(0, 160, 3, 4, Atomic::Max) == 0xFFFF'FFF0U);
+    CHECK(shared.read32(0, 160) == 3);
+    CHECK(shared.atomic_rmw(0, 160, 1, 4, Atomic::MinUnsigned) == 3);
+    CHECK(shared.read32(0, 160) == 1);
+    CHECK(shared.atomic_rmw(0, 160, 8, 4, Atomic::MaxUnsigned) == 1);
+    CHECK(shared.read32(0, 160) == 8);
+    CHECK(shared.atomic_rmw(0, 160, 99, 4, Atomic::Swap) == 8);
+    CHECK(shared.read32(0, 160) == 99);
+
+    shared.write64(0, 176, 0x8000'0000'0000'0000ULL);
+    CHECK(shared.atomic_rmw(0, 176, 0x7FFF'FFFF'FFFF'FFFFULL, 8, Atomic::Max) ==
+        0x8000'0000'0000'0000ULL);
+    CHECK(shared.read64(0, 176) == 0x7FFF'FFFF'FFFF'FFFFULL);
+    CHECK(shared.atomic_rmw(0, 176, 0xFFFF'FFFF'FFFF'FFFFULL, 8, Atomic::MinUnsigned) ==
+        0x7FFF'FFFF'FFFF'FFFFULL);
+    CHECK(shared.read64(0, 176) == 0x7FFF'FFFF'FFFF'FFFFULL);
+
     bool rejected = false;
     try { memory::CoherentMemory invalid(backing, 0); (void)invalid; }
     catch (const Error& error) { rejected = error.code() == ErrorCode::InvalidConfiguration; }
