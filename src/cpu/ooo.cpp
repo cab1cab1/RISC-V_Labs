@@ -184,6 +184,7 @@ void OoOCore::reset() {
     recovery_sequence_ = 0;
     recovery_target_ = 0;
     stats_ = {};
+    trap_ = {};
 
     // Physical register zero is the immutable architectural x0.
     physical_[0] = {0, true};
@@ -241,6 +242,7 @@ void OoOCore::dispatch() {
 
         ReorderEntry reorder{};
         reorder.sequence = next_sequence_++;
+        reorder.pc = static_cast<u64>(pc_) * 4U;
         reorder.halt = instruction.opcode == OoOpcode::Halt;
         reorder.complete = reorder.halt;
         ReservationEntry station{};
@@ -349,19 +351,44 @@ void OoOCore::issue() {
                 [&](const LoadStoreEntry& entry) { return entry.sequence == it->rob_index; });
             if (queue == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO LSQ entry missing");
             queue->address = static_cast<address_t>(it->value1 + static_cast<u64>(it->immediate));
-            if (queue->width > 1U &&
-                (queue->address & static_cast<address_t>(queue->width - 1U)) != 0)
-                throw Error(ErrorCode::MemoryAlignmentError, "Misaligned OoO memory operation");
             queue->address_ready = true;
             queue->data = it->value2;
             auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
                 [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
             if (rob_entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO memory ROB entry missing");
             rob_entry->memory_address = queue->address;
+            if (queue->width > 1U &&
+                (queue->address & static_cast<address_t>(queue->width - 1U)) != 0) {
+                rob_entry->fault = true;
+                rob_entry->fault_cause = queue->store
+                    ? OoOTrapCause::StoreAddressMisaligned
+                    : OoOTrapCause::LoadAddressMisaligned;
+                rob_entry->fault_value = queue->address;
+                rob_entry->complete = true;
+                ++stats_.completed;
+                it = stations_.erase(it);
+                ++issued;
+                ++stats_.issued;
+                continue;
+            }
             rob_entry->memory_width = queue->width;
             rob_entry->store_value = queue->data;
             if (it->opcode == OoOpcode::Load) {
-                const u64 value = execute_load(*it);
+                u64 value = 0;
+                try {
+                    value = execute_load(*it);
+                } catch (const Error& error) {
+                    if (error.code() != ErrorCode::OutOfBounds) throw;
+                    rob_entry->fault = true;
+                    rob_entry->fault_cause = OoOTrapCause::LoadAccessFault;
+                    rob_entry->fault_value = queue->address;
+                    rob_entry->complete = true;
+                    ++stats_.completed;
+                    it = stations_.erase(it);
+                    ++issued;
+                    ++stats_.issued;
+                    continue;
+                }
                 if (it->destination != no_register) {
                     physical_[it->destination].value = value;
                     physical_[it->destination].ready = true;
@@ -610,8 +637,14 @@ void OoOCore::complete(const Executing& item) {
             item.operation.opcode == OoOpcode::JumpRegisterAndLink) {
             const u64 target_bytes = (item.operation.value1 +
                 static_cast<u64>(item.operation.immediate)) & ~u64{1};
-            if ((target_bytes & 3U) != 0 || target_bytes / 4U >= program_.size())
-                throw Error(ErrorCode::InvalidInstruction, "OoO JALR target is misaligned or outside the program");
+            if ((target_bytes & 3U) != 0 || target_bytes / 4U >= program_.size()) {
+                entry->fault = true;
+                entry->fault_cause = (target_bytes & 3U) != 0
+                    ? OoOTrapCause::InstructionAddressMisaligned
+                    : OoOTrapCause::InstructionAccessFault;
+                entry->fault_value = target_bytes;
+                return;
+            }
             target_index = static_cast<std::size_t>(target_bytes / 4U);
         } else {
             target_index = static_cast<std::size_t>(item.operation.immediate);
@@ -656,7 +689,33 @@ void OoOCore::retire() {
     std::size_t count = 0;
     while (!rob_.empty() && count < config_.commit_width && rob_.front().complete) {
         const auto entry = rob_.front();
-        if (entry.store) commit_store(entry);
+        if (entry.fault) {
+            trap_ = {true, entry.pc, entry.fault_cause, entry.fault_value};
+            halted_ = true;
+            rob_.clear();
+            stations_.clear();
+            executing_.clear();
+            load_store_queue_.clear();
+            recovery_pending_ = false;
+            halt_dispatched_ = true;
+            return;
+        }
+        if (entry.store) {
+            try {
+                commit_store(entry);
+            } catch (const Error& error) {
+                if (error.code() != ErrorCode::OutOfBounds) throw;
+                trap_ = {true, entry.pc, OoOTrapCause::StoreAccessFault, entry.memory_address};
+                halted_ = true;
+                rob_.clear();
+                stations_.clear();
+                executing_.clear();
+                load_store_queue_.clear();
+                recovery_pending_ = false;
+                halt_dispatched_ = true;
+                return;
+            }
+        }
         rob_.pop_front();
         if (entry.memory_width != 0) {
             load_store_queue_.erase(std::remove_if(load_store_queue_.begin(), load_store_queue_.end(),
