@@ -603,6 +603,31 @@ int main() {
     CHECK(divergent_gpu.warp(0).lane(31).read_register(3) == 42);
     CHECK(divergent_gpu.warp(0).complete());
 
+    // Nested divergence preserves both inner and outer reconvergence masks.
+    gpu::GPU nested_divergent_gpu(1);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+        nested_divergent_gpu.warp(0).lane(lane).write_register(1, static_cast<u32>(lane));
+        nested_divergent_gpu.warp(0).lane(lane).write_register(2, static_cast<u32>(lane % 2U));
+    }
+    const std::vector<gpu::Instruction> nested_divergent_program{
+        {gpu::Opcode::BranchIfZero, 0, 1, 0, 6, 8},
+        {gpu::Opcode::BranchIfZero, 0, 2, 0, 4, 6},
+        {gpu::Opcode::AddImmediate, 3, 1, 0, 1},
+        {gpu::Opcode::Jump, 0, 0, 0, 6},
+        {gpu::Opcode::AddImmediate, 3, 1, 0, 2},
+        {gpu::Opcode::Jump, 0, 0, 0, 6},
+        {gpu::Opcode::AddImmediate, 4, 3, 0, 10},
+        {gpu::Opcode::Jump, 0, 0, 0, 8},
+        {gpu::Opcode::AddImmediate, 5, 4, 0, 1},
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    nested_divergent_gpu.run(nested_divergent_program, 32);
+    CHECK(nested_divergent_gpu.statistics().divergent_branches == 2);
+    CHECK(nested_divergent_gpu.warp(0).lane(0).read_register(5) == 11);
+    CHECK(nested_divergent_gpu.warp(0).lane(1).read_register(5) == 12);
+    CHECK(nested_divergent_gpu.warp(0).lane(2).read_register(5) == 14);
+    CHECK(nested_divergent_gpu.warp(0).complete());
+
     // Shared GPU memory uses per-lane 64-bit addresses and 128-byte coalescing sectors.
     memory::Memory gpu_shared_memory(1024);
     gpu::GPU memory_gpu(1);
