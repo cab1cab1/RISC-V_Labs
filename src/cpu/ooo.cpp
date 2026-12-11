@@ -171,11 +171,15 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoO
         config_.dispatch_width == 0 || config_.issue_width == 0 || config_.commit_width == 0 ||
         config_.multiply_latency == 0 || config_.divide_latency == 0)
         throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
-    for (const auto& instruction : program_)
+    for (const auto& instruction : program_) {
         if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
             instruction.memory_width != 1 && instruction.memory_width != 2 &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+        if (instruction.opcode == OoOpcode::Atomic)
+            throw Error(ErrorCode::InvalidConfiguration,
+                "OoO RV64A instructions require the coherent-memory constructor");
+    }
     reset();
 }
 
