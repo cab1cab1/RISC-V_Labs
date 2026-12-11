@@ -123,7 +123,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             out.immediate = target_bytes / 4;
             break;
         }
-        case Opcode::Flw: out.opcode = OoOpcode::Load; out.memory_width = 4; out.fp_destination = true; break;
+        case Opcode::Flw: out.opcode = OoOpcode::Load; out.memory_width = 4; out.unsigned_load = true; out.fp_destination = true; break;
         case Opcode::Fld: out.opcode = OoOpcode::Load; out.memory_width = 8; out.fp_destination = true; break;
         case Opcode::Fsw: out.opcode = OoOpcode::Store; out.memory_width = 4; out.fp_source2 = true; break;
         case Opcode::Fsd: out.opcode = OoOpcode::Store; out.memory_width = 8; out.fp_source2 = true; break;
@@ -614,21 +614,21 @@ void OoOCore::issue() {
                     ++stats_.issued;
                     continue;
                 }
+                u64 loaded_value = value;
                 if (it->destination != no_register) {
-                    physical_[it->destination].value = value;
-                    physical_[it->destination].ready = true;
+                    if (it->destination_fp) {
+                        if (queue->width == 4) loaded_value = FPU::box_single(static_cast<u32>(value));
+                        physical_fp_[it->destination].value = loaded_value;
+                        physical_fp_[it->destination].ready = true;
+                    } else {
+                        physical_[it->destination].value = loaded_value;
+                        physical_[it->destination].ready = true;
+                    }
                 }
-                rob_entry->result = value;
+                rob_entry->result = loaded_value;
                 rob_entry->complete = true;
                 ++stats_.completed;
-                for (auto& waiting : stations_) {
-                    if (waiting.source1 == it->destination && it->destination != no_register) {
-                        waiting.value1 = value; waiting.source1_ready = true;
-                    }
-                    if (waiting.source2 == it->destination && it->destination != no_register) {
-                        waiting.value2 = value; waiting.source2_ready = true;
-                    }
-                }
+                wake_dependents(it->destination, it->destination_fp, loaded_value);
             } else {
                 rob_entry->complete = true;
                 ++stats_.completed;
@@ -889,7 +889,8 @@ void OoOCore::complete(const Executing& item) {
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;
     if (item.operation.destination != no_register) {
-        auto& destination = physical_[item.operation.destination];
+        auto& destination = item.operation.destination_fp
+            ? physical_fp_[item.operation.destination] : physical_[item.operation.destination];
         destination.value = result;
         destination.ready = true;
     }
@@ -933,18 +934,7 @@ void OoOCore::complete(const Executing& item) {
         ++stats_.out_of_order_completions;
 
     // Wake dependent reservation-station operands from the physical register.
-    for (auto& station : stations_) {
-        if (station.source1 == item.operation.destination &&
-            item.operation.destination != no_register) {
-            station.value1 = result;
-            station.source1_ready = true;
-        }
-        if (station.source2 == item.operation.destination &&
-            item.operation.destination != no_register) {
-            station.value2 = result;
-            station.source2_ready = true;
-        }
-    }
+    wake_dependents(item.operation.destination, item.operation.destination_fp, result);
 }
 
 void OoOCore::execute() {
@@ -1079,10 +1069,7 @@ void OoOCore::retire() {
                 if (entry.new_physical != no_register) {
                     physical_[entry.new_physical].value = old_value;
                     physical_[entry.new_physical].ready = true;
-                    for (auto& waiting : stations_) {
-                        if (waiting.source1 == entry.new_physical) { waiting.value1 = old_value; waiting.source1_ready = true; }
-                        if (waiting.source2 == entry.new_physical) { waiting.value2 = old_value; waiting.source2_ready = true; }
-                    }
+                    wake_dependents(entry.new_physical, false, old_value);
                 }
             } catch (const Error&) {
                 const u32 raw = program_[static_cast<std::size_t>(entry.pc / 4U)].raw;
@@ -1096,10 +1083,7 @@ void OoOCore::retire() {
                 if (entry.new_physical != no_register) {
                     physical_[entry.new_physical].value = value;
                     physical_[entry.new_physical].ready = true;
-                    for (auto& waiting : stations_) {
-                        if (waiting.source1 == entry.new_physical) { waiting.value1 = value; waiting.source1_ready = true; }
-                        if (waiting.source2 == entry.new_physical) { waiting.value2 = value; waiting.source2_ready = true; }
-                    }
+                    wake_dependents(entry.new_physical, false, value);
                 }
             } catch (const Error& error) {
                 if (error.code() != ErrorCode::OutOfBounds) throw;
