@@ -275,6 +275,22 @@ int main() {
     CHECK(fp_memory_core.read_fp_register(3) == 0x4002000000000000ULL);
     CHECK(fp_memory.read64(272) == 0x4002000000000000ULL);
 
+    // FP accrued flags become architectural only when the OoO instruction retires.
+    rvlabs::memory::Memory fp_flags_memory(512);
+    fp_flags_memory.write32(128, 0x3F800000U);
+    fp_flags_memory.write32(132, 0x33800000U);
+    const std::vector<rvlabs::u32> fp_flags_program{
+        encode_i_raw(128, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_i_opcode(4, 1, 2, 2, 0x07),
+        encode_fp_raw(0x00, 2, 1, 0, 3),
+        0x00100073U
+    };
+    OoOCore fp_flags_core(OoOCore::decode_rv64(fp_flags_program), fp_flags_memory);
+    fp_flags_core.run(300);
+    CHECK(fp_flags_core.csrs().read(CSRFile::FFLAGS) == 1U);
+    CHECK(fp_flags_core.read_fp_register(3) == FPU::box_single(0x3F800000U));
+
     const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
         return (static_cast<rvlabs::u32>(csr) << 20U) |
             (static_cast<rvlabs::u32>(rs1_or_zimm) << 15U) |
