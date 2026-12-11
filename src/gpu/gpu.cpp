@@ -40,6 +40,8 @@ Warp::Warp() { reset(); }
 
 void Warp::reset() noexcept {
     active_mask_.set();
+    divergence_stack_.clear();
+    program_counter_ = 0;
     for (std::size_t index = 0; index < SIZE; ++index) {
         lanes_[index].id = static_cast<u32>(index);
         lanes_[index].reset();
@@ -95,6 +97,7 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
             active_mask_ = frame.alternate_mask;
             program_counter_ = frame.alternate_pc;
             if (active_mask_.any()) break;
+            program_counter_ = frame.reconverge_pc;
             active_mask_ = frame.original_mask;
             divergence_stack_.pop_back();
         } else {
@@ -122,6 +125,7 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
             throw DecodeError("Invalid source register in GPU branch");
         const i64 target_signed = instruction.immediate;
         if (target_signed < 0 || static_cast<u64>(target_signed) >= program.size() ||
+            static_cast<u64>(target_signed) >= instruction.reconverge_pc ||
             instruction.reconverge_pc <= program_counter_ ||
             instruction.reconverge_pc > program.size())
             throw DecodeError("Invalid GPU branch target or reconvergence point");
