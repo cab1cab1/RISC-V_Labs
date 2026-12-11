@@ -56,6 +56,22 @@ int main() {
     CHECK(mapping_lifetime.read_register(3) == 7);
     CHECK(mapping_lifetime.read_register(1) == 99);
 
+    // Taken branches recover the fetch stream and discard younger wrong-path work.
+    OoOCore branch_core({
+        {OoOpcode::AddImmediate, 1, 0, 0, 5},
+        {OoOpcode::BranchEqual, 0, 1, 0, 5}, // not taken
+        {OoOpcode::AddImmediate, 2, 0, 0, 11},
+        {OoOpcode::BranchNotEqual, 0, 1, 0, 5}, // taken to instruction 5
+        {OoOpcode::AddImmediate, 2, 0, 0, 99}, // squashed
+        {OoOpcode::AddImmediate, 3, 2, 0, 1},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    branch_core.run(200);
+    CHECK(branch_core.read_register(2) == 11);
+    CHECK(branch_core.read_register(3) == 12);
+    CHECK(branch_core.statistics().branch_mispredictions == 1);
+    CHECK(branch_core.statistics().squashed_instructions >= 1);
+
     // Same architectural destination is renamed independently (WAW).
     OoOCore waw({
         {OoOpcode::AddImmediate, 1, 0, 0, 7},
