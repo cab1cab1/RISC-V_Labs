@@ -17,6 +17,10 @@ int main() {
     assert(RV64CDecompressor::decompress(0xC006U) == 0x00112023U); // C.SWSP x1, 0(sp)
     assert(RV64CDecompressor::decompress(0x0040U) == 0x00410413U); // C.ADDI4SPN x8, sp, 4
     assert(RV64CDecompressor::decompress(0x4000U) == 0x00042403U); // C.LW x8, 0(x8)
+    assert(RV64CDecompressor::decompress(0x6000U) == 0x00043403U); // C.LD x8, 0(x8)
+    assert(RV64CDecompressor::decompress(0xE000U) == 0x00843023U); // C.SD x8, 0(x8)
+    assert(RV64CDecompressor::decompress(0x6082U) == 0x00013083U); // C.LDSP x1, 0(sp)
+    assert(RV64CDecompressor::decompress(0xE006U) == 0x00113023U); // C.SDSP x1, 0(sp)
 
     // Reserved encodings must be rejected, not silently translated.
     assert(!RV64CDecompressor::decompress(0x0000U)); // zero ADDI4SPN immediate
