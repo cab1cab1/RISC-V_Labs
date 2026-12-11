@@ -97,13 +97,16 @@ minimum/maximum, sign injection, and equality/ordering comparisons. Single-
 precision values use RISC-V NaN boxing. The pipeline interlocks dependent
 floating-point operations and stores until older FP results reach writeback.
 The FPU helper canonicalizes NaN results and implements signed-zero behavior
-for minimum/maximum.
+for minimum/maximum. The CSR file exposes user-accessible `fflags`, `frm`, and
+`fcsr`; arithmetic exception flags (NV, DZ, OF, UF, NX) accrue in the
+interpreter, at pipeline writeback, and at OoO retirement so squashed operations
+do not modify architectural flags. MISA advertises the implemented F and D
+subsets.
 
-This is a deliberately partial F/D implementation. Only RNE is accepted for
-arithmetic; conversions, dynamic rounding modes, accrued `fflags`, fused
-operations, and the remaining F/D instruction families are not implemented.
-The MISA F/D extension bits are not advertised until architectural coverage is
-complete.
+This remains a partial F/D implementation. Execution currently uses RNE only;
+`frm` is readable/writable but dynamic rounding modes are not yet applied.
+Conversions, fused operations, and the remaining F/D instruction families are
+not implemented.
 
 ### Experimental out-of-order integer core
 
@@ -232,8 +235,8 @@ experimental foundations:
    instructions, ECALL/MRET, precise synchronous traps, machine interrupt
    arbitration/delivery, FENCE.I, the implemented RV64F/D arithmetic/memory
    subset with separate FP renaming, and mixed-width RV64C fetch. Remaining
-   gaps include full F/D conversions, rounding/flags, fused operations, all
-   reserved/hint legality, and full RVWMO.
+   gaps include full F/D conversions, dynamic rounding, fused operations, all reserved/hint
+   legality, and full RVWMO.
 2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
    stores to younger loads, blocks unresolved older stores and partial-overlap
    hazards conservatively, and commits stores in ROB order. It is not a complete
@@ -265,7 +268,7 @@ experimental foundations:
 ## Planned implementation sequence
 
 1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
-2. Extend floating-point conversions, rounding modes, accrued flags, and fused operations.
+2. Extend floating-point conversions, dynamic rounding modes, and fused operations (FCSR storage and accrued exception flags are integrated).
 3. Add non-blocking cache miss handling, memory ordering, and more complete
    coherence transactions across CPU and GPU hierarchies.
 4. Expand GPU timing with cache hierarchy, memory queues, and compute-unit occupancy.
