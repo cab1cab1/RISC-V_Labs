@@ -93,6 +93,15 @@ by the program author. Memory transactions are counted by unique 128-byte
 sectors per warp instruction; this is a simple coalescing model, not a detailed
 memory-controller or bank-conflict model.
 
+### Benchmarks
+
+An optional `rvlabs_bench` target runs fixed-size workloads through the
+functional CPU interpreter, five-stage pipeline, and eight-warp SIMT engine.
+It reports host elapsed time alongside simulated cycles and operation counts.
+The benchmark is dependency-free and is built with
+`RVLABS_BUILD_BENCHMARKS=ON`. Results are useful for regression tracking within
+the same environment; they are not cross-machine hardware performance claims.
+
 ### Simulation
 
 - Configurable non-zero clock frequency.
