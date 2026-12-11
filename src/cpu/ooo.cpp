@@ -151,6 +151,17 @@ void OoOCore::issue() {
     for (auto it = stations_.begin(); it != stations_.end() &&
          issued < config_.issue_width;) {
         if (!it->source1_ready || !it->source2_ready) { ++it; continue; }
+        const bool is_branch = it->opcode == OoOpcode::BranchEqual ||
+            it->opcode == OoOpcode::BranchNotEqual || it->opcode == OoOpcode::Jump;
+        if (is_branch) {
+            const auto current = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (current == rob_.end())
+                throw Error(ErrorCode::SimulationError, "OoO branch lost its ROB entry before issue");
+            const bool older_branch_unresolved = std::any_of(rob_.begin(), current,
+                [](const ReorderEntry& entry) { return entry.branch && !entry.complete; });
+            if (older_branch_unresolved) { ++it; continue; }
+        }
         executing_.push_back({*it, latency(it->opcode)});
         it = stations_.erase(it);
         ++issued;
