@@ -209,15 +209,18 @@ experimental foundations:
 1. The OoO engine accepts a decoded RV64I/RV64M integer subset, including
    arithmetic, comparisons, branches, loads, stores, and FENCE. RV64A LR/SC
    and AMO.W/AMO.D are integrated through serialized coherent-memory retirement.
-   CSR/trap-vector execution, interrupts, floating-point execution, compressed
-   fetch, and remaining ISA corner cases remain outstanding.
+   Machine CSR instructions, ECALL, MRET, illegal-instruction traps, and precise
+   synchronous trap-vector recovery are now integrated. Interrupt delivery,
+   floating-point execution, compressed fetch, and remaining ISA corner cases
+   remain outstanding.
 2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
    stores to younger loads, blocks unresolved older stores and partial-overlap
    hazards conservatively, and commits stores in ROB order. It is not a complete
-   RVWMO implementation and does not yet integrate atomics into the OoO path.
+   RVWMO implementation; OoO atomics are serialized separately at ROB retirement.
 3. The OoO core has rename checkpoints and wrong-path recovery for the supported
    conditional branch set. Stores are deferred until retirement so squashed
-   paths cannot update memory. JAL/JALR are now supported in the decoded OoO path; precise exception recovery remains.
+   paths cannot update memory. JAL/JALR and precise synchronous exception recovery
+   are supported in the decoded OoO path; asynchronous interrupts remain outstanding.
 4. RV64A LR/SC and the full AMO.W/AMO.D operation family are decoded and executed
    by the functional interpreter and in-order pipeline through coherent memory.
    The model serializes atomics, so aq/rl receive stronger ordering than requested.
