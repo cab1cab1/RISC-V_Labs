@@ -109,6 +109,7 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FmvWX: case Opcode::FmvDX:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
@@ -151,6 +152,7 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
