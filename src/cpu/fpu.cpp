@@ -78,7 +78,8 @@ template <typename T>
 }
 
 FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
-    const int previous_rounding = std::fegetround();
+    std::fenv_t previous_environment{};
+    (void)std::fegetenv(&previous_environment);
     (void)std::feclearexcept(FE_ALL_EXCEPT);
     u64 value = 0;
     bool signaling_nan = false;
@@ -116,7 +117,7 @@ FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpForm
     }
     const int raised = std::fetestexcept(FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW |
         FE_UNDERFLOW | FE_INEXACT);
-    if (previous_rounding != -1) (void)std::fesetround(previous_rounding);
+    (void)std::fesetenv(&previous_environment);
     u8 flags = 0;
     if ((raised & FE_INVALID) != 0) flags |= 0x10U;
     if ((raised & FE_DIVBYZERO) != 0) flags |= 0x08U;
