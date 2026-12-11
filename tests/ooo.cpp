@@ -281,6 +281,30 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | 0x73U;
     };
+    // Synchronous traps and MRET use byte PCs in a mixed-width stream.
+    const rvlabs::u32 compressed_mepc_write = encode_csr_raw(0x341, 1, 1, 0);
+    const rvlabs::u32 compressed_mret = 0x30200073U;
+    const std::vector<rvlabs::u16> compressed_trap_stream{
+        0x0073U, 0x0000U, // ECALL at byte PC 0
+        0x4125U,          // C.LI x2,9 (squashed)
+        0x4221U,          // C.LI x4,8 (squashed)
+        0x40C9U,          // handler: C.LI x1,18
+        static_cast<rvlabs::u16>(compressed_mepc_write & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_mepc_write >> 16U),
+        static_cast<rvlabs::u16>(compressed_mret & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_mret >> 16U),
+        0x419DU,          // resumed: C.LI x3,7 at byte PC 18
+        0x9002U           // C.EBREAK
+    };
+    OoOCore compressed_trap_core(OoOCore::decode_rv64c(compressed_trap_stream));
+    compressed_trap_core.csrs().write(CSRFile::MTVEC, 8);
+    compressed_trap_core.run(400);
+    CHECK(compressed_trap_core.read_register(2) == 0);
+    CHECK(compressed_trap_core.read_register(4) == 0);
+    CHECK(compressed_trap_core.read_register(3) == 7);
+    CHECK(compressed_trap_core.csrs().read(CSRFile::MCAUSE) == 11);
+    CHECK(compressed_trap_core.csrs().read(CSRFile::MEPC) == 18);
+
     // CSR read/modify/write forms execute at ROB retirement and preserve
     // the old CSR value for the destination register.
     const std::vector<rvlabs::u32> csr_program{
