@@ -2,6 +2,8 @@
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 
@@ -144,7 +146,14 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::Add: return lhs + rhs;
     case OoOpcode::Sub: return lhs - rhs;
     case OoOpcode::Mul: return lhs * rhs;
-    case OoOpcode::Div: return rhs == 0 ? std::numeric_limits<u64>::max() : lhs / rhs;
+    case OoOpcode::Div: {
+        const auto signed_lhs = std::bit_cast<std::int64_t>(lhs);
+        const auto signed_rhs = std::bit_cast<std::int64_t>(rhs);
+        if (rhs == 0) return std::numeric_limits<u64>::max();
+        if (signed_lhs == std::numeric_limits<std::int64_t>::min() && signed_rhs == -1)
+            return lhs; // RISC-V signed division overflow result.
+        return std::bit_cast<u64>(signed_lhs / signed_rhs);
+    }
     case OoOpcode::AddImmediate: return lhs + static_cast<u64>(immediate);
     case OoOpcode::Halt: return 0;
     }
