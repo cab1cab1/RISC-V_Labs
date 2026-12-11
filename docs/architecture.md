@@ -138,17 +138,21 @@ execution faults update `mepc`, `mcause`, `mtval`, `mstatus`, and privilege via
 the shared `CSRFile` trap-entry logic, then redirect to `mtvec`. MRET restores
 the saved privilege and interrupt-enable state and redirects to `mepc`.
 Faulting instructions and younger speculative work are discarded while older
-retired effects remain committed. The OoO frontend is fixed-width: trap vectors
-and `mepc` targets address 4-byte slots in the supplied instruction vector. A
-vector outside the supplied program halts the model while retaining trap state.
-FENCE.I is recognized as a serializing no-op because the model has no
-instruction-cache state. Machine external/software/timer interrupts are
+retired effects remain committed. The OoO core also integrates the implemented RV64F/D subset: independent
+32-entry FP architectural and physical register files, separate rename maps,
+FP dependency wakeup, FLW/FLD/FSW/FSD, binary32/binary64 arithmetic, min/max,
+sign injection, and comparisons. FP single-precision values retain NaN boxing;
+comparisons write integer destinations. The frontend remains fixed-width: trap
+vectors and `mepc` targets address 4-byte slots in the supplied instruction
+vector. A vector outside the supplied program halts the model while retaining
+trap state. FENCE.I is recognized as a serializing no-op because the model has
+no instruction-cache state. Machine external/software/timer interrupts are
 arbitrated from `mip` and `mie` and delivered at precise retirement boundaries;
 external has priority over software, then timer. Younger speculative work is
 squashed and `mepc` records the next unretired architectural PC. EBREAK remains
-a simulator stop instruction. Floating-point register renaming/execution,
-compressed-instruction fetch, and independent functional-unit contention
-remain unimplemented. It is an
+a simulator stop instruction. FCSR rounding-mode control, accrued exception
+flags, conversions, fused operations, compressed-instruction fetch, and
+independent functional-unit contention remain unimplemented. It is an
 experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
