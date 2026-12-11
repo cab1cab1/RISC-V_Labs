@@ -1,0 +1,119 @@
+#pragma once
+
+#include "rvlabs/common/types.hpp"
+
+#include <array>
+#include <cstddef>
+#include <deque>
+#include <optional>
+#include <vector>
+
+namespace rvlabs::cpu {
+
+// A deliberately small decoded-integer interface for the out-of-order
+// microarchitecture model. It is not an RV64 instruction decoder.
+enum class OoOpcode : u8 { Add, Sub, Mul, Div, AddImmediate, Halt };
+
+struct OoInstruction {
+    OoOpcode opcode = OoOpcode::Halt;
+    u8 rd = 0;
+    u8 rs1 = 0;
+    u8 rs2 = 0;
+    i64 immediate = 0;
+};
+
+struct OoOConfig {
+    std::size_t physical_registers = 64;
+    std::size_t reorder_buffer_entries = 24;
+    std::size_t reservation_station_entries = 12;
+    std::size_t dispatch_width = 2;
+    std::size_t issue_width = 2;
+    std::size_t commit_width = 2;
+    cycle_t multiply_latency = 3;
+    cycle_t divide_latency = 8;
+};
+
+class OoOCore {
+public:
+    struct Statistics {
+        cycle_t cycles = 0;
+        u64 dispatched = 0;
+        u64 issued = 0;
+        u64 completed = 0;
+        u64 retired = 0;
+        u64 rename_stalls = 0;
+        u64 rob_stalls = 0;
+        u64 reservation_stalls = 0;
+        u64 out_of_order_completions = 0;
+    };
+
+    explicit OoOCore(std::vector<OoInstruction> program, OoOConfig config = {});
+
+    void reset();
+    void tick();
+    void run(cycle_t max_cycles = 0);
+
+    [[nodiscard]] bool halted() const noexcept { return halted_; }
+    [[nodiscard]] bool drained() const noexcept;
+    [[nodiscard]] u64 read_register(u8 index) const;
+    [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
+    [[nodiscard]] std::size_t reorder_buffer_size() const noexcept { return rob_.size(); }
+    [[nodiscard]] std::size_t reservation_station_size() const noexcept { return stations_.size(); }
+
+private:
+    static constexpr std::size_t architectural_registers = 32;
+    static constexpr std::size_t no_register = static_cast<std::size_t>(-1);
+
+    struct PhysicalRegister { u64 value = 0; bool ready = true; };
+    struct ReorderEntry {
+        std::size_t sequence = 0;
+        u8 architectural_destination = 0;
+        std::size_t new_physical = no_register;
+        std::size_t old_physical = no_register;
+        bool complete = false;
+        bool halt = false;
+        u64 result = 0;
+    };
+    struct ReservationEntry {
+        std::size_t rob_index = 0;
+        OoOpcode opcode = OoOpcode::Halt;
+        std::size_t destination = no_register;
+        std::size_t source1 = no_register;
+        std::size_t source2 = no_register;
+        u64 value1 = 0;
+        u64 value2 = 0;
+        i64 immediate = 0;
+        bool source1_ready = true;
+        bool source2_ready = true;
+    };
+    struct Executing {
+        ReservationEntry operation;
+        cycle_t remaining = 0;
+    };
+
+    std::vector<OoInstruction> program_;
+    OoOConfig config_;
+    std::array<std::size_t, architectural_registers> rename_map_{};
+    std::vector<PhysicalRegister> physical_;
+    std::deque<std::size_t> free_physical_;
+    std::deque<ReorderEntry> rob_;
+    std::vector<ReservationEntry> stations_;
+    std::vector<Executing> executing_;
+    std::array<u64, architectural_registers> architectural_{};
+    std::size_t pc_ = 0;
+    std::size_t next_sequence_ = 0;
+    bool halt_dispatched_ = false;
+    bool halted_ = false;
+    Statistics stats_{};
+
+    [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
+    [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
+    void dispatch();
+    void issue();
+    void execute();
+    void complete(const Executing& item);
+    void retire();
+    [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
+};
+
+} // namespace rvlabs::cpu
