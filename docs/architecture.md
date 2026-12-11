@@ -15,7 +15,9 @@ processor or GPU.
 - Byte-addressable storage initialized to zero.
 - Explicit little-endian 8-, 16-, 32-, and 64-bit reads and writes.
 - Bounds checks that avoid address-plus-size overflow.
-- Unaligned accesses are currently permitted by the backing memory model.
+- The backing memory permits unaligned byte-range accesses; the CPU execution
+  engines enforce the selected RV64I natural-alignment trap policy for
+  halfword, word, and doubleword loads/stores.
 - Bulk byte loading and clearing.
 
 Memory regions and permission metadata are declared as interfaces but are not
@@ -26,8 +28,10 @@ mapped, set-associative, and fully-associative organizations; LRU, FIFO, and
 deterministic pseudo-random replacement; explicit hit/miss latency; and a
 write-through, no-write-allocate write policy. Access results report modeled
 latency and statistics track requests, line hits/misses, and evictions. The
-cache is currently an independently testable component: the CPU pipeline does
-not yet stall on cache latency, and there is no multi-level coherence model.
+cache is integrated as an optional CPU data cache. The five-stage pipeline
+freezes younger stages for the remaining modeled hit/miss latency and resumes
+with the completed memory operation. Instruction fetch remains uncached. There
+is no multi-level hierarchy, write-back policy, or coherence model.
 
 ### CPU
 
@@ -37,16 +41,30 @@ not yet stall on cache latency, and there is no multi-level coherence model.
 - Loads and stores use the memory model above.
 - EBREAK currently terminates the simple interpreter run loop.
 
-The functional interpreter is not a pipeline. A separate initial five-stage, single-issue in-order pipeline model now overlaps fetch, decode, execute, memory, and writeback. It includes EX/MEM and MEM/WB forwarding, a load-use interlock, branch/jump flushing, and a basic halt drain. The pipeline implements the RV64I integer instruction set represented by the current decoder: integer immediate/register operations, 32-bit word operations, branches, jumps, loads, stores, LUI/AUIPC, and FENCE. Differential tests execute the same arithmetic and memory program through the reference interpreter and pipeline and compare all architectural integer registers plus the touched memory bytes. A two-bit bimodal predictor and direct-mapped branch target buffer predict conditional branches and indirect jumps; incorrect next-PC predictions flush younger work and redirect fetch. Prediction statistics are exposed. When a data cache is supplied, cache hit/miss latency stalls MEM and freezes younger pipeline stages; instruction fetch remains uncached. Precise exception/trap behavior is still pending; the current pipeline reports unsupported/illegal operations through host-side exceptions.
-The machine CSR file is connected to both CPU execution engines. The decoder
-recognizes CSRRW/CSRRS/CSRRC and their immediate forms plus MRET. ECALL enters
-machine trap state, MRET restores the prior privilege and interrupt-enable
-state, and illegal pipeline instructions enter the configured mtvec handler.
-The interpreter and pipeline both execute CSR read/modify/write operations.
-The implemented CSR set is mstatus, misa, mie, mtvec, mscratch, mepc, mcause,
-mtval, mip, cycle, and instret. Machine-privilege checks and direct/vectored
-trap address calculation are tested. Memory faults and interrupts are not yet
-automatically delivered by the pipeline.
+The functional interpreter is not a pipeline. A separate five-stage,
+single-issue in-order pipeline overlaps fetch, decode, execute, memory, and
+writeback. It includes EX/MEM and MEM/WB forwarding, a load-use interlock,
+branch/jump flushing, a two-bit bimodal predictor with a direct-mapped target
+table, and cache-latency stalls. The predictor handles conditional branches and
+indirect jumps; direct JAL targets are known during fetch.
+
+Both execution engines implement the machine CSR subset: mstatus, misa, mie,
+mtvec, mscratch, mepc, mcause, mtval, mip, cycle, and instret. The decoder
+recognizes CSRRW/CSRRS/CSRRC and immediate variants, plus MRET and ECALL.
+Machine and user privilege states are represented. Synchronous traps cover
+illegal instructions, ECALL, instruction address/access faults, and load/store
+address/access faults. The pipeline carries fetch faults until decode and
+delivers data faults in MEM, flushing younger work while preserving older
+writeback. The interpreter delivers the same implemented fault classes directly.
+MSTATUS privilege state is restricted to the implemented U/M modes, and
+mtvec supports direct and vectored target calculation.
+
+EBREAK is intentionally a simulator stop instruction at this stage rather than
+a delivered architectural breakpoint exception. The interrupt-entry state
+transition helper exists, but external interrupt pending/enabled arbitration
+and automatic interrupt delivery are not wired into the pipeline. The model
+does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
+point, compressed instructions, or vector extensions.
 
 Atomics, floating point, compressed instructions, supervisor mode, and vector
 extensions are not implemented.
@@ -77,11 +95,12 @@ make CPU or GPU execution cycle-accurate.
 
 ## Planned implementation sequence
 
-1. Expand decoder legality and architectural corner-case tests; add precise trap state.
-2. Add architectural exception/trap state and CSR instructions.
-3. Expand the GPU with divergence/reconvergence and memory instructions.
-4. Add profiling, benchmarks, and trace output.
-5. Consider speculative/out-of-order and multicore models after the in-order
+1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
+2. Add interrupt pending/enabled arbitration and automatic interrupt delivery.
+3. Expand the GPU with divergence/reconvergence, memory instructions, and coalescing.
+4. Add multi-level cache hierarchy, memory ordering, and coherence.
+5. Add profiling, benchmarks, and trace output.
+6. Consider speculative/out-of-order and multicore models after the in-order
    timing model is well-tested.
 
 ## Timing-model rule
