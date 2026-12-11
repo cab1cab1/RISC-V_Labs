@@ -86,14 +86,16 @@ private:
 class Profiler {
 public:
     void add(std::string_view metric, u64 amount = 1) {
-        counters_[std::string(metric)] += amount;
+        u64& counter = counters_[std::string(metric)];
+        const u64 maximum = std::numeric_limits<u64>::max();
+        counter = amount > maximum - counter ? maximum : counter + amount;
     }
 
     void set(std::string_view metric, u64 value) {
         counters_[std::string(metric)] = value;
     }
 
-    [[nodiscard]] u64 get(std::string_view metric) const noexcept {
+    [[nodiscard]] u64 get(std::string_view metric) const {
         const auto found = counters_.find(std::string(metric));
         return found == counters_.end() ? 0 : found->second;
     }
