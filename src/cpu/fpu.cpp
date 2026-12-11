@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/common/errors.hpp"
 
 #include <bit>
 #include <cfenv>
@@ -75,6 +76,21 @@ template <typename T>
     }
     return 0;
 }
+}
+
+
+u8 map_host_fp_flags(int raised) noexcept {
+    u8 flags = 0;
+    if ((raised & FE_INVALID) != 0) flags |= 0x10U;
+    if ((raised & FE_DIVBYZERO) != 0) flags |= 0x08U;
+    if ((raised & FE_OVERFLOW) != 0) flags |= 0x04U;
+    if ((raised & FE_UNDERFLOW) != 0) flags |= 0x02U;
+    if ((raised & FE_INEXACT) != 0) flags |= 0x01U;
+    return flags;
+}
+
+u64 sign_extend_32(u32 value) noexcept {
+    return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
 }
 
 FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
@@ -162,6 +178,100 @@ u32 FPU::classify(u64 value, FpFormat format) noexcept {
         category = sign ? 1U : 6U;
     }
     return u32{1} << category;
+}
+
+
+FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsigned width) {
+    if (width != 32 && width != 64)
+        throw Error(ErrorCode::InvalidConfiguration, "FP integer conversion width must be 32 or 64");
+    const long double input = format == FpFormat::Binary32
+        ? static_cast<long double>(std::bit_cast<float>(unbox_single(value)))
+        : static_cast<long double>(std::bit_cast<double>(value));
+    const auto saturated = [&](bool negative) -> u64 {
+        if (unsigned_result) return width == 32 ? sign_extend_32(0xFFFFFFFFU) : UINT64_MAX;
+        if (width == 32) return sign_extend_32(negative ? 0x80000000U : 0x7FFFFFFFU);
+        return negative ? (u64{1} << 63U) : static_cast<u64>(INT64_MAX);
+    };
+    if (std::isnan(input)) return {saturated(false), 0x10U};
+    if (std::isinf(input)) return {saturated(std::signbit(input)), 0x10U};
+
+    std::fenv_t environment{};
+    (void)std::fegetenv(&environment);
+    (void)std::fesetround(FE_TONEAREST);
+    const long double rounded = std::nearbyintl(input);
+    (void)std::fesetenv(&environment);
+    const long double upper = std::ldexp(1.0L, static_cast<int>(width) -
+        (unsigned_result ? 0 : 1));
+    const long double lower = unsigned_result ? 0.0L : -upper;
+    if (rounded < lower) return {saturated(true), 0x10U};
+    if (rounded >= upper) return {saturated(false), 0x10U};
+    const u8 flags = rounded != input ? 0x01U : 0U;
+    if (unsigned_result) {
+        if (width == 32) return {sign_extend_32(static_cast<u32>(rounded)), flags};
+        return {static_cast<u64>(rounded), flags};
+    }
+    if (width == 32) {
+        const auto result = static_cast<std::int32_t>(rounded);
+        return {sign_extend_32(std::bit_cast<u32>(result)), flags};
+    }
+    const auto result = static_cast<std::int64_t>(rounded);
+    return {std::bit_cast<u64>(result), flags};
+}
+
+FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, unsigned width) {
+    if (width != 32 && width != 64)
+        throw Error(ErrorCode::InvalidConfiguration, "FP integer conversion width must be 32 or 64");
+    long double source = 0;
+    if (unsigned_source) {
+        source = width == 32 ? static_cast<long double>(static_cast<u32>(value))
+                             : static_cast<long double>(value);
+    } else {
+        source = width == 32
+            ? static_cast<long double>(std::bit_cast<std::int32_t>(static_cast<u32>(value)))
+            : static_cast<long double>(std::bit_cast<std::int64_t>(value));
+    }
+    std::fenv_t environment{};
+    (void)std::fegetenv(&environment);
+    (void)std::feclearexcept(FE_ALL_EXCEPT);
+    u64 result = 0;
+    if (format == FpFormat::Binary32) {
+        volatile float converted = static_cast<float>(source);
+        result = box_single(std::bit_cast<u32>(static_cast<float>(converted)));
+    } else {
+        volatile double converted = static_cast<double>(source);
+        result = std::bit_cast<u64>(static_cast<double>(converted));
+    }
+    const int raised = std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT);
+    (void)std::fesetenv(&environment);
+    u8 flags = map_host_fp_flags(raised);
+    if (format == FpFormat::Binary32) {
+        const float converted = std::bit_cast<float>(unbox_single(result));
+        if (static_cast<long double>(converted) != source) flags |= 0x01U;
+    } else {
+        const double converted = std::bit_cast<double>(result);
+        if (static_cast<long double>(converted) != source) flags |= 0x01U;
+    }
+    return {result, flags};
+}
+
+FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination) {
+    if (source == destination) return {value, 0};
+    if (source == FpFormat::Binary32 && destination == FpFormat::Binary64) {
+        const float input = std::bit_cast<float>(unbox_single(value));
+        return {std::bit_cast<u64>(static_cast<double>(input)), 0};
+    }
+    const double input = std::bit_cast<double>(value);
+    std::fenv_t environment{};
+    (void)std::fegetenv(&environment);
+    (void)std::feclearexcept(FE_ALL_EXCEPT);
+    volatile float converted = static_cast<float>(input);
+    const u64 result = box_single(std::bit_cast<u32>(static_cast<float>(converted)));
+    const int raised = std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT);
+    (void)std::fesetenv(&environment);
+    u8 flags = map_host_fp_flags(raised);
+    if (static_cast<double>(std::bit_cast<float>(unbox_single(result))) != input)
+        flags |= 0x01U;
+    return {result, flags};
 }
 
 u64 FPU::execute(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
