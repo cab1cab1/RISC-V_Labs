@@ -291,6 +291,34 @@ int main() {
     CHECK(fp_flags_core.csrs().read(CSRFile::FFLAGS) == 1U);
     CHECK(fp_flags_core.read_fp_register(3) == FPU::box_single(0x3F800000U));
 
+    // OoO FCLASS and FMV instructions use typed rename maps and preserve raw bits.
+    rvlabs::memory::Memory fp_move_memory(512);
+    fp_move_memory.write32(256, 0x7FC00000U);
+    fp_move_memory.write64(264, 0x3FF8000000000000ULL);
+    fp_move_memory.write64(272, 0x4002000000000000ULL);
+    const std::vector<rvlabs::u32> fp_move_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_fp_raw(0x70, 0, 1, 1, 5),
+        encode_fp_raw(0x70, 0, 1, 0, 6),
+        encode_i_opcode(8, 1, 3, 4, 0x07),
+        encode_fp_raw(0x71, 0, 4, 1, 7),
+        encode_fp_raw(0x71, 0, 4, 0, 8),
+        encode_i_opcode(16, 1, 3, 3, 0x03),
+        encode_fp_raw(0x79, 0, 3, 0, 3),
+        (0x3F800U << 12U) | (2U << 7U) | 0x37U,
+        encode_fp_raw(0x78, 0, 2, 0, 2),
+        0x00100073U
+    };
+    OoOCore fp_move_core(OoOCore::decode_rv64(fp_move_program), fp_move_memory);
+    fp_move_core.run(500);
+    CHECK(fp_move_core.read_register(5) == (1U << 9U));
+    CHECK(fp_move_core.read_register(6) == 0x7FC00000U);
+    CHECK(fp_move_core.read_register(7) == (1U << 6U));
+    CHECK(fp_move_core.read_register(8) == 0x3FF8000000000000ULL);
+    CHECK(fp_move_core.read_fp_register(3) == 0x4002000000000000ULL);
+    CHECK(fp_move_core.read_fp_register(2) == FPU::box_single(0x3F800000U));
+
     const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
         return (static_cast<rvlabs::u32>(csr) << 20U) |
             (static_cast<rvlabs::u32>(rs1_or_zimm) << 15U) |
