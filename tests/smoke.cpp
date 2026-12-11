@@ -67,6 +67,10 @@ constexpr std::uint32_t encode_j(int imm, unsigned rd) {
            ((value >> 12U) & 0xFFU) << 12U |
            (rd & 31U) << 7U | 0x6FU;
 }
+constexpr std::uint32_t encode_csr(unsigned csr, unsigned rs1, unsigned funct3, unsigned rd) {
+    return (csr & 0xFFFU) << 20U | (rs1 & 31U) << 15U |
+           (funct3 & 7U) << 12U | (rd & 31U) << 7U | 0x73U;
+}
 constexpr std::uint32_t encode_r(unsigned funct7, unsigned rs2, unsigned rs1,
                                  unsigned funct3, unsigned rd, unsigned opcode = 0x33) {
     return (funct7 & 0x7FU) << 25U | (rs2 & 31U) << 20U |
@@ -135,6 +139,8 @@ int main() {
     CHECK(decoder.decode(encode_i(40, 1, 1, 2)).opcode == cpu::Opcode::Slli);
     CHECK(decoder.decode(encode_i(0x407, 1, 5, 2)).opcode == cpu::Opcode::Srai);
     CHECK(decoder.decode(0x00000073U).opcode == cpu::Opcode::Ecall);
+    CHECK(decoder.decode(encode_csr(cpu::CSRFile::MEPC, 0, 2, 5)).opcode == cpu::Opcode::Csrrs);
+    CHECK(decoder.decode(0x30200073U).opcode == cpu::Opcode::Mret);
     CHECK(!decoder.decode(0xFFFFFFFFU).valid());
 
     // Bimodal predictor learns taken branches and their targets.
@@ -208,6 +214,29 @@ int main() {
     CHECK(core.registers().read(3) == 49);
     CHECK(core.pc() == 16);
 
+    // The functional interpreter enters an ECALL trap and returns through MRET.
+    memory::Memory trap_interpreter_memory(128);
+    const std::array<u32, 8> trap_interpreter_program{
+        0x00000073U,                              // ECALL
+        encode_i(42, 0, 0, 1),                    // resumes here
+        0x00100073U,                              // EBREAK
+        0, 0, 0, 0, 0,
+    };
+    for (std::size_t i = 0; i < trap_interpreter_program.size(); ++i)
+        trap_interpreter_memory.write32(static_cast<address_t>(i * 4U), trap_interpreter_program[i]);
+    trap_interpreter_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
+    trap_interpreter_memory.write32(36, encode_i(4, 5, 0, 5));
+    trap_interpreter_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
+    trap_interpreter_memory.write32(44, 0x30200073U);
+    cpu::CPU trap_interpreter(trap_interpreter_memory);
+    trap_interpreter.csrs().write(cpu::CSRFile::MTVEC, 32);
+    trap_interpreter.run(32);
+    CHECK(trap_interpreter.halted());
+    CHECK(trap_interpreter.registers().read(1) == 42);
+    CHECK(trap_interpreter.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::EnvironmentCallFromMachine));
+    CHECK(trap_interpreter.csrs().read(cpu::CSRFile::MEPC) == 4);
+
     // Five-stage pipeline: forwarding, load-use interlock, branch flush and drain.
     memory::Memory piped_memory(256);
     const std::array<u32, 10> piped_program{
@@ -236,6 +265,27 @@ int main() {
     CHECK(pipeline.statistics().data_stalls >= 1);
     CHECK(pipeline.statistics().control_flushes >= 1);
     CHECK(pipeline.statistics().retired == 9);
+
+    // Illegal instruction traps are handled architecturally by the pipeline.
+    memory::Memory trap_pipeline_memory(128);
+    trap_pipeline_memory.write32(0, 0xFFFFFFFFU);
+    trap_pipeline_memory.write32(4, encode_i(42, 0, 0, 1));
+    trap_pipeline_memory.write32(8, 0x00100073U);
+    trap_pipeline_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
+    trap_pipeline_memory.write32(36, encode_i(4, 5, 0, 5));
+    trap_pipeline_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
+    trap_pipeline_memory.write32(44, 0x30200073U);
+    cpu::PipelineCPU trap_pipeline(trap_pipeline_memory);
+    trap_pipeline.csrs().write(cpu::CSRFile::MTVEC, 32);
+    trap_pipeline.run(100);
+    CHECK(trap_pipeline.halted() && trap_pipeline.drained());
+    CHECK(trap_pipeline.read_register(1) == 42);
+    CHECK(trap_pipeline.statistics().traps == 1);
+    CHECK(trap_pipeline.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::IllegalInstruction));
+    CHECK(trap_pipeline.csrs().last_trap().pc == 0);
+    CHECK(trap_pipeline.csrs().last_trap().value == 0xFFFFFFFFU);
+    CHECK(trap_pipeline.csrs().read(cpu::CSRFile::MEPC) == 4);
 
     // Cache miss latency is reflected as real pipeline stall cycles.
     memory::Memory cached_program_memory(256);
