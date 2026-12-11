@@ -190,6 +190,13 @@ u64 Warp::execute(const Instruction& instruction) {
 }
 
 u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
+                  u64& memory_operations, u64& memory_transactions) {
+    u64 memory_bank_conflicts = 0;
+    return execute(instruction, memory, memory_operations, memory_transactions,
+        memory_bank_conflicts);
+}
+
+u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
                   u64& memory_operations, u64& memory_transactions,
                   u64& memory_bank_conflicts) {
     const auto valid_register = [](u8 index) { return index < Lane::REGISTER_COUNT; };
