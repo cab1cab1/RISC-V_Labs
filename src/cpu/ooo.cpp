@@ -1,0 +1,241 @@
+#include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/common/errors.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <stdexcept>
+
+namespace rvlabs::cpu {
+
+OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
+    : program_(std::move(program)), config_(config) {
+    if (config_.physical_registers < architectural_registers ||
+        config_.reorder_buffer_entries == 0 ||
+        config_.reservation_station_entries == 0 ||
+        config_.dispatch_width == 0 || config_.issue_width == 0 ||
+        config_.commit_width == 0 || config_.multiply_latency == 0 ||
+        config_.divide_latency == 0) {
+        throw Error("Invalid out-of-order core configuration");
+    }
+    reset();
+}
+
+void OoOCore::reset() {
+    rename_map_.fill(0);
+    physical_.assign(config_.physical_registers, {});
+    free_physical_.clear();
+    rob_.clear();
+    stations_.clear();
+    executing_.clear();
+    architectural_.fill(0);
+    pc_ = 0;
+    next_sequence_ = 0;
+    halt_dispatched_ = false;
+    halted_ = false;
+    stats_ = {};
+
+    // Physical register zero is the immutable architectural x0.
+    physical_[0] = {0, true};
+    for (std::size_t i = 1; i < architectural_registers; ++i) {
+        rename_map_[i] = i;
+        physical_[i] = {0, true};
+    }
+    for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
+        free_physical_.push_back(i);
+}
+
+bool OoOCore::drained() const noexcept {
+    return pc_ >= program_.size() && rob_.empty() && stations_.empty() &&
+        executing_.empty();
+}
+
+u64 OoOCore::read_register(u8 index) const {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Architectural register index out of range");
+    return index == 0 ? 0 : architectural_[index];
+}
+
+cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
+    if (opcode == OoOpcode::Mul) return config_.multiply_latency;
+    if (opcode == OoOpcode::Div) return config_.divide_latency;
+    return 1;
+}
+
+bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
+    if (rob_.size() >= config_.reorder_buffer_entries ||
+        stations_.size() >= config_.reservation_station_entries)
+        return false;
+    return instruction.opcode == OoOpcode::Halt ||
+        instruction.rd == 0 || !free_physical_.empty();
+}
+
+void OoOCore::dispatch() {
+    std::size_t count = 0;
+    while (pc_ < program_.size() && count < config_.dispatch_width &&
+           !halt_dispatched_) {
+        const auto& instruction = program_[pc_];
+        if (!can_dispatch(instruction)) {
+            if (rob_.size() >= config_.reorder_buffer_entries) ++stats_.rob_stalls;
+            else if (stations_.size() >= config_.reservation_station_entries)
+                ++stats_.reservation_stalls;
+            else ++stats_.rename_stalls;
+            break;
+        }
+
+        ReorderEntry reorder{};
+        reorder.sequence = next_sequence_++;
+        reorder.halt = instruction.opcode == OoOpcode::Halt;
+        ReservationEntry station{};
+        station.rob_index = reorder.sequence;
+        station.opcode = instruction.opcode;
+        station.immediate = instruction.immediate;
+
+        if (instruction.opcode != OoOpcode::Halt) {
+            if (instruction.rs1 >= architectural_registers ||
+                instruction.rs2 >= architectural_registers ||
+                instruction.rd >= architectural_registers)
+                throw Error("Out-of-range architectural register in OoO instruction");
+
+            station.source1 = rename_map_[instruction.rs1];
+            station.source1_ready = physical_[station.source1].ready;
+            station.value1 = physical_[station.source1].value;
+            if (instruction.opcode != OoOpcode::AddImmediate) {
+                station.source2 = rename_map_[instruction.rs2];
+                station.source2_ready = physical_[station.source2].ready;
+                station.value2 = physical_[station.source2].value;
+            }
+
+            if (instruction.rd != 0) {
+                reorder.architectural_destination = instruction.rd;
+                reorder.old_physical = rename_map_[instruction.rd];
+                reorder.new_physical = free_physical_.front();
+                free_physical_.pop_front();
+                rename_map_[instruction.rd] = reorder.new_physical;
+                physical_[reorder.new_physical].ready = false;
+                physical_[reorder.new_physical].value = 0;
+                station.destination = reorder.new_physical;
+            }
+        }
+
+        rob_.push_back(reorder);
+        if (!reorder.halt) stations_.push_back(station);
+        else halt_dispatched_ = true;
+        ++pc_;
+        ++count;
+        ++stats_.dispatched;
+    }
+}
+
+void OoOCore::issue() {
+    std::size_t issued = 0;
+    for (auto it = stations_.begin(); it != stations_.end() &&
+         issued < config_.issue_width;) {
+        if (!it->source1_ready || !it->source2_ready) { ++it; continue; }
+        executing_.push_back({*it, latency(it->opcode)});
+        it = stations_.erase(it);
+        ++issued;
+        ++stats_.issued;
+    }
+}
+
+u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
+    switch (opcode) {
+    case OoOpcode::Add: return lhs + rhs;
+    case OoOpcode::Sub: return lhs - rhs;
+    case OoOpcode::Mul: return lhs * rhs;
+    case OoOpcode::Div: return rhs == 0 ? std::numeric_limits<u64>::max() : lhs / rhs;
+    case OoOpcode::AddImmediate: return lhs + static_cast<u64>(immediate);
+    case OoOpcode::Halt: return 0;
+    }
+    return 0;
+}
+
+void OoOCore::complete(const Executing& item) {
+    const auto result = evaluate(item.operation.opcode, item.operation.value1,
+        item.operation.value2, item.operation.immediate);
+    if (item.operation.destination != no_register) {
+        auto& destination = physical_[item.operation.destination];
+        destination.value = result;
+        destination.ready = true;
+    }
+
+    auto entry = std::find_if(rob_.begin(), rob_.end(), [&](const ReorderEntry& e) {
+        return e.sequence == item.operation.rob_index;
+    });
+    if (entry == rob_.end()) throw Error("OoO completion lost its ROB entry");
+    entry->result = result;
+    entry->complete = true;
+    ++stats_.completed;
+
+    // A completed younger operation while an older one remains incomplete is
+    // evidence of genuine out-of-order completion.
+    if (entry != rob_.begin() &&
+        std::any_of(rob_.begin(), entry, [](const ReorderEntry& e) { return !e.complete; }))
+        ++stats_.out_of_order_completions;
+
+    // Wake dependent reservation-station operands from the physical register.
+    for (auto& station : stations_) {
+        if (station.source1 == item.operation.destination &&
+            item.operation.destination != no_register) {
+            station.value1 = result;
+            station.source1_ready = true;
+        }
+        if (station.source2 == item.operation.destination &&
+            item.operation.destination != no_register) {
+            station.value2 = result;
+            station.source2_ready = true;
+        }
+    }
+}
+
+void OoOCore::execute() {
+    for (auto it = executing_.begin(); it != executing_.end();) {
+        if (it->remaining > 0) --it->remaining;
+        if (it->remaining == 0) {
+            complete(*it);
+            it = executing_.erase(it);
+        } else ++it;
+    }
+}
+
+void OoOCore::retire() {
+    std::size_t count = 0;
+    while (!rob_.empty() && count < config_.commit_width && rob_.front().complete) {
+        const auto entry = rob_.front();
+        rob_.pop_front();
+        if (entry.halt) {
+            halted_ = true;
+            break;
+        }
+        if (entry.new_physical != no_register) {
+            architectural_[entry.architectural_destination] =
+                physical_[entry.new_physical].value;
+            if (entry.old_physical != 0) free_physical_.push_back(entry.old_physical);
+        }
+        ++stats_.retired;
+        ++count;
+    }
+}
+
+void OoOCore::tick() {
+    if (halted_) return;
+    ++stats_.cycles;
+    retire();
+    execute();
+    issue();
+    dispatch();
+    if (halted_) return;
+    if (drained()) halted_ = true;
+}
+
+void OoOCore::run(cycle_t max_cycles) {
+    cycle_t elapsed = 0;
+    while (!halted_) {
+        if (max_cycles != 0 && elapsed >= max_cycles)
+            throw Error("Out-of-order core cycle limit exceeded");
+        tick();
+        ++elapsed;
+    }
+}
+
+} // namespace rvlabs::cpu
