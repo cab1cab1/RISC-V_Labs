@@ -38,8 +38,15 @@ not yet stall on cache latency, and there is no multi-level coherence model.
 - EBREAK currently terminates the simple interpreter run loop.
 
 The functional interpreter is not a pipeline. A separate initial five-stage, single-issue in-order pipeline model now overlaps fetch, decode, execute, memory, and writeback. It includes EX/MEM and MEM/WB forwarding, a load-use interlock, branch/jump flushing, and a basic halt drain. The pipeline implements the RV64I integer instruction set represented by the current decoder: integer immediate/register operations, 32-bit word operations, branches, jumps, loads, stores, LUI/AUIPC, and FENCE. Differential tests execute the same arithmetic and memory program through the reference interpreter and pipeline and compare all architectural integer registers plus the touched memory bytes. A two-bit bimodal predictor and direct-mapped branch target buffer predict conditional branches and indirect jumps; incorrect next-PC predictions flush younger work and redirect fetch. Prediction statistics are exposed. When a data cache is supplied, cache hit/miss latency stalls MEM and freezes younger pipeline stages; instruction fetch remains uncached. Precise exception/trap behavior is still pending; the current pipeline reports unsupported/illegal operations through host-side exceptions.
-Privilege modes, CSRs, traps/interrupt delivery, atomics, floating point,
-compressed instructions, and vector extensions are not implemented.
+A standalone machine CSR file is implemented with mstatus, misa, mie, mtvec,
+mscratch, mepc, mcause, mtval, mip, cycle, and instret registers. It enforces
+machine-privilege access to machine CSRs, models direct/vectored trap targets,
+saves trap state, and implements MRET status restoration. User and machine
+privilege states are represented. The CSR file is not yet connected to decoded
+CSR instructions or automatic pipeline exception entry; those remain planned.
+
+Atomics, floating point, compressed instructions, supervisor mode, and vector
+extensions are not implemented.
 
 ### GPU
 
