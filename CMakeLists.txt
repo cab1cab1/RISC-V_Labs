@@ -40,6 +40,7 @@ endif()
 
 add_library(rvlabs_core STATIC
     src/cpu/cpu.cpp
+    src/cpu/multicore.cpp
     src/cpu/branch_predictor.cpp
     src/cpu/csr.cpp
     src/cpu/pipeline.cpp

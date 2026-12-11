@@ -15,6 +15,7 @@ public:
     CPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id);
 
     void reset();
+    void set_pc(address_t value) noexcept { pc_ = value; }
 
     void step();
 
