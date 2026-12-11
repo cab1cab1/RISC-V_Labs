@@ -115,6 +115,26 @@ Instruction Decoder::decode(u32 raw) const {
         else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
         break;
     case 0x53: {
+        if (out.rs2 == 0) {
+            if (out.funct7 == 0x70) {
+                if (out.funct3 == 0) out.opcode = Opcode::FmvXW;
+                else if (out.funct3 == 1) out.opcode = Opcode::FclassS;
+                break;
+            }
+            if (out.funct7 == 0x71) {
+                if (out.funct3 == 0) out.opcode = Opcode::FmvXD;
+                else if (out.funct3 == 1) out.opcode = Opcode::FclassD;
+                break;
+            }
+            if (out.funct7 == 0x78 && out.funct3 == 0) {
+                out.opcode = Opcode::FmvWX;
+                break;
+            }
+            if (out.funct7 == 0x79 && out.funct3 == 0) {
+                out.opcode = Opcode::FmvDX;
+                break;
+            }
+        }
         const bool is_single = out.funct7 == 0x00 || out.funct7 == 0x04 ||
             out.funct7 == 0x08 || out.funct7 == 0x0C || out.funct7 == 0x10 ||
             out.funct7 == 0x14 || out.funct7 == 0x50;
