@@ -256,6 +256,8 @@ u64 CacheHierarchy::read_value(std::size_t core, address_t address,
         const bool upper_hit = upper.find_line(current) != nullptr;
         cycle_t upper_latency = 0;
         const u64 part = upper.read_value(current, chunk, upper_latency);
+        if (upper_latency > std::numeric_limits<cycle_t>::max() - latency)
+            throw Error(ErrorCode::InvalidConfiguration, "Cache hierarchy L1 read latency overflow");
         latency += upper_latency;
         if (upper_hit) {
             ++stats_.l1_hits;
@@ -273,7 +275,11 @@ u64 CacheHierarchy::read_value(std::size_t core, address_t address,
             if (lower_misses != 0 &&
                 memory_latency_ > std::numeric_limits<cycle_t>::max() / lower_misses)
                 throw Error(ErrorCode::InvalidConfiguration, "Cache hierarchy read latency overflow");
-            latency += lower_latency + lower_misses * memory_latency_;
+            const cycle_t memory_delay = lower_misses * memory_latency_;
+            if (lower_latency > std::numeric_limits<cycle_t>::max() - latency ||
+                memory_delay > std::numeric_limits<cycle_t>::max() - latency - lower_latency)
+                throw Error(ErrorCode::InvalidConfiguration, "Cache hierarchy read latency overflow");
+            latency += lower_latency + memory_delay;
         }
         value |= part << (offset * 8U);
         offset += chunk;
@@ -297,6 +303,8 @@ cycle_t CacheHierarchy::write_value(std::size_t core, address_t address,
         const u64 part = value >> (offset * 8U);
         const bool upper_hit = upper.find_line(current) != nullptr;
         const cycle_t upper_latency = upper.write_value(current, part, chunk);
+        if (upper_latency > std::numeric_limits<cycle_t>::max() - latency)
+            throw Error(ErrorCode::InvalidConfiguration, "Cache hierarchy L1 write latency overflow");
         latency += upper_latency;
         if (upper_hit) ++stats_.l1_hits;
         else ++stats_.l1_misses;
@@ -308,8 +316,9 @@ cycle_t CacheHierarchy::write_value(std::size_t core, address_t address,
         const u64 lower_misses = l2_.stats_.misses - misses_before;
         stats_.l2_hits += lower_hits;
         stats_.l2_misses += lower_misses;
-        stats_.memory_writes += static_cast<u64>(chunk != 0);
-        if (memory_latency_ > std::numeric_limits<cycle_t>::max() - latency - lower_latency)
+        stats_.memory_writes += lower_hits + lower_misses;
+        if (lower_latency > std::numeric_limits<cycle_t>::max() - latency ||
+            memory_latency_ > std::numeric_limits<cycle_t>::max() - latency - lower_latency)
             throw Error(ErrorCode::InvalidConfiguration, "Cache hierarchy write latency overflow");
         latency += lower_latency + memory_latency_;
 
