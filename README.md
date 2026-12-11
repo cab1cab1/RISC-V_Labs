@@ -15,6 +15,12 @@ hardware performance analysis.
 > shared-memory loads/stores, and simplified transaction coalescing. This is not a
 > complete RISC-V implementation or a cycle-accurate model.
 
+## Version
+
+The current project version is **1.0.0**. This release establishes the first
+stable package/API baseline for the implemented simulator subset; see the
+[Changelog](CHANGELOG.md) for scope and limitations.
+
 ## Architecture goals
 
 ### CPU
