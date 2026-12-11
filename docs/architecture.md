@@ -108,8 +108,9 @@ and retirement widths; physical integer registers and register renaming;
 reservation stations with operand wakeup; variable multiply/divide latency;
 a reorder buffer; and in-order architectural retirement. Independent younger
 operations may complete before older long-latency operations. The micro-op
-interface includes ADD, SUB, MUL, signed/unsigned DIV, ADDI, conditional
-branches, direct jumps, and HALT.
+interface includes integer arithmetic/logical operations, signed/unsigned DIV,
+conditional branches, direct JAL, register-indirect JALR, load/store operations,
+FENCE, and HALT.
 
 Control flow uses a simple not-taken predictor. A younger branch cannot issue
 while an older branch remains unresolved. Taken branches restore a rename-map
@@ -119,10 +120,10 @@ are observed together, the oldest branch has priority. Physical
 registers are deferred from reuse while waiting reservation-station operands
 still reference them.
 
-The OoO core consumes an explicit micro-op program. It is not connected to
-the RV64 decoder or `PipelineCPU`; it does not yet model loads/stores, a
-load/store queue, precise exceptions, interrupts, or independent functional-
-unit contention. It is an experimental scheduler, not a complete OoO RV64 CPU.
+The OoO core consumes an explicit micro-op program or a decoded RV64 instruction
+subset. JAL/JALR link destinations are retained across branch recovery. It does
+not yet connect to `PipelineCPU`; precise exceptions, interrupts, and independent
+functional-unit contention remain unimplemented. It is an experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
@@ -185,7 +186,7 @@ The following items are intentionally tracked separately from the existing
 experimental foundations:
 
 1. The OoO engine now accepts a decoded RV64 integer subset, including arithmetic,
-   comparisons, branches, loads, stores, and FENCE. Full RV64I coverage, precise
+   comparisons, branches, loads, stores, and FENCE. Full RV64I/RV64M coverage, precise
    architectural traps, and all RV64M operations remain outstanding.
 2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
    stores to younger loads, blocks unresolved older stores and partial-overlap
@@ -193,7 +194,7 @@ experimental foundations:
    RVWMO implementation and does not yet integrate atomics into the OoO path.
 3. The OoO core has rename checkpoints and wrong-path recovery for the supported
    conditional branch set. Stores are deferred until retirement so squashed
-   paths cannot update memory. JAL/JALR and full exception recovery remain.
+   paths cannot update memory. JAL/JALR are now supported in the decoded OoO path; precise exception recovery remains.
 4. RV64A LR/SC and the full AMO.W/AMO.D operation family are decoded and executed
    by the functional interpreter and in-order pipeline through coherent memory.
    The model serializes atomics, so aq/rl receive stronger ordering than requested.
