@@ -90,7 +90,7 @@ unit contention. It is an experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
-`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. This is a memory/coherence substrate only: it does not yet schedule multiple CPU pipelines, model simultaneous requests, implement atomics, or model network-on-chip timing.
+`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model also exposes serialized 64-bit LR/SC and AMOADD operations. Reservations are tracked per core at cache-line granularity and invalidated by stores to that line. These operations provide an atomic-semantics substrate, not full RV64A instruction decoding or concurrent interleaving. The model does not yet schedule multiple CPU pipelines, model simultaneous requests, or model network-on-chip timing.
 
 ### GPU
 
