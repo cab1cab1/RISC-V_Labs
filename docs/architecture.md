@@ -88,9 +88,11 @@ operations may complete before older long-latency operations. The micro-op
 interface includes ADD, SUB, MUL, signed/unsigned DIV, ADDI, conditional
 branches, direct jumps, and HALT.
 
-Control flow uses a simple not-taken predictor. Taken branches restore a
-rename-map checkpoint and squash younger ROB, reservation-station, and
-executing entries before fetching from the target micro-op index. Physical
+Control flow uses a simple not-taken predictor. A younger branch cannot issue
+while an older branch remains unresolved. Taken branches restore a rename-map
+checkpoint and squash younger ROB, reservation-station, and executing entries
+before fetching from the target micro-op index; if multiple branch resolutions
+are observed together, the oldest branch has priority. Physical
 registers are deferred from reuse while waiting reservation-station operands
 still reference them.
 
