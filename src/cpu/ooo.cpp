@@ -1148,8 +1148,13 @@ void OoOCore::retire() {
         }
         if (entry.halt) { halted_ = true; break; }
         if (entry.new_physical != no_register) {
-            architectural_[entry.architectural_destination] = physical_[entry.new_physical].value;
-            if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
+            if (entry.destination_fp) {
+                architectural_fp_[entry.architectural_destination] = physical_fp_[entry.new_physical].value;
+                retired_fp_physical_.push_back(entry.old_physical);
+            } else {
+                architectural_[entry.architectural_destination] = physical_[entry.new_physical].value;
+                if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
+            }
         }
         architectural_pc_ = entry.next_pc;
         ++stats_.retired;
@@ -1211,14 +1216,21 @@ void OoOCore::recover_branch() {
     if (branch == rob_.end())
         throw Error(ErrorCode::SimulationError, "OoO branch recovery lost its ROB entry");
     rename_map_ = branch->rename_checkpoint;
-    // A link-register write belongs to the branch itself, not the squashed
-    // younger path, so preserve its renamed destination across recovery.
-    if (branch->new_physical != no_register)
-        rename_map_[branch->architectural_destination] = branch->new_physical;
+    fp_rename_map_ = branch->fp_rename_checkpoint;
+    // Preserve the branch's own link destination while discarding younger
+    // integer and floating-point rename mappings.
+    if (branch->new_physical != no_register) {
+        if (branch->destination_fp)
+            fp_rename_map_[branch->architectural_destination] = branch->new_physical;
+        else
+            rename_map_[branch->architectural_destination] = branch->new_physical;
+    }
     const auto first_younger = std::next(branch);
     for (auto it = first_younger; it != rob_.end(); ++it) {
-        if (it->new_physical != no_register)
-            free_physical_.push_back(it->new_physical);
+        if (it->new_physical != no_register) {
+            if (it->destination_fp) free_fp_physical_.push_back(it->new_physical);
+            else free_physical_.push_back(it->new_physical);
+        }
         ++stats_.squashed_instructions;
     }
     rob_.erase(first_younger, rob_.end());
