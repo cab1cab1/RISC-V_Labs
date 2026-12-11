@@ -13,7 +13,17 @@ namespace rvlabs::cpu {
 
 // A deliberately small decoded-integer interface for the out-of-order
 // microarchitecture model. It is not an RV64 instruction decoder.
-enum class OoOpcode : u8 { Add, Sub, Mul, Div, DivUnsigned, AddImmediate, BranchEqual, BranchNotEqual, Jump, Halt, Load, Store, Fence };
+enum class OoOpcode : u8 {
+    Add, Sub, Mul, Div, DivUnsigned,
+    AddImmediate, AndImmediate, OrImmediate, XorImmediate,
+    ShiftLeftImmediate, ShiftRightLogicalImmediate, ShiftRightArithmeticImmediate,
+    SetLessThanImmediate, SetLessThanUnsignedImmediate,
+    And, Or, Xor, ShiftLeft, ShiftRightLogical, ShiftRightArithmetic,
+    SetLessThan, SetLessThanUnsigned,
+    BranchEqual, BranchNotEqual, BranchLessThan, BranchGreaterEqual,
+    BranchLessThanUnsigned, BranchGreaterEqualUnsigned,
+    Jump, Halt, Load, Store, Fence
+};
 
 struct OoInstruction {
     OoOpcode opcode = OoOpcode::Halt;

@@ -26,9 +26,23 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         out.rs2 = ins.rs2;
         out.immediate = ins.immediate;
         switch (ins.opcode) {
-        case Opcode::Addi:
-            out.opcode = OoOpcode::AddImmediate;
-            break;
+        case Opcode::Addi: out.opcode = OoOpcode::AddImmediate; break;
+        case Opcode::Andi: out.opcode = OoOpcode::AndImmediate; break;
+        case Opcode::Ori: out.opcode = OoOpcode::OrImmediate; break;
+        case Opcode::Xori: out.opcode = OoOpcode::XorImmediate; break;
+        case Opcode::Slli: out.opcode = OoOpcode::ShiftLeftImmediate; break;
+        case Opcode::Srli: out.opcode = OoOpcode::ShiftRightLogicalImmediate; break;
+        case Opcode::Srai: out.opcode = OoOpcode::ShiftRightArithmeticImmediate; break;
+        case Opcode::Slti: out.opcode = OoOpcode::SetLessThanImmediate; break;
+        case Opcode::Sltiu: out.opcode = OoOpcode::SetLessThanUnsignedImmediate; break;
+        case Opcode::And: out.opcode = OoOpcode::And; break;
+        case Opcode::Or: out.opcode = OoOpcode::Or; break;
+        case Opcode::Xor: out.opcode = OoOpcode::Xor; break;
+        case Opcode::Sll: out.opcode = OoOpcode::ShiftLeft; break;
+        case Opcode::Srl: out.opcode = OoOpcode::ShiftRightLogical; break;
+        case Opcode::Sra: out.opcode = OoOpcode::ShiftRightArithmetic; break;
+        case Opcode::Slt: out.opcode = OoOpcode::SetLessThan; break;
+        case Opcode::Sltu: out.opcode = OoOpcode::SetLessThanUnsigned; break;
         case Opcode::Add:
             out.opcode = OoOpcode::Add;
             break;
@@ -44,13 +58,21 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Divu:
             out.opcode = OoOpcode::DivUnsigned;
             break;
-        case Opcode::Beq:
-        case Opcode::Bne: {
+        case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
+        case Opcode::Bltu: case Opcode::Bgeu: {
             const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
             if (target_bytes < 0 || (target_bytes & 3) != 0 ||
                 static_cast<u64>(target_bytes / 4) >= program.size())
                 throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the encoded program");
-            out.opcode = ins.opcode == Opcode::Beq ? OoOpcode::BranchEqual : OoOpcode::BranchNotEqual;
+            switch (ins.opcode) {
+            case Opcode::Beq: out.opcode = OoOpcode::BranchEqual; break;
+            case Opcode::Bne: out.opcode = OoOpcode::BranchNotEqual; break;
+            case Opcode::Blt: out.opcode = OoOpcode::BranchLessThan; break;
+            case Opcode::Bge: out.opcode = OoOpcode::BranchGreaterEqual; break;
+            case Opcode::Bltu: out.opcode = OoOpcode::BranchLessThanUnsigned; break;
+            case Opcode::Bgeu: out.opcode = OoOpcode::BranchGreaterEqualUnsigned; break;
+            default: break;
+            }
             out.immediate = target_bytes / 4;
             break;
         }
@@ -195,8 +217,10 @@ void OoOCore::dispatch() {
         reorder.store = instruction.opcode == OoOpcode::Store;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.memory_width = instruction.memory_width;
-        reorder.branch = instruction.opcode == OoOpcode::BranchEqual ||
-            instruction.opcode == OoOpcode::BranchNotEqual || instruction.opcode == OoOpcode::Jump;
+        reorder.branch = instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
+            instruction.opcode == OoOpcode::BranchLessThan || instruction.opcode == OoOpcode::BranchGreaterEqual ||
+            instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
+            instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned || instruction.opcode == OoOpcode::Jump;
         if (reorder.branch) {
             if (instruction.immediate < 0 ||
                 static_cast<u64>(instruction.immediate) >= program_.size())
@@ -215,7 +239,14 @@ void OoOCore::dispatch() {
                 station.source1_ready = physical_[station.source1].ready;
                 station.value1 = physical_[station.source1].value;
             }
-            if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::Load &&
+            if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::AndImmediate &&
+                instruction.opcode != OoOpcode::OrImmediate && instruction.opcode != OoOpcode::XorImmediate &&
+                instruction.opcode != OoOpcode::ShiftLeftImmediate &&
+                instruction.opcode != OoOpcode::ShiftRightLogicalImmediate &&
+                instruction.opcode != OoOpcode::ShiftRightArithmeticImmediate &&
+                instruction.opcode != OoOpcode::SetLessThanImmediate &&
+                instruction.opcode != OoOpcode::SetLessThanUnsignedImmediate &&
+                instruction.opcode != OoOpcode::Load &&
                 instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::Fence) {
                 station.source2 = rename_map_[instruction.rs2];
                 station.source2_ready = physical_[station.source2].ready;
@@ -256,8 +287,10 @@ void OoOCore::issue() {
         if (!it->source1_ready || !it->source2_ready) { ++it; continue; }
         if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store || it->opcode == OoOpcode::Fence) &&
             !memory_issue_allowed(*it)) { ++stats_.load_queue_stalls; ++it; continue; }
-        const bool is_branch = it->opcode == OoOpcode::BranchEqual ||
-            it->opcode == OoOpcode::BranchNotEqual || it->opcode == OoOpcode::Jump;
+        const bool is_branch = it->opcode == OoOpcode::BranchEqual || it->opcode == OoOpcode::BranchNotEqual ||
+            it->opcode == OoOpcode::BranchLessThan || it->opcode == OoOpcode::BranchGreaterEqual ||
+            it->opcode == OoOpcode::BranchLessThanUnsigned ||
+            it->opcode == OoOpcode::BranchGreaterEqualUnsigned || it->opcode == OoOpcode::Jump;
         if (is_branch) {
             const auto current = std::find_if(rob_.begin(), rob_.end(),
                 [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
@@ -403,8 +436,32 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
         return std::bit_cast<u64>(signed_lhs / signed_rhs);
     }
     case OoOpcode::AddImmediate: return lhs + static_cast<u64>(immediate);
+    case OoOpcode::AndImmediate: return lhs & static_cast<u64>(immediate);
+    case OoOpcode::OrImmediate: return lhs | static_cast<u64>(immediate);
+    case OoOpcode::XorImmediate: return lhs ^ static_cast<u64>(immediate);
+    case OoOpcode::ShiftLeftImmediate: return lhs << (static_cast<u64>(immediate) & 63U);
+    case OoOpcode::ShiftRightLogicalImmediate: return lhs >> (static_cast<u64>(immediate) & 63U);
+    case OoOpcode::ShiftRightArithmeticImmediate:
+        return std::bit_cast<u64>(std::bit_cast<i64>(lhs) >> (static_cast<u64>(immediate) & 63U));
+    case OoOpcode::SetLessThanImmediate:
+        return std::bit_cast<i64>(lhs) < immediate ? 1U : 0U;
+    case OoOpcode::SetLessThanUnsignedImmediate:
+        return lhs < static_cast<u64>(immediate) ? 1U : 0U;
+    case OoOpcode::And: return lhs & rhs;
+    case OoOpcode::Or: return lhs | rhs;
+    case OoOpcode::Xor: return lhs ^ rhs;
+    case OoOpcode::ShiftLeft: return lhs << (rhs & 63U);
+    case OoOpcode::ShiftRightLogical: return lhs >> (rhs & 63U);
+    case OoOpcode::ShiftRightArithmetic:
+        return std::bit_cast<u64>(std::bit_cast<i64>(lhs) >> (rhs & 63U));
+    case OoOpcode::SetLessThan: return std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs) ? 1U : 0U;
+    case OoOpcode::SetLessThanUnsigned: return lhs < rhs ? 1U : 0U;
     case OoOpcode::BranchEqual: return lhs == rhs ? 1U : 0U;
     case OoOpcode::BranchNotEqual: return lhs != rhs ? 1U : 0U;
+    case OoOpcode::BranchLessThan: return std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs) ? 1U : 0U;
+    case OoOpcode::BranchGreaterEqual: return std::bit_cast<i64>(lhs) >= std::bit_cast<i64>(rhs) ? 1U : 0U;
+    case OoOpcode::BranchLessThanUnsigned: return lhs < rhs ? 1U : 0U;
+    case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
     case OoOpcode::Jump: return 1U;
     case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence: return 0;
     case OoOpcode::Halt: return 0;

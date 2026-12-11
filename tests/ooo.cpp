@@ -218,6 +218,26 @@ int main() {
     CHECK(fence_core.read_register(3) == 77);
     CHECK(fence_core.statistics().memory_operations_retired == 2);
 
+    // Expanded decoded integer ALU and signed/unsigned branch predicates.
+    OoOCore integer_alu({
+        {OoOpcode::AddImmediate, 1, 0, 0, -9},
+        {OoOpcode::AddImmediate, 2, 0, 0, 4},
+        {OoOpcode::SetLessThan, 3, 1, 2, 0},
+        {OoOpcode::SetLessThanUnsigned, 4, 1, 2, 0},
+        {OoOpcode::ShiftRightArithmeticImmediate, 5, 1, 0, 1},
+        {OoOpcode::XorImmediate, 6, 2, 0, 3},
+        {OoOpcode::BranchLessThan, 0, 1, 2, 8},
+        {OoOpcode::AddImmediate, 7, 0, 0, 99},
+        {OoOpcode::AddImmediate, 7, 0, 0, 11},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    integer_alu.run(200);
+    CHECK(integer_alu.read_register(3) == 1);
+    CHECK(integer_alu.read_register(4) == 0);
+    CHECK(integer_alu.read_register(5) == static_cast<rvlabs::u64>(-5));
+    CHECK(integer_alu.read_register(6) == 7);
+    CHECK(integer_alu.read_register(7) == 11);
+
     bool rejected_configuration = false;
     try {
         OoOCore invalid({}, OoOConfig{32});
