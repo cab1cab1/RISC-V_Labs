@@ -1,6 +1,7 @@
 #include "rvlabs/common/config.hpp"
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/cpu.hpp"
+#include "rvlabs/cpu/alu.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/csr.hpp"
@@ -141,6 +142,10 @@ int main() {
     CHECK(decoder.decode(0x00000073U).opcode == cpu::Opcode::Ecall);
     CHECK(decoder.decode(encode_csr(cpu::CSRFile::MEPC, 0, 2, 5)).opcode == cpu::Opcode::Csrrs);
     CHECK(decoder.decode(0x30200073U).opcode == cpu::Opcode::Mret);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 0, 3)).opcode == cpu::Opcode::Mul);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 4, 3)).opcode == cpu::Opcode::Div);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 7, 3)).opcode == cpu::Opcode::Remu);
+    CHECK(decoder.decode(encode_r(1, 2, 1, 0, 3, 0x3B)).opcode == cpu::Opcode::Mulw);
     CHECK(!decoder.decode(0xFFFFFFFFU).valid());
 
     // Bimodal predictor learns taken branches and their targets.
@@ -218,6 +223,14 @@ int main() {
     CHECK(core.registers().read(2) == 42);
     CHECK(core.registers().read(3) == 49);
     CHECK(core.pc() == 16);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Mul, 21, 4) == 84);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Div, 21, 4) == 5);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Rem, 21, 4) == 1);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Divu, 123, 0) == ~u64{0});
+    CHECK(cpu::ALU::execute(cpu::Opcode::Remu, 123, 0) == 123);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Div, ~u64{0}, 4) == 0);
+    CHECK(cpu::ALU::execute(cpu::Opcode::Rem, ~u64{0}, 4) == ~u64{0});
+    CHECK(cpu::ALU::execute(cpu::Opcode::Mulw, 21, 4) == 84);
 
     // The functional interpreter enters an ECALL trap and returns through MRET.
     memory::Memory trap_interpreter_memory(128);
