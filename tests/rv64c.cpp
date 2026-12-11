@@ -33,7 +33,10 @@ int main() {
     assert(RV64CDecompressor::decompress(0x0002U) == 0x00001013U); // C.SLLI x0, 0 (HINT)
     assert(RV64CDecompressor::decompress(0x8006U) == 0x00100033U); // C.MV x0, x1 (HINT)
     assert(RV64CDecompressor::decompress(0x9006U) == 0x00100033U); // C.ADD x0, x0, x1 (HINT)
-    assert(!RV64CDecompressor::decompress(0x0003U)); // 32-bit prefix is not a compressed instruction
+    assert(!RV64CDecompressor::decompress(0x0003U)); // 32-bit prefix is not compressed
+    assert(RV64CDecompressor::is_32bit_prefix(0x0003U));
+    assert(!RV64CDecompressor::is_32bit_prefix(0x001FU)); // 48-bit-or-longer prefix
+    assert(!RV64CDecompressor::is_32bit_prefix(0x003FU));
 
     // Every possible halfword has a deterministic, non-throwing result.
     for (std::uint32_t raw = 0; raw <= 0xFFFFU; ++raw) {
