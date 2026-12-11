@@ -61,8 +61,8 @@ int main() {
     pipeline.run(100);
     if (!pipeline.halted() || !pipeline.drained()) return 1;
     if (pipeline.read_register(4) != 1) return 2;
-    if (std::bit_cast<float>(cpu::FPU::unbox_single(memory.read32(264) |
-        (u64{0xFFFF'FFFF} << 32U))) != 3.75F) return 3;
+    if (std::bit_cast<float>(cpu::FPU::unbox_single(pipeline.read_fp_register(3))) != 3.75F) return 3;
+    if (memory.read32(264) != std::bit_cast<u32>(3.75F)) return 4;
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
