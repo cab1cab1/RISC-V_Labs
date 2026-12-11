@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdint>
 #include <limits>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
