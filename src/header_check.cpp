@@ -25,3 +25,4 @@
 #include "rvlabs/simulation/clock.hpp"
 #include "rvlabs/simulation/scheduler.hpp"
 #include "rvlabs/simulation/statistics.hpp"
+#include "rvlabs/simulation/trace.hpp"
