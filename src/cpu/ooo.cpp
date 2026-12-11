@@ -398,6 +398,22 @@ void OoOCore::issue() {
     for (auto it = stations_.begin(); it != stations_.end() &&
          issued < config_.issue_width;) {
         if (!it->source1_ready || !it->source2_ready) { ++it; continue; }
+        const auto system_instruction = [](OoOpcode opcode) {
+            return opcode == OoOpcode::CsrReadWrite || opcode == OoOpcode::CsrReadSet ||
+                opcode == OoOpcode::CsrReadClear || opcode == OoOpcode::CsrReadWriteImmediate ||
+                opcode == OoOpcode::CsrReadSetImmediate || opcode == OoOpcode::CsrReadClearImmediate ||
+                opcode == OoOpcode::Ecall || opcode == OoOpcode::Mret || opcode == OoOpcode::Illegal;
+        };
+        const auto system_rob = std::find_if(rob_.begin(), rob_.end(),
+            [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+        if (system_rob != rob_.end()) {
+            const bool older_system = std::any_of(rob_.begin(), system_rob,
+                [&](const ReorderEntry& entry) { return system_instruction(entry.opcode); });
+            if (older_system || (system_instruction(it->opcode) && system_rob != rob_.begin())) {
+                ++it;
+                continue;
+            }
+        }
         if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store || it->opcode == OoOpcode::Fence) &&
             !memory_issue_allowed(*it)) { ++stats_.load_queue_stalls; ++it; continue; }
         const bool is_branch = it->opcode == OoOpcode::BranchEqual || it->opcode == OoOpcode::BranchNotEqual ||
@@ -414,6 +430,18 @@ void OoOCore::issue() {
             const bool older_branch_unresolved = std::any_of(rob_.begin(), current,
                 [](const ReorderEntry& entry) { return entry.branch && !entry.complete; });
             if (older_branch_unresolved) { ++it; continue; }
+        }
+        if (system_instruction(it->opcode)) {
+            auto entry = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& candidate) { return candidate.sequence == it->rob_index; });
+            if (entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO system instruction lost its ROB entry");
+            entry->csr_source = it->value1;
+            entry->complete = true;
+            ++stats_.completed;
+            it = stations_.erase(it);
+            ++issued;
+            ++stats_.issued;
+            continue;
         }
         if (it->opcode == OoOpcode::Atomic) {
             auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
@@ -826,20 +854,131 @@ void OoOCore::execute() {
     }
 }
 
+void OoOCore::flush_speculation() {
+    if (rob_.size() > 1) stats_.squashed_instructions += static_cast<u64>(rob_.size() - 1);
+    rob_.clear();
+    stations_.clear();
+    executing_.clear();
+    load_store_queue_.clear();
+    retired_physical_.clear();
+    free_physical_.clear();
+    rename_map_.fill(0);
+    physical_.assign(config_.physical_registers, {});
+    physical_[0] = {0, true};
+    for (std::size_t i = 1; i < architectural_registers; ++i) {
+        rename_map_[i] = i;
+        physical_[i] = {architectural_[i], true};
+    }
+    for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
+        free_physical_.push_back(i);
+    recovery_pending_ = false;
+    recovery_sequence_ = recovery_target_ = 0;
+    halt_dispatched_ = false;
+}
+
+void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value) {
+    trap_ = {true, entry.pc, cause, value};
+    TrapCause architectural_cause = TrapCause::IllegalInstruction;
+    switch (cause) {
+    case OoOTrapCause::InstructionAddressMisaligned: architectural_cause = TrapCause::InstructionAddressMisaligned; break;
+    case OoOTrapCause::InstructionAccessFault: architectural_cause = TrapCause::InstructionAccessFault; break;
+    case OoOTrapCause::IllegalInstruction: architectural_cause = TrapCause::IllegalInstruction; break;
+    case OoOTrapCause::Breakpoint: architectural_cause = TrapCause::Breakpoint; break;
+    case OoOTrapCause::LoadAddressMisaligned: architectural_cause = TrapCause::LoadAddressMisaligned; break;
+    case OoOTrapCause::LoadAccessFault: architectural_cause = TrapCause::LoadAccessFault; break;
+    case OoOTrapCause::StoreAddressMisaligned: architectural_cause = TrapCause::StoreAddressMisaligned; break;
+    case OoOTrapCause::StoreAccessFault: architectural_cause = TrapCause::StoreAccessFault; break;
+    case OoOTrapCause::EnvironmentCallFromUser: architectural_cause = TrapCause::EnvironmentCallFromUser; break;
+    case OoOTrapCause::EnvironmentCallFromMachine: architectural_cause = TrapCause::EnvironmentCallFromMachine; break;
+    }
+    const address_t target = csrs_.enter_trap(architectural_cause, entry.pc, value);
+    flush_speculation();
+    if ((target & 3U) != 0 || target / 4U >= program_.size()) {
+        pc_ = program_.size();
+        halted_ = true;
+        return;
+    }
+    pc_ = static_cast<std::size_t>(target / 4U);
+}
+
 void OoOCore::retire() {
     std::size_t count = 0;
     while (!rob_.empty() && count < config_.commit_width && rob_.front().complete) {
         const auto entry = rob_.front();
         if (entry.fault) {
-            trap_ = {true, entry.pc, entry.fault_cause, entry.fault_value};
-            halted_ = true;
-            rob_.clear();
-            stations_.clear();
-            executing_.clear();
-            load_store_queue_.clear();
-            recovery_pending_ = false;
-            halt_dispatched_ = true;
+            take_trap(entry, entry.fault_cause, entry.fault_value);
             return;
+        }
+        if (entry.opcode == OoOpcode::Illegal) {
+            take_trap(entry, OoOTrapCause::IllegalInstruction, entry.pc == std::numeric_limits<u64>::max() ? 0 :
+                static_cast<u64>(program_[static_cast<std::size_t>(entry.pc / 4U)].raw));
+            return;
+        }
+        if (entry.opcode == OoOpcode::Ecall) {
+            const auto cause = csrs_.privilege() == PrivilegeLevel::User
+                ? OoOTrapCause::EnvironmentCallFromUser : OoOTrapCause::EnvironmentCallFromMachine;
+            take_trap(entry, cause, 0);
+            return;
+        }
+        if (entry.opcode == OoOpcode::Mret) {
+            try {
+                const u64 target = csrs_.read(CSRFile::MEPC);
+                if ((target & 3U) != 0) {
+                    take_trap(entry, OoOTrapCause::InstructionAddressMisaligned, target);
+                    return;
+                }
+                (void)csrs_.return_from_trap();
+                rob_.pop_front();
+                ++stats_.retired;
+                ++count;
+                flush_speculation();
+                if (target / 4U >= program_.size()) {
+                    ReorderEntry fetch_fault{};
+                    fetch_fault.pc = target;
+                    trap_ = {true, target, OoOTrapCause::InstructionAccessFault, target};
+                    const address_t vector = csrs_.enter_trap(TrapCause::InstructionAccessFault, target, target);
+                    if ((vector & 3U) != 0 || vector / 4U >= program_.size()) { halted_ = true; pc_ = program_.size(); }
+                    else pc_ = static_cast<std::size_t>(vector / 4U);
+                    (void)fetch_fault;
+                } else pc_ = static_cast<std::size_t>(target / 4U);
+                return;
+            } catch (const Error&) {
+                take_trap(entry, OoOTrapCause::IllegalInstruction, 0x30200073U);
+                return;
+            }
+        }
+        if (entry.opcode == OoOpcode::CsrReadWrite || entry.opcode == OoOpcode::CsrReadSet ||
+            entry.opcode == OoOpcode::CsrReadClear || entry.opcode == OoOpcode::CsrReadWriteImmediate ||
+            entry.opcode == OoOpcode::CsrReadSetImmediate || entry.opcode == OoOpcode::CsrReadClearImmediate) {
+            try {
+                const u16 address = static_cast<u16>(entry.result == 0 ?
+                    program_[static_cast<std::size_t>(entry.pc / 4U)].raw >> 20U : entry.result);
+                const u64 old_value = csrs_.read(address);
+                const u64 source = entry.csr_source;
+                u64 new_value = source;
+                bool write_csr = true;
+                switch (entry.opcode) {
+                case OoOpcode::CsrReadWrite: case OoOpcode::CsrReadWriteImmediate: break;
+                case OoOpcode::CsrReadSet: case OoOpcode::CsrReadSetImmediate:
+                    new_value = old_value | source; write_csr = source != 0; break;
+                case OoOpcode::CsrReadClear: case OoOpcode::CsrReadClearImmediate:
+                    new_value = old_value & ~source; write_csr = source != 0; break;
+                default: break;
+                }
+                if (write_csr) csrs_.write(address, new_value);
+                if (entry.new_physical != no_register) {
+                    physical_[entry.new_physical].value = old_value;
+                    physical_[entry.new_physical].ready = true;
+                    for (auto& waiting : stations_) {
+                        if (waiting.source1 == entry.new_physical) { waiting.value1 = old_value; waiting.source1_ready = true; }
+                        if (waiting.source2 == entry.new_physical) { waiting.value2 = old_value; waiting.source2_ready = true; }
+                    }
+                }
+            } catch (const Error&) {
+                const u32 raw = program_[static_cast<std::size_t>(entry.pc / 4U)];
+                take_trap(entry, OoOTrapCause::IllegalInstruction, raw);
+                return;
+            }
         }
         if (entry.atomic) {
             try {
@@ -848,45 +987,23 @@ void OoOCore::retire() {
                     physical_[entry.new_physical].value = value;
                     physical_[entry.new_physical].ready = true;
                     for (auto& waiting : stations_) {
-                        if (waiting.source1 == entry.new_physical) {
-                            waiting.value1 = value;
-                            waiting.source1_ready = true;
-                        }
-                        if (waiting.source2 == entry.new_physical) {
-                            waiting.value2 = value;
-                            waiting.source2_ready = true;
-                        }
+                        if (waiting.source1 == entry.new_physical) { waiting.value1 = value; waiting.source1_ready = true; }
+                        if (waiting.source2 == entry.new_physical) { waiting.value2 = value; waiting.source2_ready = true; }
                     }
                 }
             } catch (const Error& error) {
                 if (error.code() != ErrorCode::OutOfBounds) throw;
                 const bool load = entry.atomic_operation == 0b00010;
-                trap_ = {true, entry.pc,
-                    load ? OoOTrapCause::LoadAccessFault : OoOTrapCause::StoreAccessFault,
-                    entry.memory_address};
-                halted_ = true;
-                rob_.clear();
-                stations_.clear();
-                executing_.clear();
-                load_store_queue_.clear();
-                recovery_pending_ = false;
-                halt_dispatched_ = true;
+                take_trap(entry, load ? OoOTrapCause::LoadAccessFault : OoOTrapCause::StoreAccessFault,
+                    entry.memory_address);
                 return;
             }
         }
         if (entry.store) {
-            try {
-                commit_store(entry);
-            } catch (const Error& error) {
+            try { commit_store(entry); }
+            catch (const Error& error) {
                 if (error.code() != ErrorCode::OutOfBounds) throw;
-                trap_ = {true, entry.pc, OoOTrapCause::StoreAccessFault, entry.memory_address};
-                halted_ = true;
-                rob_.clear();
-                stations_.clear();
-                executing_.clear();
-                load_store_queue_.clear();
-                recovery_pending_ = false;
-                halt_dispatched_ = true;
+                take_trap(entry, OoOTrapCause::StoreAccessFault, entry.memory_address);
                 return;
             }
         }
@@ -896,13 +1013,9 @@ void OoOCore::retire() {
                 [&](const LoadStoreEntry& item) { return item.sequence == entry.sequence; }), load_store_queue_.end());
             ++stats_.memory_operations_retired;
         }
-        if (entry.halt) {
-            halted_ = true;
-            break;
-        }
+        if (entry.halt) { halted_ = true; break; }
         if (entry.new_physical != no_register) {
-            architectural_[entry.architectural_destination] =
-                physical_[entry.new_physical].value;
+            architectural_[entry.architectural_destination] = physical_[entry.new_physical].value;
             if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
         }
         ++stats_.retired;
@@ -962,12 +1075,14 @@ void OoOCore::recover_branch() {
 void OoOCore::tick() {
     if (halted_) return;
     ++stats_.cycles;
+    csrs_.set_counters(stats_.cycles, stats_.retired);
     retire();
     execute();
     recover_branch();
     issue();
     reclaim_physical_registers();
     dispatch();
+    csrs_.set_counters(stats_.cycles, stats_.retired);
     if (halted_) return;
     if (drained()) halted_ = true;
 }
