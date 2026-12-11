@@ -3,6 +3,7 @@
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/memory/coherence.hpp"
+#include "rvlabs/cpu/csr.hpp"
 
 #include <array>
 #include <cstddef>
@@ -30,7 +31,9 @@ enum class OoOpcode : u8 {
     SetLessThan, SetLessThanUnsigned,
     BranchEqual, BranchNotEqual, BranchLessThan, BranchGreaterEqual,
     BranchLessThanUnsigned, BranchGreaterEqualUnsigned,
-    Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence, Atomic
+    Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence, Atomic,
+    CsrReadWrite, CsrReadSet, CsrReadClear, CsrReadWriteImmediate,
+    CsrReadSetImmediate, CsrReadClearImmediate, Ecall, Mret, Illegal
 };
 
 struct OoInstruction {
@@ -107,7 +110,7 @@ public:
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] u64 read_register(u8 index) const;
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
-    [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
+    [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }\n    [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }\n    [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }\n    [[nodiscard]] u64 pc() const noexcept { return static_cast<u64>(pc_) * 4U; }
     [[nodiscard]] std::size_t reorder_buffer_size() const noexcept { return rob_.size(); }
     [[nodiscard]] std::size_t reservation_station_size() const noexcept { return stations_.size(); }
 
@@ -187,7 +190,7 @@ private:
     std::size_t recovery_sequence_ = 0;
     std::size_t recovery_target_ = 0;
     Statistics stats_{};
-    OoOTrap trap_{};
+    OoOTrap trap_{};\n    CSRFile csrs_{};
 
     [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
     [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
@@ -199,7 +202,7 @@ private:
     [[nodiscard]] u64 execute_load(const ReservationEntry& operation);
     void commit_store(const ReorderEntry& entry);
     [[nodiscard]] u64 execute_atomic(const ReorderEntry& entry);
-    void retire();
+    void retire();\n    void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);\n    void flush_speculation();
     void reclaim_physical_registers();
     void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
