@@ -1,6 +1,7 @@
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/alu.hpp"
 #include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/cpu/rv64c.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <bit>
@@ -385,18 +386,28 @@ void CPU::step() {
     address_t fault_address = pc_;
 
     try {
-        if ((pc_ & 3U) != 0)
+        if ((pc_ & 1U) != 0)
             throw MemoryError(ErrorCode::MemoryAlignmentError,
-                "Instruction address is not 4-byte aligned");
+                "Instruction address is not halfword aligned");
 
-        raw = memory_.read32(pc_);
+        const u16 first_half = memory_.read16(pc_);
+        u8 instruction_length = 4;
+        if ((first_half & 3U) != 3U) {
+            raw = first_half;
+            const auto expanded = RV64CDecompressor::decompress(first_half);
+            if (!expanded) throw DecodeError("Reserved or unsupported RV64C instruction");
+            raw = *expanded;
+            instruction_length = 2;
+        } else {
+            raw = memory_.read32(pc_);
+        }
         const Instruction ins = decoder_.decode(raw);
         if (!ins.valid()) throw DecodeError("Illegal or unsupported RV64I instruction");
         active_opcode = ins.opcode;
 
         const u64 a = registers_.read(ins.rs1);
         const u64 b = registers_.read(ins.rs2);
-        const u64 next_pc = pc_ + 4U;
+        const u64 next_pc = pc_ + instruction_length;
         u64 result = 0;
         bool write_rd = false;
         bool synchronous_trap = false;
@@ -572,9 +583,9 @@ void CPU::step() {
         }
 
         fault_address = target;
-        if ((target & 3U) != 0)
+        if ((target & 1U) != 0)
             throw MemoryError(ErrorCode::MemoryAlignmentError,
-                "Control transfer target is not 4-byte aligned");
+                "Control transfer target is not halfword aligned");
 
         if (write_rd) registers_.write(ins.rd, result);
         pc_ = target;
