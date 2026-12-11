@@ -622,7 +622,7 @@ void PipelineCPU::tick() {
                 id_ex_.instruction.opcode == Opcode::FcvtSWU ||
                 id_ex_.instruction.opcode == Opcode::FcvtDW ||
                 id_ex_.instruction.opcode == Opcode::FcvtDWU) ? 32U : 64U;
-            const FpResult converted = FPU::from_integer(id_ex_.lhs,
+            const FpResult converted = FPU::from_integer(lhs,
                 single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
             result = converted.value;
             next_ex_mem.fp_flags = converted.flags;
@@ -649,10 +649,10 @@ void PipelineCPU::tick() {
             result = id_ex_.fp_lhs;
             break;
         case Opcode::FmvWX:
-            result = FPU::box_single(static_cast<u32>(id_ex_.lhs));
+            result = FPU::box_single(static_cast<u32>(lhs));
             break;
         case Opcode::FmvDX:
-            result = id_ex_.lhs;
+            result = lhs;
             break;
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
