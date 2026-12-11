@@ -440,10 +440,10 @@ void PipelineCPU::tick() {
             result = id_ex_.pc + id_ex_.instruction_length;
             redirect_target = id_ex_.pc + imm;
             redirect = id_ex_.predicted_next_pc != redirect_target ||
-                (redirect_target & 3U) != 0;
+                (redirect_target & 1U) != 0;
             break;
         case Opcode::Jalr:
-            result = id_ex_.pc + 4U;
+            result = id_ex_.pc + id_ex_.instruction_length;
             redirect_target = (lhs + imm) & ~u64{1};
             predictor_.update(id_ex_.pc, true, redirect_target, id_ex_.predicted_next_pc == redirect_target);
             redirect = id_ex_.predicted_next_pc != redirect_target ||
@@ -462,7 +462,7 @@ void PipelineCPU::tick() {
             const address_t actual_next = taken ? target : id_ex_.pc + id_ex_.instruction_length;
             predictor_.update(id_ex_.pc, taken, target, id_ex_.predicted_next_pc == actual_next);
             redirect = id_ex_.predicted_next_pc != actual_next ||
-                (taken && (target & 3U) != 0);
+                (taken && (target & 1U) != 0);
             redirect_target = actual_next;
             break;
         }
