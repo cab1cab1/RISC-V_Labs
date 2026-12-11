@@ -72,6 +72,38 @@ int main() {
     CHECK(branch_core.statistics().branch_mispredictions == 1);
     CHECK(branch_core.statistics().squashed_instructions >= 1);
 
+    // The OoO frontend now consumes real decoded RV64 instruction words.
+    const auto encode_i_raw = [](int immediate, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x13U;
+    };
+    const auto encode_b_raw = [](int offset, int rs2, int rs1, int funct3) {
+        const rvlabs::u32 value = static_cast<rvlabs::u32>(offset);
+        return ((value >> 12U) & 1U) << 31U |
+            ((value >> 5U) & 0x3FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            ((value >> 1U) & 0xFU) << 8U |
+            ((value >> 11U) & 1U) << 7U | 0x63U;
+    };
+    const std::vector<rvlabs::u32> encoded_program{
+        encode_i_raw(5, 0, 0, 1),
+        encode_i_raw(5, 0, 0, 2),
+        encode_b_raw(8, 2, 1, 0),                 // BEQ skips the wrong path.
+        encode_i_raw(99, 0, 0, 3),
+        encode_i_raw(7, 0, 0, 3),
+        0x00100073U
+    };
+    OoOCore decoded_core(OoOCore::decode_rv64(encoded_program));
+    decoded_core.run(200);
+    CHECK(decoded_core.halted());
+    CHECK(decoded_core.read_register(3) == 7);
+    CHECK(decoded_core.statistics().branch_mispredictions == 1);
+    CHECK(decoded_core.statistics().squashed_instructions >= 1);
+
     // If multiple branches resolve together, the oldest redirect wins.
     OoOCore competing_branches({
         {OoOpcode::AddImmediate, 1, 0, 0, 1},
