@@ -126,6 +126,37 @@ int main() {
     if (move_pipeline.read_register(8) != 0x3FF8000000000000ULL) { std::cerr << "pipeline FMV.X.D mismatch\\n"; return 16; }
     if (move_pipeline.read_fp_register(3) != 0x4002000000000000ULL) { std::cerr << "pipeline FMV.D.X mismatch\\n"; return 17; }
     if (move_pipeline.read_fp_register(2) != FPU::box_single(0x3F800000U)) { std::cerr << "pipeline FMV.W.X mismatch\\n"; return 18; }
+    // Integer and S/D format conversions use RNE and accrue NX precisely.
+    memory::Memory conversion_memory(512);
+    conversion_memory.write32(256, 0x3FE00000U); // 1.75f
+    conversion_memory.write64(264, 0x3FFC000000000000ULL); // 1.75
+    const std::array<u32, 9> conversion_program{
+        encode_i(256, 0, 0, 1),
+        encode_fp_load(0, 1, 2, 1),
+        encode_fp(0x60, 0, 1, 0, 5), // FCVT.W.S x5,f1
+        encode_fp(0x60, 1, 1, 0, 6), // FCVT.WU.S x6,f1
+        encode_fp(0x68, 0, 5, 0, 2), // FCVT.S.W f2,x5
+        encode_fp_load(8, 1, 3, 3),
+        encode_fp(0x20, 1, 3, 0, 4), // FCVT.S.D f4,f3
+        encode_fp(0x21, 0, 4, 0, 5), // FCVT.D.S f5,f4
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < conversion_program.size(); ++i)
+        conversion_memory.write32(static_cast<address_t>(i * 4U), conversion_program[i]);
+    cpu::CPU conversion_interpreter(conversion_memory);
+    conversion_interpreter.run(200);
+    if (conversion_interpreter.registers().read(5) != 2U || conversion_interpreter.registers().read(6) != 2U) return 19;
+    if (conversion_interpreter.read_fp_register(2) != cpu::FPU::box_single(0x40000000U)) return 20;
+    if (conversion_interpreter.read_fp_register(4) != cpu::FPU::box_single(0x3FE00000U)) return 21;
+    if (conversion_interpreter.read_fp_register(5) != 0x3FFC000000000000ULL) return 22;
+    if ((conversion_interpreter.csrs().read(cpu::CSRFile::FFLAGS) & 1U) == 0) return 23;
+    cpu::PipelineCPU conversion_pipeline(conversion_memory);
+    conversion_pipeline.run(200);
+    if (conversion_pipeline.read_register(5) != 2U || conversion_pipeline.read_register(6) != 2U) return 24;
+    if (conversion_pipeline.read_fp_register(2) != cpu::FPU::box_single(0x40000000U)) return 25;
+    if (conversion_pipeline.read_fp_register(4) != cpu::FPU::box_single(0x3FE00000U)) return 26;
+    if (conversion_pipeline.read_fp_register(5) != 0x3FFC000000000000ULL) return 27;
+    if ((conversion_pipeline.csrs().read(cpu::CSRFile::FFLAGS) & 1U) == 0) return 28;
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
