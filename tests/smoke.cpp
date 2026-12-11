@@ -325,6 +325,37 @@ int main() {
     CHECK(trap_pipeline.csrs().last_trap().value == 0xFFFFFFFFU);
     CHECK(trap_pipeline.csrs().read(cpu::CSRFile::MEPC) == 4);
 
+    // Pipeline load faults flush younger work and resume through mtvec/MRET.
+    memory::Memory pipeline_fault_memory(128);
+    pipeline_fault_memory.write32(0, encode_i(256, 0, 3, 1, 0x03)); // LD beyond RAM
+    pipeline_fault_memory.write32(4, 0x00100073U);
+    pipeline_fault_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
+    pipeline_fault_memory.write32(36, encode_i(4, 5, 0, 5));
+    pipeline_fault_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
+    pipeline_fault_memory.write32(44, 0x30200073U);
+    cpu::PipelineCPU faulting_pipeline(pipeline_fault_memory);
+    faulting_pipeline.csrs().write(cpu::CSRFile::MTVEC, 32);
+    faulting_pipeline.run(100);
+    CHECK(faulting_pipeline.halted() && faulting_pipeline.drained());
+    CHECK(faulting_pipeline.statistics().traps == 1);
+    CHECK(faulting_pipeline.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::LoadAccessFault));
+    CHECK(faulting_pipeline.csrs().last_trap().value == 256);
+
+    // A taken direct jump to unmapped memory becomes an instruction access trap.
+    memory::Memory pipeline_fetch_fault_memory(16);
+    pipeline_fetch_fault_memory.write32(0, encode_j(64, 0));
+    pipeline_fetch_fault_memory.write32(8, encode_i(42, 0, 0, 1));
+    pipeline_fetch_fault_memory.write32(12, 0x00100073U);
+    cpu::PipelineCPU fetch_fault_pipeline(pipeline_fetch_fault_memory);
+    fetch_fault_pipeline.csrs().write(cpu::CSRFile::MTVEC, 8);
+    fetch_fault_pipeline.run(100);
+    CHECK(fetch_fault_pipeline.halted() && fetch_fault_pipeline.drained());
+    CHECK(fetch_fault_pipeline.read_register(1) == 42);
+    CHECK(fetch_fault_pipeline.statistics().traps == 1);
+    CHECK(fetch_fault_pipeline.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::InstructionAccessFault));
+
     // Cache miss latency is reflected as real pipeline stall cycles.
     memory::Memory cached_program_memory(256);
     const std::array<u32, 5> cached_program{
