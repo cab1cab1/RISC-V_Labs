@@ -116,14 +116,46 @@ Control flow uses a simple not-taken predictor. A younger branch cannot issue
 while an older branch remains unresolved. Taken branches restore a rename-map
 checkpoint and squash younger ROB, reservation-station, and executing entries
 before fetching from the target micro-op index; if multiple branch resolutions
-are observed together, the oldest branch has priority. Physical
-registers are deferred from reuse while waiting reservation-station operands
-still reference them.
+are observed together, the oldest branch has priority. Physical registers are
+deferred from reuse while waiting reservation-station operands still reference
+them.
 
-The OoO core consumes an explicit micro-op program or a decoded RV64 instruction
-subset. JAL/JALR link destinations are retained across branch recovery. It does
-not yet connect to `PipelineCPU`; precise exceptions, interrupts, and independent
-functional-unit contention remain unimplemented. It is an experimental scheduler, not a complete OoO RV64 CPU.
+The OoO core consumes an explicit micro-op program or a decoded RV64I/RV64M
+integer subset, including LUI/AUIPC, immediate and register ALU operations,
+word operations, conditional branches, JAL/JALR, loads, stores, and FENCE.
+JAL/JALR link destinations are retained across branch recovery. RV64A LR.W,
+LR.D, SC.W, SC.D, and the AMO.W/AMO.D operation family are also decoded.
+Atomic instructions require the coherent-memory constructor and are serialized
+at the ROB head; their memory effects occur only at retirement, so speculative
+wrong-path atomics cannot update memory. This gives aq/rl stronger ordering
+than requested, not a full RVWMO implementation.
+
+Machine CSR operations (CSRRW/CSRRS/CSRRC and immediate variants), ECALL,
+MRET, and illegal-instruction traps are integrated into the OoO retirement
+path. System instructions serialize at the ROB head. CSR reads/writes and
+destination results become visible only at retirement. ECALL and precise
+execution faults update `mepc`, `mcause`, `mtval`, `mstatus`, and privilege via
+the shared `CSRFile` trap-entry logic, then redirect to `mtvec`. MRET restores
+the saved privilege and interrupt-enable state and redirects to `mepc`.
+Faulting instructions and younger speculative work are discarded while older
+retired effects remain committed. The OoO core also integrates the implemented RV64F/D subset: independent
+32-entry FP architectural and physical register files, separate rename maps,
+FP dependency wakeup, FLW/FLD/FSW/FSD, binary32/binary64 arithmetic, min/max,
+sign injection, and comparisons. FP single-precision values retain NaN boxing;
+comparisons write integer destinations. The frontend remains fixed-width: trap
+vectors and `mepc` targets address 4-byte slots in the supplied instruction
+vector. A vector outside the supplied program halts the model while retaining
+trap state. FENCE.I is recognized as a serializing no-op because the model has
+no instruction-cache state. Machine external/software/timer interrupts are
+arbitrated from `mip` and `mie` and delivered at precise retirement boundaries;
+external has priority over software, then timer. Younger speculative work is
+squashed and `mepc` records the next unretired architectural PC. EBREAK remains
+a simulator stop instruction. FCSR rounding-mode control, accrued exception flags, conversions, fused
+operations, and independent functional-unit contention remain unimplemented.
+The OoO frontend also accepts a halfword stream through `decode_rv64c`,
+expands the implemented RV64C subset, tracks mixed 16/32-bit instruction
+boundaries and PC+2 link values, and applies IALIGN=16 for compressed streams. It is an
+experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
@@ -140,19 +172,24 @@ functional-unit contention remain unimplemented. It is an experimental scheduler
   a nested divergence stack, and lane-mask restoration.
 - Instruction, warp-issue, active-lane-operation, and divergence counters;
   inactive lanes are masked.
-- Per-lane 64-bit address registers, shared-memory 32-bit loads/stores,
-  128-byte transaction coalescing, and 32-bank conflict counters.
+- Per-lane 64-bit address registers, 32-bit loads/stores, 128-byte
+  transaction coalescing, and configurable shared-memory bank/port conflicts.
+- Optional cache-backed load/store execution through the existing `memory::Cache`
+  model. Per-warp cache access latency stalls only the accessing warp, while
+  other resident warps remain eligible; cache reads/writes/hits/misses and cache
+  stall cycles are reported separately from bank-conflict stalls.
 - Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
   shifts, signed/unsigned less-than, load/store, NOP, and HALT.
 
 This is an experimental SIMT execution foundation, not a complete GPU. It does
 not yet implement predicated instruction variants, a full SIMT stack ABI,
-cache integration or compute-unit timing. Bank conflicts are counted with a
-single-ported 32-bank model. The GPU scheduler can convert each additional
-bank word conflict into a configurable per-warp stall penalty (one cycle per
-conflict by default); stalled warps do not issue while other resident warps
-remain eligible. This is a deliberately simple timing model, not a complete
-banked SRAM or memory-controller implementation.
+multiple cache levels, a memory-controller queue, or compute-unit occupancy
+timing. Bank conflicts are counted with a configurable bank/port model. The GPU
+scheduler can convert each additional bank word conflict into a configurable
+per-warp stall penalty (one cycle per conflict by default); stalled warps do
+not issue while other resident warps remain eligible. Cache miss latency is
+modeled as a blocking per-warp issue delay, not a full non-blocking MSHR or
+out-of-order memory system.
 Branches use explicit post-dominator/reconvergence instruction indices supplied
 by the program author. Memory transactions are counted by unique 128-byte
 sectors per warp instruction; this is a simple coalescing model, not a detailed
@@ -175,7 +212,7 @@ the same environment; they are not cross-machine hardware performance claims.
 - Cycle count and basic statistics container.
 - Deterministic in-memory `TraceRecorder` events with JSON Lines export.
 - A small named-counter `Profiler` with stable, sorted snapshots.
-- Pipeline retirement, memory access, cache-wait, trap, and control-redirect events, plus GPU warp-issue and bank-conflict events, can be written to a caller-owned trace recorder.
+- Pipeline retirement, memory access, cache-wait, trap, and control-redirect events, plus GPU warp-issue, bank-conflict, and cache-stall events, can be written to a caller-owned trace recorder.
 
 The scheduler is a host-side coordination primitive; it does not by itself
 make CPU or GPU execution cycle-accurate.
@@ -185,23 +222,29 @@ make CPU or GPU execution cycle-accurate.
 The following items are intentionally tracked separately from the existing
 experimental foundations:
 
-1. The OoO engine now accepts a decoded RV64 integer subset, including arithmetic,
-   comparisons, branches, loads, stores, and FENCE. Full RV64I/RV64M coverage, precise
-   architectural traps, and all RV64M operations remain outstanding.
+1. The OoO engine accepts decoded RV64I/RV64M integer operations, RV64A LR/SC
+   and AMO.W/AMO.D through serialized coherent-memory retirement, machine CSR
+   instructions, ECALL/MRET, precise synchronous traps, machine interrupt
+   arbitration/delivery, FENCE.I, the implemented RV64F/D arithmetic/memory
+   subset with separate FP renaming, and mixed-width RV64C fetch. Remaining
+   gaps include full F/D conversions, rounding/flags, fused operations, all
+   reserved/hint legality, and full RVWMO.
 2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
    stores to younger loads, blocks unresolved older stores and partial-overlap
    hazards conservatively, and commits stores in ROB order. It is not a complete
-   RVWMO implementation and does not yet integrate atomics into the OoO path.
+   RVWMO implementation; OoO atomics are serialized separately at ROB retirement.
 3. The OoO core has rename checkpoints and wrong-path recovery for the supported
    conditional branch set. Stores are deferred until retirement so squashed
-   paths cannot update memory. JAL/JALR are now supported in the decoded OoO path; precise exception recovery remains.
+   paths cannot update memory. JAL/JALR and precise synchronous exception recovery
+   are supported in the decoded OoO path; machine software/timer/external
+   interrupts are sampled at precise retirement boundaries.
 4. RV64A LR/SC and the full AMO.W/AMO.D operation family are decoded and executed
    by the functional interpreter and in-order pipeline through coherent memory.
    The model serializes atomics, so aq/rl receive stronger ordering than requested.
 5. RV64F/D register files, loads/stores, arithmetic, min/max, sign injection, and
    comparisons are integrated into the functional interpreter and in-order pipeline.
    Conversions, non-RNE rounding modes, accrued exception flags, and remaining F/D
-   instruction families are outstanding; RV64C decompression and variable-length fetch are now integrated in both the functional interpreter and five-stage pipeline for the compressed integer subset; remaining C encodings and corner cases are outstanding.
+   instruction families remain outstanding; RV64C decompression and variable-length fetch are integrated in the functional interpreter, five-stage pipeline, and OoO front-end for the implemented compressed subset; remaining C encodings and corner cases remain.
 6. A deterministic round-robin multicore functional executor runs interpreter
    cores against shared coherent memory. It is not a cycle-accurate multicore
    pipeline or a complete RVWMO concurrency simulator.
