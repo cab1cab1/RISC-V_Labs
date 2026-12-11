@@ -49,6 +49,7 @@ add_library(rvlabs_core STATIC
     src/simulation/scheduler.cpp
     src/header_check.cpp)
 add_library(RISCVLabs::Core ALIAS rvlabs_core)
+set_target_properties(rvlabs_core PROPERTIES EXPORT_NAME Core)
 
 target_include_directories(rvlabs_core PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
@@ -69,6 +70,14 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS rvlabs RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS rvlabs_core
+    EXPORT RISCVLabsTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT RISCVLabsTargets
+    FILE RISCVLabsTargets.cmake
+    NAMESPACE RISCVLabs::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/RISCVLabs)
 install(FILES README.md LICENSE DESTINATION .)
 
 set(CPACK_PACKAGE_NAME "rvlabs")
