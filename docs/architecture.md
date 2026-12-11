@@ -36,7 +36,7 @@ is no multi-level hierarchy, write-back policy, or coherence model.
 ### CPU
 
 - 32 integer registers; x0 always reads as zero and ignores writes.
-- RV64I integer decoder and functional single-step interpreter.
+- Decoder and functional single-step interpreter for an implemented RV64I integer subset.
 - Includes 32-bit word arithmetic and word shift instructions.
 - Loads and stores use the memory model above.
 - EBREAK currently terminates the simple interpreter run loop.
@@ -65,9 +65,6 @@ transition helper exists, but external interrupt pending/enabled arbitration
 and automatic interrupt delivery are not wired into the pipeline. The model
 does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
 point, compressed instructions, or vector extensions.
-
-Atomics, floating point, compressed instructions, supervisor mode, and vector
-extensions are not implemented.
 
 ### GPU
 
