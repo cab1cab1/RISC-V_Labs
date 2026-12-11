@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <iostream>
