@@ -168,6 +168,7 @@ int main() {
 
     // Machine CSR state, trap entry/return, and vectored interrupt addresses.
     cpu::CSRFile csrs;
+    CHECK((csrs.read(cpu::CSRFile::MISA) & (u64{1} << 12U)) != 0); // M extension advertised.
     csrs.write(cpu::CSRFile::MTVEC, 0x100);
     csrs.write(cpu::CSRFile::MSTATUS, u64{1} << 3U);
     const address_t trap_handler = csrs.enter_trap(
