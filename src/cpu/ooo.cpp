@@ -36,6 +36,9 @@ void OoOCore::reset() {
     next_sequence_ = 0;
     halt_dispatched_ = false;
     halted_ = false;
+    recovery_pending_ = false;
+    recovery_sequence_ = 0;
+    recovery_target_ = 0;
     stats_ = {};
 
     // Physical register zero is the immutable architectural x0.
@@ -94,6 +97,14 @@ void OoOCore::dispatch() {
         station.rob_index = reorder.sequence;
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
+        reorder.branch = instruction.opcode == OoOpcode::BranchEqual ||
+            instruction.opcode == OoOpcode::BranchNotEqual || instruction.opcode == OoOpcode::Jump;
+        if (reorder.branch) {
+            if (instruction.immediate < 0 ||
+                static_cast<u64>(instruction.immediate) >= program_.size())
+                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the program");
+            reorder.rename_checkpoint = rename_map_;
+        }
 
         if (instruction.opcode != OoOpcode::Halt) {
             if (instruction.rs1 >= architectural_registers ||
@@ -101,10 +112,13 @@ void OoOCore::dispatch() {
                 instruction.rd >= architectural_registers)
                 throw Error(ErrorCode::InvalidInstruction, "Out-of-range architectural register in OoO instruction");
 
-            station.source1 = rename_map_[instruction.rs1];
-            station.source1_ready = physical_[station.source1].ready;
-            station.value1 = physical_[station.source1].value;
-            if (instruction.opcode != OoOpcode::AddImmediate) {
+            if (instruction.opcode != OoOpcode::Jump) {
+                station.source1 = rename_map_[instruction.rs1];
+                station.source1_ready = physical_[station.source1].ready;
+                station.value1 = physical_[station.source1].value;
+            }
+            if (instruction.opcode != OoOpcode::AddImmediate &&
+                instruction.opcode != OoOpcode::Jump) {
                 station.source2 = rename_map_[instruction.rs2];
                 station.source2_ready = physical_[station.source2].ready;
                 station.value2 = physical_[station.source2].value;
@@ -159,6 +173,9 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
         return std::bit_cast<u64>(signed_lhs / signed_rhs);
     }
     case OoOpcode::AddImmediate: return lhs + static_cast<u64>(immediate);
+    case OoOpcode::BranchEqual: return lhs == rhs ? 1U : 0U;
+    case OoOpcode::BranchNotEqual: return lhs != rhs ? 1U : 0U;
+    case OoOpcode::Jump: return 1U;
     case OoOpcode::Halt: return 0;
     }
     return 0;
@@ -180,6 +197,11 @@ void OoOCore::complete(const Executing& item) {
     entry->result = result;
     entry->complete = true;
     ++stats_.completed;
+    if (entry->branch && result != 0) {
+        recovery_pending_ = true;
+        recovery_sequence_ = entry->sequence;
+        recovery_target_ = static_cast<std::size_t>(item.operation.immediate);
+    }
 
     // A completed younger operation while an older one remains incomplete is
     // evidence of genuine out-of-order completion.
@@ -247,11 +269,39 @@ void OoOCore::reclaim_physical_registers() {
     }
 }
 
+void OoOCore::recover_branch() {
+    if (!recovery_pending_) return;
+    auto branch = std::find_if(rob_.begin(), rob_.end(), [&](const ReorderEntry& entry) {
+        return entry.sequence == recovery_sequence_;
+    });
+    if (branch == rob_.end())
+        throw Error(ErrorCode::SimulationError, "OoO branch recovery lost its ROB entry");
+    rename_map_ = branch->rename_checkpoint;
+    const auto first_younger = std::next(branch);
+    for (auto it = first_younger; it != rob_.end(); ++it) {
+        if (it->new_physical != no_register)
+            free_physical_.push_back(it->new_physical);
+        ++stats_.squashed_instructions;
+    }
+    rob_.erase(first_younger, rob_.end());
+    stations_.erase(std::remove_if(stations_.begin(), stations_.end(), [&](const ReservationEntry& station) {
+        return station.rob_index > recovery_sequence_;
+    }), stations_.end());
+    executing_.erase(std::remove_if(executing_.begin(), executing_.end(), [&](const Executing& operation) {
+        return operation.operation.rob_index > recovery_sequence_;
+    }), executing_.end());
+    pc_ = recovery_target_;
+    halt_dispatched_ = false;
+    ++stats_.branch_mispredictions;
+    recovery_pending_ = false;
+}
+
 void OoOCore::tick() {
     if (halted_) return;
     ++stats_.cycles;
     retire();
     execute();
+    recover_branch();
     issue();
     reclaim_physical_registers();
     dispatch();
