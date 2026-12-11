@@ -122,7 +122,7 @@ with the generated platform packages attached.
 - [x] EX/MEM and MEM/WB forwarding, load-use interlock, and taken-branch flushing
 - [x] Pipeline execution for the implemented RV64I integer instruction set (differential coverage)
 - [x] Machine CSR file, privilege checks, trap entry/return, and vectored interrupt address calculation (standalone subsystem)
-- [ ] Integrate architectural traps and CSR instructions into CPU execution
+- [x] Integrate machine CSR instructions, ECALL, MRET, and illegal-instruction traps into CPU execution
 - [ ] Cycle-accurate component timing
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
