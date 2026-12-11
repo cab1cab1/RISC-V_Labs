@@ -596,6 +596,32 @@ int main() {
     CHECK(atomic_pipeline.read_register(5) == 2);
     CHECK(atomic_pipeline_coherence.read32(0, 512) == 4);
 
+    // Two deterministic round-robin cores contend on LR/SC and both complete
+    // one increment without losing an update.
+    memory::Memory multicore_memory(1024);
+    multicore_memory.write64(512, 0);
+    const std::array<u32, 6> multicore_program{
+        encode_i(512, 0, 0, 1),
+        encode_amo(0b00010, 0, 1, 3, 2),            // LR.D x2, (x1)
+        encode_i(1, 2, 0, 2),                      // ADDI x2, x2, 1
+        encode_amo(0b00011, 2, 1, 3, 3),            // SC.D x3, x2, (x1)
+        encode_b(-12, 0, 3, 1),                    // BNE x3, x0, retry
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < multicore_program.size(); ++i)
+        multicore_memory.write32(static_cast<address_t>(i * 4U), multicore_program[i]);
+    cpu::MulticoreSystem multicore(multicore_memory, 2, 4, 16);
+    multicore.set_entry_point(0, 0);
+    multicore.set_entry_point(1, 0);
+    multicore.run(100);
+    CHECK(multicore.halted());
+    CHECK(multicore.core_count() == 2);
+    CHECK(multicore_memory.read64(512) == 2);
+    CHECK(multicore.statistics().instructions >= 16);
+    CHECK(multicore.statistics().cycles > 0);
+    CHECK(multicore.coherent_memory().statistics(0).atomic_operations >= 2);
+    CHECK(multicore.coherent_memory().statistics(1).atomic_operations >= 2);
+
     // Deterministic scheduler callback order and reset behavior.
     simulation::Scheduler scheduler;
     std::vector<cycle_t> seen;
