@@ -75,7 +75,7 @@ int main() {
     CHECK(shared.atomic_rmw(0, 160, 0x40, 4, Atomic::Or) == 18);
     CHECK(shared.read32(0, 160) == 82);
     CHECK(shared.atomic_rmw(0, 160, 0xFFFF'FFF0U, 4, Atomic::Min) == 82);
-    CHECK(shared.read32(0, 160) == 0xFFFF'FFF0U);
+    CHECK(shared.read32(0, 160) == 0xFFFF'FFFF'FFFF'FFF0ULL);
     CHECK(shared.atomic_rmw(0, 160, 3, 4, Atomic::Max) == 0xFFFF'FFF0U);
     CHECK(shared.read32(0, 160) == 3);
     CHECK(shared.atomic_rmw(0, 160, 1, 4, Atomic::MinUnsigned) == 3);
