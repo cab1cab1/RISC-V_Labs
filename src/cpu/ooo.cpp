@@ -235,6 +235,7 @@ void OoOCore::reset() {
     load_store_queue_.clear();
     architectural_.fill(0);
     pc_ = 0;
+    architectural_pc_ = 0;
     next_sequence_ = 0;
     halt_dispatched_ = false;
     halted_ = false;
@@ -310,6 +311,7 @@ void OoOCore::dispatch() {
         ReorderEntry reorder{};
         reorder.sequence = next_sequence_++;
         reorder.pc = static_cast<u64>(pc_) * 4U;
+        reorder.next_pc = static_cast<u64>(pc_ + 1U) * 4U;
         reorder.halt = instruction.opcode == OoOpcode::Halt;
         reorder.complete = reorder.halt;
         ReservationEntry station{};
@@ -843,6 +845,7 @@ void OoOCore::complete(const Executing& item) {
         } else {
             target_index = static_cast<std::size_t>(item.operation.immediate);
         }
+        entry->next_pc = static_cast<u64>(target_index) * 4U;
         recovery_pending_ = true;
         recovery_sequence_ = entry->sequence;
         recovery_target_ = target_index;
@@ -965,7 +968,10 @@ void OoOCore::retire() {
                     if ((vector & 3U) != 0 || vector / 4U >= program_.size()) { halted_ = true; pc_ = program_.size(); }
                     else pc_ = static_cast<std::size_t>(vector / 4U);
                     (void)fetch_fault;
-                } else pc_ = static_cast<std::size_t>(target / 4U);
+                } else {
+                    pc_ = static_cast<std::size_t>(target / 4U);
+                    architectural_pc_ = target;
+                }
                 return;
             } catch (const Error&) {
                 take_trap(entry, OoOTrapCause::IllegalInstruction, 0x30200073U);
@@ -1042,8 +1048,14 @@ void OoOCore::retire() {
             architectural_[entry.architectural_destination] = physical_[entry.new_physical].value;
             if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
         }
+        architectural_pc_ = entry.next_pc;
         ++stats_.retired;
         ++count;
+        u64 interrupt_cause = 0;
+        if (!halted_ && csrs_.pending_interrupt(interrupt_cause)) {
+            take_interrupt(interrupt_cause);
+            return;
+        }
     }
 }
 
@@ -1097,7 +1109,7 @@ void OoOCore::recover_branch() {
 }
 
 void OoOCore::take_interrupt(u64 cause) {
-    const address_t fault_pc = static_cast<address_t>(pc_) * 4U;
+    const address_t fault_pc = static_cast<address_t>(architectural_pc_);
     const address_t target = csrs_.enter_interrupt(cause, fault_pc);
     OoOTrapCause trap_cause = OoOTrapCause::MachineExternalInterrupt;
     if (cause == 3) trap_cause = OoOTrapCause::MachineSoftwareInterrupt;
@@ -1106,9 +1118,11 @@ void OoOCore::take_interrupt(u64 cause) {
     flush_speculation();
     if ((target & 3U) != 0 || target / 4U >= program_.size()) {
         pc_ = program_.size();
+        architectural_pc_ = target;
         halted_ = true;
     } else {
         pc_ = static_cast<std::size_t>(target / 4U);
+        architectural_pc_ = target;
     }
 }
 
