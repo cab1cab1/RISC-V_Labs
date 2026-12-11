@@ -83,6 +83,8 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
+    case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
+    case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
