@@ -779,6 +779,23 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
         const u64 carry = (p0 >> 32U) + static_cast<u32>(p1) + static_cast<u32>(p2);
         return p3 + (p1 >> 32U) + (p2 >> 32U) + (carry >> 32U);
     };
+    const auto fp_operation = [&]() {
+        switch (opcode) {
+        case OoOpcode::FpAddS: case OoOpcode::FpAddD: return FpOperation::Add;
+        case OoOpcode::FpSubS: case OoOpcode::FpSubD: return FpOperation::Subtract;
+        case OoOpcode::FpMulS: case OoOpcode::FpMulD: return FpOperation::Multiply;
+        case OoOpcode::FpDivS: case OoOpcode::FpDivD: return FpOperation::Divide;
+        case OoOpcode::FpMinS: case OoOpcode::FpMinD: return FpOperation::Minimum;
+        case OoOpcode::FpMaxS: case OoOpcode::FpMaxD: return FpOperation::Maximum;
+        case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectD: return FpOperation::SignInject;
+        case OoOpcode::FpSignInjectNegateS: case OoOpcode::FpSignInjectNegateD: return FpOperation::SignInjectNegate;
+        case OoOpcode::FpSignInjectXorS: case OoOpcode::FpSignInjectXorD: return FpOperation::SignInjectXor;
+        case OoOpcode::FpEqualS: case OoOpcode::FpEqualD: return FpOperation::Equal;
+        case OoOpcode::FpLessS: case OoOpcode::FpLessD: return FpOperation::LessThan;
+        case OoOpcode::FpLessEqualS: case OoOpcode::FpLessEqualD: return FpOperation::LessEqual;
+        default: return FpOperation::Add;
+        }
+    };
     switch (opcode) {
     case OoOpcode::Add: return lhs + rhs;
     case OoOpcode::Sub: return lhs - rhs;
@@ -872,6 +889,18 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
     case OoOpcode::Jump: case OoOpcode::JumpAndLink:
     case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
+    case OoOpcode::FpAddS: case OoOpcode::FpSubS: case OoOpcode::FpMulS:
+    case OoOpcode::FpDivS: case OoOpcode::FpMinS: case OoOpcode::FpMaxS:
+    case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectNegateS:
+    case OoOpcode::FpSignInjectXorS: case OoOpcode::FpEqualS:
+    case OoOpcode::FpLessS: case OoOpcode::FpLessEqualS:
+        return FPU::execute(fp_operation(), lhs, rhs, FpFormat::Binary32);
+    case OoOpcode::FpAddD: case OoOpcode::FpSubD: case OoOpcode::FpMulD:
+    case OoOpcode::FpDivD: case OoOpcode::FpMinD: case OoOpcode::FpMaxD:
+    case OoOpcode::FpSignInjectD: case OoOpcode::FpSignInjectNegateD:
+    case OoOpcode::FpSignInjectXorD: case OoOpcode::FpEqualD:
+    case OoOpcode::FpLessD: case OoOpcode::FpLessEqualD:
+        return FPU::execute(fp_operation(), lhs, rhs, FpFormat::Binary64);
     case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence:
     case OoOpcode::Atomic: case OoOpcode::CsrReadWrite: case OoOpcode::CsrReadSet:
     case OoOpcode::CsrReadClear: case OoOpcode::CsrReadWriteImmediate:
@@ -954,16 +983,26 @@ void OoOCore::flush_speculation() {
     executing_.clear();
     load_store_queue_.clear();
     retired_physical_.clear();
+    retired_fp_physical_.clear();
     free_physical_.clear();
+    free_fp_physical_.clear();
     rename_map_.fill(0);
+    fp_rename_map_.fill(0);
     physical_.assign(config_.physical_registers, {});
+    physical_fp_.assign(config_.physical_registers, {});
     physical_[0] = {0, true};
     for (std::size_t i = 1; i < architectural_registers; ++i) {
         rename_map_[i] = i;
         physical_[i] = {architectural_[i], true};
     }
-    for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
+    for (std::size_t i = 0; i < architectural_registers; ++i) {
+        fp_rename_map_[i] = i;
+        physical_fp_[i] = {architectural_fp_[i], true};
+    }
+    for (std::size_t i = architectural_registers; i < physical_.size(); ++i) {
         free_physical_.push_back(i);
+        free_fp_physical_.push_back(i);
+    }
     recovery_pending_ = false;
     recovery_sequence_ = recovery_target_ = 0;
     halt_dispatched_ = false;
@@ -1123,19 +1162,44 @@ void OoOCore::retire() {
     }
 }
 
+void OoOCore::wake_dependents(std::size_t physical, bool fp, u64 value) {
+    if (physical == no_register) return;
+    for (auto& station : stations_) {
+        if (station.source1 == physical && station.source1_fp == fp) {
+            station.value1 = value;
+            station.source1_ready = true;
+        }
+        if (station.source2 == physical && station.source2_fp == fp) {
+            station.value2 = value;
+            station.source2_ready = true;
+        }
+    }
+}
+
 void OoOCore::reclaim_physical_registers() {
     for (auto it = retired_physical_.begin(); it != retired_physical_.end();) {
         const auto physical = *it;
         const bool referenced = std::any_of(stations_.begin(), stations_.end(),
             [physical](const ReservationEntry& station) {
-                return station.source1 == physical || station.source2 == physical;
+                return (!station.source1_fp && station.source1 == physical) ||
+                    (!station.source2_fp && station.source2 == physical);
             });
         if (!referenced) {
             free_physical_.push_back(physical);
             it = retired_physical_.erase(it);
-        } else {
-            ++it;
-        }
+        } else ++it;
+    }
+    for (auto it = retired_fp_physical_.begin(); it != retired_fp_physical_.end();) {
+        const auto physical = *it;
+        const bool referenced = std::any_of(stations_.begin(), stations_.end(),
+            [physical](const ReservationEntry& station) {
+                return (station.source1_fp && station.source1 == physical) ||
+                    (station.source2_fp && station.source2 == physical);
+            });
+        if (!referenced) {
+            free_fp_physical_.push_back(physical);
+            it = retired_fp_physical_.erase(it);
+        } else ++it;
     }
 }
 
