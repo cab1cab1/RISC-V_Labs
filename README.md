@@ -128,7 +128,8 @@ with the generated platform packages attached.
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
-- [ ] SIMT branch divergence/reconvergence, GPU memory instructions, and coalescing
+- [x] SIMT 32-bit global-memory loads/stores with 64-bit per-lane addresses and 128-byte transaction coalescing
+- [ ] SIMT branch divergence/reconvergence and independent warp scheduling
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
 - [ ] Performance visualization
