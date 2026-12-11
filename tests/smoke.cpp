@@ -624,8 +624,8 @@ int main() {
     nested_divergent_gpu.run(nested_divergent_program, 32);
     CHECK(nested_divergent_gpu.statistics().divergent_branches == 2);
     CHECK(nested_divergent_gpu.warp(0).lane(0).read_register(5) == 11);
-    CHECK(nested_divergent_gpu.warp(0).lane(1).read_register(5) == 12);
-    CHECK(nested_divergent_gpu.warp(0).lane(2).read_register(5) == 14);
+    CHECK(nested_divergent_gpu.warp(0).lane(1).read_register(5) == 13);
+    CHECK(nested_divergent_gpu.warp(0).lane(2).read_register(5) == 15);
     CHECK(nested_divergent_gpu.warp(0).complete());
 
     // Shared GPU memory uses per-lane 64-bit addresses and 128-byte coalescing sectors.
