@@ -6,12 +6,13 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace rvlabs::cpu {
 
 OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
     : program_(std::move(program)), config_(config) {
-    if (config_.physical_registers < architectural_registers ||
+    if (config_.physical_registers <= architectural_registers ||
         config_.reorder_buffer_entries == 0 ||
         config_.reservation_station_entries == 0 ||
         config_.dispatch_width == 0 || config_.issue_width == 0 ||
