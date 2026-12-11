@@ -377,8 +377,9 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
         bool issued_this_cycle = false;
         std::size_t issued_warps = 0;
         const std::size_t issue_limit = warp_issue_width_ == 0 ? warps_.size() : warp_issue_width_;
+        const std::size_t start_warp = next_warp_;
         for (std::size_t offset = 0; offset < warps_.size() && issued_warps < issue_limit; ++offset) {
-            const std::size_t warp_index = (next_warp_ + offset) % warps_.size();
+            const std::size_t warp_index = (start_warp + offset) % warps_.size();
             auto& current_warp = warps_[warp_index];
             if (current_warp.complete()) continue;
             if (warp_stall_cycles_[warp_index] != 0) {
