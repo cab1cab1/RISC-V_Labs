@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <set>
+#include <limits>
 
 namespace rvlabs::gpu {
 
@@ -330,6 +331,7 @@ GPU::GPU(std::size_t warp_count) : warps_(warp_count) { reset(); }
 void GPU::reset() {
     cycles_ = 0;
     stats_ = {};
+    warp_stall_cycles_.assign(warps_.size(), 0);
     for (auto& current_warp : warps_) current_warp.reset();
 }
 
@@ -348,6 +350,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
                    cycle_t max_cycles) {
     cycles_ = 0;
     stats_ = {};
+    warp_stall_cycles_.assign(warps_.size(), 0);
     for (auto& current_warp : warps_) current_warp.begin_program();
 
     while (!warps_.empty() && !std::all_of(warps_.begin(), warps_.end(),
@@ -356,8 +359,15 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             throw Error(ErrorCode::SimulationError, "GPU cycle limit reached before program completion");
 
         bool issued_this_cycle = false;
-        for (auto& current_warp : warps_) {
+        for (std::size_t warp_index = 0; warp_index < warps_.size(); ++warp_index) {
+            auto& current_warp = warps_[warp_index];
             if (current_warp.complete()) continue;
+            if (warp_stall_cycles_[warp_index] != 0) {
+                --warp_stall_cycles_[warp_index];
+                ++stats_.memory_stall_cycles;
+                continue;
+            }
+            const u32 instruction_pc = current_warp.program_counter();
             Warp::StepStatistics step_stats{};
             const bool issued = current_warp.step(program, memory, step_stats);
             if (!issued) continue;
@@ -368,6 +378,25 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             stats_.memory_transactions += step_stats.memory_transactions;
             stats_.memory_bank_conflicts += step_stats.memory_bank_conflicts;
             stats_.divergent_branches += step_stats.divergent_branches;
+
+            if (trace_ != nullptr) {
+                trace_->record({cycles_ + 1U, "gpu", "warp_issue",
+                    std::numeric_limits<u32>::max(), static_cast<u32>(warp_index),
+                    instruction_pc, 0, step_stats.active_lane_operations});
+                if (step_stats.memory_bank_conflicts != 0) {
+                    trace_->record({cycles_ + 1U, "gpu", "bank_conflict",
+                        std::numeric_limits<u32>::max(), static_cast<u32>(warp_index),
+                        instruction_pc, 0, step_stats.memory_bank_conflicts});
+                }
+            }
+
+            if (step_stats.memory_bank_conflicts != 0 && bank_conflict_penalty_ != 0) {
+                const cycle_t conflicts = step_stats.memory_bank_conflicts;
+                if (bank_conflict_penalty_ > std::numeric_limits<cycle_t>::max() / conflicts)
+                    throw Error(ErrorCode::InvalidConfiguration,
+                        "GPU bank-conflict penalty overflows the cycle counter");
+                warp_stall_cycles_[warp_index] = conflicts * bank_conflict_penalty_;
+            }
         }
         if (issued_this_cycle) ++stats_.instructions;
         tick();
