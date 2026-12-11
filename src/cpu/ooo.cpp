@@ -392,6 +392,20 @@ void OoOCore::reset() {
     }
 }
 
+u64 OoOCore::instruction_pc(std::size_t index) const noexcept {
+    if (index >= program_.size()) return architectural_pc_;
+    const auto& instruction = program_[index];
+    return instruction.has_explicit_pc
+        ? instruction.pc_bytes : static_cast<u64>(index) * 4U;
+}
+
+std::optional<std::size_t> OoOCore::instruction_index(u64 byte_pc) const noexcept {
+    for (std::size_t index = 0; index < program_.size(); ++index) {
+        if (instruction_pc(index) == byte_pc) return index;
+    }
+    return std::nullopt;
+}
+
 bool OoOCore::drained() const noexcept {
     return pc_ >= program_.size() && rob_.empty() && stations_.empty() &&
         executing_.empty() && load_store_queue_.empty();
@@ -461,8 +475,9 @@ void OoOCore::dispatch() {
 
         ReorderEntry reorder{};
         reorder.sequence = next_sequence_++;
-        reorder.pc = static_cast<u64>(pc_) * 4U;
-        reorder.next_pc = static_cast<u64>(pc_ + 1U) * 4U;
+        reorder.pc = instruction_pc(pc_);
+        reorder.next_pc = reorder.pc + instruction.instruction_length;
+        reorder.raw_instruction = instruction.raw;
         reorder.halt = instruction.opcode == OoOpcode::Halt;
         reorder.complete = reorder.halt;
         ReservationEntry station{};
@@ -472,6 +487,7 @@ void OoOCore::dispatch() {
         station.link_value = instruction.link_value;
         station.source1_fp = instruction.fp_source1;
         station.source2_fp = instruction.fp_source2;
+        station.target_is_byte_address = instruction.target_is_byte_address;
         station.destination_fp = instruction.fp_destination;
         reorder.store = instruction.opcode == OoOpcode::Store;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
