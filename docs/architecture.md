@@ -178,17 +178,18 @@ experimental scheduler, not a complete OoO RV64 CPU.
   inactive lanes are masked.
 - Per-lane 64-bit address registers, 32-bit loads/stores, 128-byte
   transaction coalescing, and configurable shared-memory bank/port conflicts.
-- Optional cache-backed load/store execution through the existing `memory::Cache`
-  model. Per-warp cache access latency stalls only the accessing warp, while
-  other resident warps remain eligible; cache reads/writes/hits/misses and cache
-  stall cycles are reported separately from bank-conflict stalls.
+- Optional cache-backed load/store execution through `memory::Cache` or a
+  selected core of `memory::CacheHierarchy`. Per-warp L1/L2/backing-memory
+  latency stalls only the accessing warp, while other resident warps remain
+  eligible; L1/L2 hits/misses, backing reads/writes, and cache-stall cycles are
+  reported separately from bank-conflict stalls.
 - Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
   shifts, signed/unsigned less-than, load/store, NOP, and HALT.
 
 This is an experimental SIMT execution foundation, not a complete GPU. It does
 not yet implement predicated instruction variants, a full SIMT stack ABI,
-multiple cache levels, a memory-controller queue, or compute-unit occupancy
-timing. Bank conflicts are counted with a configurable bank/port model. The GPU
+non-blocking cache misses/MSHRs, a memory-controller queue, or compute-unit
+occupancy timing. Bank conflicts are counted with a configurable bank/port model. The GPU
 scheduler can convert each additional bank word conflict into a configurable
 per-warp stall penalty (one cycle per conflict by default); stalled warps do
 not issue while other resident warps remain eligible. Cache miss latency is
@@ -265,8 +266,8 @@ experimental foundations:
 
 1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
 2. Extend floating-point conversions, rounding modes, accrued flags, and fused operations.
-3. Extend the new private-L1/shared-L2 hierarchy to GPU execution, add non-blocking
-   miss handling, memory ordering, and more complete coherence transactions.
+3. Add non-blocking cache miss handling, memory ordering, and more complete
+   coherence transactions across CPU and GPU hierarchies.
 4. Expand GPU timing with cache hierarchy, memory queues, and compute-unit occupancy.
 5. Add profiling, trace analysis/visualization, and representative benchmark workloads.
 
