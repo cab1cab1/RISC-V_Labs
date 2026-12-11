@@ -162,6 +162,24 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::FmvXD: out.opcode = OoOpcode::FpMoveToIntD; out.fp_source1 = true; break;
         case Opcode::FmvWX: out.opcode = OoOpcode::FpMoveFromIntW; out.fp_destination = true; break;
         case Opcode::FmvDX: out.opcode = OoOpcode::FpMoveFromIntD; out.fp_destination = true; break;
+        case Opcode::FcvtWS: out.opcode = OoOpcode::FpConvertToIntWS; out.fp_source1 = true; break;
+        case Opcode::FcvtWUS: out.opcode = OoOpcode::FpConvertToIntWUS; out.fp_source1 = true; break;
+        case Opcode::FcvtLS: out.opcode = OoOpcode::FpConvertToIntLS; out.fp_source1 = true; break;
+        case Opcode::FcvtLUS: out.opcode = OoOpcode::FpConvertToIntLUS; out.fp_source1 = true; break;
+        case Opcode::FcvtWD: out.opcode = OoOpcode::FpConvertToIntWD; out.fp_source1 = true; break;
+        case Opcode::FcvtWUD: out.opcode = OoOpcode::FpConvertToIntWUD; out.fp_source1 = true; break;
+        case Opcode::FcvtLD: out.opcode = OoOpcode::FpConvertToIntLD; out.fp_source1 = true; break;
+        case Opcode::FcvtLUD: out.opcode = OoOpcode::FpConvertToIntLUD; out.fp_source1 = true; break;
+        case Opcode::FcvtSW: out.opcode = OoOpcode::FpConvertFromIntSW; out.fp_destination = true; break;
+        case Opcode::FcvtSWU: out.opcode = OoOpcode::FpConvertFromIntSWU; out.fp_destination = true; break;
+        case Opcode::FcvtSL: out.opcode = OoOpcode::FpConvertFromIntSL; out.fp_destination = true; break;
+        case Opcode::FcvtSLU: out.opcode = OoOpcode::FpConvertFromIntSLU; out.fp_destination = true; break;
+        case Opcode::FcvtDW: out.opcode = OoOpcode::FpConvertFromIntDW; out.fp_destination = true; break;
+        case Opcode::FcvtDWU: out.opcode = OoOpcode::FpConvertFromIntDWU; out.fp_destination = true; break;
+        case Opcode::FcvtDL: out.opcode = OoOpcode::FpConvertFromIntDL; out.fp_destination = true; break;
+        case Opcode::FcvtDLU: out.opcode = OoOpcode::FpConvertFromIntDLU; out.fp_destination = true; break;
+        case Opcode::FcvtSD: out.opcode = OoOpcode::FpConvertSD; out.fp_source1 = true; out.fp_destination = true; break;
+        case Opcode::FcvtDS: out.opcode = OoOpcode::FpConvertDS; out.fp_source1 = true; out.fp_destination = true; break;
         case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
         case Opcode::Csrrs: out.opcode = OoOpcode::CsrReadSet; break;
         case Opcode::Csrrc: out.opcode = OoOpcode::CsrReadClear; break;
@@ -1030,6 +1048,49 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
     case OoOpcode::FpMoveToIntD: return lhs;
     case OoOpcode::FpMoveFromIntW: return FPU::box_single(static_cast<u32>(lhs));
     case OoOpcode::FpMoveFromIntD: return lhs;
+    case OoOpcode::FpConvertToIntWS: case OoOpcode::FpConvertToIntWUS:
+    case OoOpcode::FpConvertToIntLS: case OoOpcode::FpConvertToIntLUS:
+    case OoOpcode::FpConvertToIntWD: case OoOpcode::FpConvertToIntWUD:
+    case OoOpcode::FpConvertToIntLD: case OoOpcode::FpConvertToIntLUD: {
+        const bool single = opcode == OoOpcode::FpConvertToIntWS ||
+            opcode == OoOpcode::FpConvertToIntWUS || opcode == OoOpcode::FpConvertToIntLS ||
+            opcode == OoOpcode::FpConvertToIntLUS;
+        const bool unsigned_result = opcode == OoOpcode::FpConvertToIntWUS ||
+            opcode == OoOpcode::FpConvertToIntLUS || opcode == OoOpcode::FpConvertToIntWUD ||
+            opcode == OoOpcode::FpConvertToIntLUD;
+        const unsigned width = (opcode == OoOpcode::FpConvertToIntWS ||
+            opcode == OoOpcode::FpConvertToIntWUS || opcode == OoOpcode::FpConvertToIntWD ||
+            opcode == OoOpcode::FpConvertToIntWUD) ? 32U : 64U;
+        const FpResult converted = FPU::to_integer(lhs,
+            single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+        if (fp_flags != nullptr) *fp_flags = converted.flags;
+        return converted.value;
+    }
+    case OoOpcode::FpConvertFromIntSW: case OoOpcode::FpConvertFromIntSWU:
+    case OoOpcode::FpConvertFromIntSL: case OoOpcode::FpConvertFromIntSLU:
+    case OoOpcode::FpConvertFromIntDW: case OoOpcode::FpConvertFromIntDWU:
+    case OoOpcode::FpConvertFromIntDL: case OoOpcode::FpConvertFromIntDLU: {
+        const bool single = opcode == OoOpcode::FpConvertFromIntSW ||
+            opcode == OoOpcode::FpConvertFromIntSWU || opcode == OoOpcode::FpConvertFromIntSL ||
+            opcode == OoOpcode::FpConvertFromIntSLU;
+        const bool unsigned_source = opcode == OoOpcode::FpConvertFromIntSWU ||
+            opcode == OoOpcode::FpConvertFromIntSLU || opcode == OoOpcode::FpConvertFromIntDWU ||
+            opcode == OoOpcode::FpConvertFromIntDLU;
+        const unsigned width = (opcode == OoOpcode::FpConvertFromIntSW ||
+            opcode == OoOpcode::FpConvertFromIntSWU || opcode == OoOpcode::FpConvertFromIntDW ||
+            opcode == OoOpcode::FpConvertFromIntDWU) ? 32U : 64U;
+        const FpResult converted = FPU::from_integer(lhs,
+            single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+        if (fp_flags != nullptr) *fp_flags = converted.flags;
+        return converted.value;
+    }
+    case OoOpcode::FpConvertSD: case OoOpcode::FpConvertDS: {
+        const FpResult converted = FPU::convert_format(lhs,
+            opcode == OoOpcode::FpConvertSD ? FpFormat::Binary64 : FpFormat::Binary32,
+            opcode == OoOpcode::FpConvertSD ? FpFormat::Binary32 : FpFormat::Binary64);
+        if (fp_flags != nullptr) *fp_flags = converted.flags;
+        return converted.value;
+    }
     case OoOpcode::FpAddS: case OoOpcode::FpSubS: case OoOpcode::FpMulS:
     case OoOpcode::FpDivS: case OoOpcode::FpMinS: case OoOpcode::FpMaxS:
     case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectNegateS:
