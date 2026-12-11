@@ -75,7 +75,7 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
-    case Opcode::FmvWX: case Opcode::FmvDX:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
