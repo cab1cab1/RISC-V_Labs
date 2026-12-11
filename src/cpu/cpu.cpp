@@ -114,6 +114,17 @@ Instruction Decoder::decode(u32 raw) const {
         if (out.funct3 == 2) out.opcode = Opcode::Fsw;
         else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
         break;
+    case 0x43: case 0x47: case 0x4B: case 0x4F: {
+        const u32 format = (raw >> 25U) & 0x3U;
+        out.rs3 = static_cast<u8>((raw >> 27U) & 0x1FU);
+        if (format > 1U || out.funct3 != 0) break;
+        const bool single = format == 0;
+        if (opcode == 0x43) out.opcode = single ? Opcode::FmaddS : Opcode::FmaddD;
+        else if (opcode == 0x47) out.opcode = single ? Opcode::FmsubS : Opcode::FmsubD;
+        else if (opcode == 0x4B) out.opcode = single ? Opcode::FnmsubS : Opcode::FnmsubD;
+        else out.opcode = single ? Opcode::FnmaddS : Opcode::FnmaddD;
+        break;
+    }
     case 0x53: {
         if (out.rs2 == 0) {
             if (out.funct7 == 0x70) {
