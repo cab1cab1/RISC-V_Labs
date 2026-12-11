@@ -1,4 +1,6 @@
 #include "rvlabs/cpu/pipeline.hpp"
+#include "rvlabs/cpu/cpu.hpp"
+#include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/memory/memory.hpp"
 
@@ -63,6 +65,25 @@ int main() {
     if (pipeline.read_register(4) != 1) return 2;
     if (std::bit_cast<float>(cpu::FPU::unbox_single(pipeline.read_fp_register(3))) != 3.75F) return 3;
     if (memory.read32(264) != std::bit_cast<u32>(3.75F)) return 4;
+    // RNE tie addition accrues NX in FFLAGS in both execution engines.
+    memory::Memory flags_memory(256);
+    flags_memory.write32(128, 0x3F800000U); // 1.0f
+    flags_memory.write32(132, 0x33800000U); // half an ulp at 1.0f
+    const std::array<u32, 5> flags_program{
+        encode_i(128, 0, 0, 1),
+        encode_fp_load(0, 1, 2, 1),
+        encode_fp_load(4, 1, 2, 2),
+        encode_fp(0x00, 2, 1, 0, 3),
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < flags_program.size(); ++i)
+        flags_memory.write32(static_cast<address_t>(i * 4U), flags_program[i]);
+    cpu::CPU interpreter(flags_memory);
+    interpreter.run(100);
+    if (interpreter.csrs().read(CSRFile::FFLAGS) != 1U) return 5;
+    cpu::PipelineCPU flags_pipeline(flags_memory);
+    flags_pipeline.run(100);
+    if (flags_pipeline.csrs().read(CSRFile::FFLAGS) != 1U) return 6;
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
