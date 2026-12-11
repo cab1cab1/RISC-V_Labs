@@ -179,6 +179,16 @@ int main() {
     CHECK(csrs.read(cpu::CSRFile::INSTRET) == 45);
     check_error([&] { csrs.write(cpu::CSRFile::MISA, 0); });
     check_error([&] { csrs.write(cpu::CSRFile::MTVEC, 0x102); });
+    csrs.set_privilege(cpu::PrivilegeLevel::User);
+    check_error([&] { (void)csrs.read(cpu::CSRFile::MSTATUS); });
+    check_error([&] { csrs.write(cpu::CSRFile::MSCRATCH, 1); });
+    const address_t user_trap = csrs.enter_trap(
+        cpu::TrapCause::EnvironmentCallFromUser, 0x80, 0);
+    CHECK(user_trap == 0x200);
+    CHECK(csrs.privilege() == cpu::PrivilegeLevel::Machine);
+    CHECK(csrs.return_from_trap() == 0x80);
+    CHECK(csrs.privilege() == cpu::PrivilegeLevel::User);
+
 
     // Execute a small program: x1=7, x2=35, x3=42, then EBREAK.
     memory::Memory program(64);
