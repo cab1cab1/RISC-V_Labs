@@ -25,3 +25,7 @@ add_test(NAME rvlabs_trace COMMAND rvlabs_trace_test)
 add_executable(rvlabs_fpu_pipeline_test fpu_pipeline.cpp)
 target_link_libraries(rvlabs_fpu_pipeline_test PRIVATE RISCVLabs::Core)
 add_test(NAME rvlabs_fpu_pipeline COMMAND rvlabs_fpu_pipeline_test)
+
+add_executable(rvlabs_rv64c_test rv64c.cpp)
+target_link_libraries(rvlabs_rv64c_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_rv64c COMMAND rvlabs_rv64c_test)
