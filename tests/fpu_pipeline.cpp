@@ -1,0 +1,68 @@
+#include "rvlabs/cpu/pipeline.hpp"
+#include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/memory/memory.hpp"
+
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <iostream>
+
+namespace {
+[[nodiscard]] constexpr rvlabs::u32 encode_i(int immediate, int rs1, int funct3, int rd) {
+    return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+        static_cast<rvlabs::u32>(rs1) << 15U |
+        static_cast<rvlabs::u32>(funct3) << 12U |
+        static_cast<rvlabs::u32>(rd) << 7U | 0x13U;
+}
+[[nodiscard]] constexpr rvlabs::u32 encode_fp(rvlabs::u8 funct7, rvlabs::u8 rs2,
+                                               rvlabs::u8 rs1, rvlabs::u8 funct3,
+                                               rvlabs::u8 rd) {
+    return static_cast<rvlabs::u32>(funct7) << 25U |
+        static_cast<rvlabs::u32>(rs2) << 20U |
+        static_cast<rvlabs::u32>(rs1) << 15U |
+        static_cast<rvlabs::u32>(funct3) << 12U |
+        static_cast<rvlabs::u32>(rd) << 7U | 0x53U;
+}
+[[nodiscard]] constexpr rvlabs::u32 encode_fp_load(int immediate, int rs1, int funct3, int rd) {
+    return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+        static_cast<rvlabs::u32>(rs1) << 15U |
+        static_cast<rvlabs::u32>(funct3) << 12U |
+        static_cast<rvlabs::u32>(rd) << 7U | 0x07U;
+}
+[[nodiscard]] constexpr rvlabs::u32 encode_fp_store(int immediate, int rs2, int rs1, int funct3) {
+    const auto value = static_cast<rvlabs::u32>(immediate);
+    return ((value >> 5U) & 0x7FU) << 25U |
+        static_cast<rvlabs::u32>(rs2) << 20U |
+        static_cast<rvlabs::u32>(rs1) << 15U |
+        static_cast<rvlabs::u32>(funct3) << 12U |
+        (value & 0x1FU) << 7U | 0x27U;
+}
+}
+
+int main() {
+    using namespace rvlabs;
+    memory::Memory memory(1024);
+    memory.write32(256, std::bit_cast<u32>(1.5F));
+    memory.write32(260, std::bit_cast<u32>(2.25F));
+
+    const std::array<u32, 6> program{
+        encode_i(256, 0, 0, 1),                    // ADDI x1, x0, 256
+        encode_fp_load(0, 1, 2, 1),                // FLW f1, 0(x1)
+        encode_fp_load(4, 1, 2, 2),                // FLW f2, 4(x1)
+        encode_fp(0x00, 2, 1, 0, 3),               // FADD.S f3, f1, f2
+        encode_fp_store(8, 3, 1, 2),               // FSW f3, 8(x1)
+        encode_fp(0x50, 3, 3, 2, 4)                // FEQ.S x4, f3, f3
+    };
+    for (std::size_t i = 0; i < program.size(); ++i)
+        memory.write32(static_cast<address_t>(i * 4U), program[i]);
+    memory.write32(program.size() * 4U, 0x00100073U); // EBREAK
+
+    cpu::PipelineCPU pipeline(memory);
+    pipeline.run(100);
+    if (!pipeline.halted() || !pipeline.drained()) return 1;
+    if (pipeline.read_register(4) != 1) return 2;
+    if (std::bit_cast<float>(cpu::FPU::unbox_single(memory.read32(264) |
+        (u64{0xFFFF'FFFF} << 32U))) != 3.75F) return 3;
+    std::cout << "RV64F/D pipeline subset tests passed.\n";
+    return 0;
+}
