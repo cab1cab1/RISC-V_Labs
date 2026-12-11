@@ -57,7 +57,8 @@ private:
         std::string output;
         output.reserve(input.size());
         constexpr char hex[] = "0123456789abcdef";
-        for (const char raw_character : input) {\n            const auto character = static_cast<unsigned char>(raw_character);
+        for (const char raw_character : input) {
+            const auto character = static_cast<unsigned char>(raw_character);
             switch (character) {
             case '"': output += "\\\""; break;
             case '\\': output += "\\\\"; break;
