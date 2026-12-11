@@ -387,8 +387,9 @@ int main() {
 
     // With C enabled, a JAL may legally target a halfword-aligned address.
     memory::Memory pipeline_misaligned_jump_memory(128);
-    pipeline_misaligned_jump_memory.write32(0, encode_j(2, 0));
-    pipeline_misaligned_jump_memory.write16(2, 0x9002U); // C.EBREAK at PC=2
+    pipeline_misaligned_jump_memory.write32(0, encode_j(6, 0));
+    pipeline_misaligned_jump_memory.write16(4, 0x0001U); // C.NOP at PC=4
+    pipeline_misaligned_jump_memory.write16(6, 0x9002U); // C.EBREAK at PC=6
     cpu::PipelineCPU misaligned_jump_pipeline(pipeline_misaligned_jump_memory);
     misaligned_jump_pipeline.run(100);
     CHECK(misaligned_jump_pipeline.halted() && misaligned_jump_pipeline.drained());
