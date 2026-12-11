@@ -237,6 +237,38 @@ int main() {
         static_cast<u64>(cpu::TrapCause::EnvironmentCallFromMachine));
     CHECK(trap_interpreter.csrs().read(cpu::CSRFile::MEPC) == 4);
 
+    // Interpreter faults are architectural traps, not leaked host exceptions.
+    memory::Memory trap_fault_memory(128);
+    trap_fault_memory.write32(0, encode_i(256, 0, 3, 1, 0x03)); // LD outside memory
+    trap_fault_memory.write32(4, 0x00100073U);                 // EBREAK after return
+    trap_fault_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
+    trap_fault_memory.write32(36, encode_i(4, 5, 0, 5));
+    trap_fault_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
+    trap_fault_memory.write32(44, 0x30200073U);
+    cpu::CPU faulting_interpreter(trap_fault_memory);
+    faulting_interpreter.csrs().write(cpu::CSRFile::MTVEC, 32);
+    faulting_interpreter.run(16);
+    CHECK(faulting_interpreter.halted());
+    CHECK(faulting_interpreter.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::LoadAccessFault));
+    CHECK(faulting_interpreter.csrs().last_trap().value == 256);
+    CHECK(faulting_interpreter.csrs().read(cpu::CSRFile::MEPC) == 4);
+
+    memory::Memory misaligned_memory(128);
+    misaligned_memory.write32(0, encode_i(1, 0, 2, 1, 0x03)); // LW from address 1
+    misaligned_memory.write32(4, 0x00100073U);
+    misaligned_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
+    misaligned_memory.write32(36, encode_i(4, 5, 0, 5));
+    misaligned_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
+    misaligned_memory.write32(44, 0x30200073U);
+    cpu::CPU misaligned_interpreter(misaligned_memory);
+    misaligned_interpreter.csrs().write(cpu::CSRFile::MTVEC, 32);
+    misaligned_interpreter.run(16);
+    CHECK(misaligned_interpreter.halted());
+    CHECK(misaligned_interpreter.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::LoadAddressMisaligned));
+    CHECK(misaligned_interpreter.csrs().last_trap().value == 1);
+
     // Five-stage pipeline: forwarding, load-use interlock, branch flush and drain.
     memory::Memory piped_memory(256);
     const std::array<u32, 10> piped_program{
