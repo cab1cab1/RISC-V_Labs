@@ -2,7 +2,11 @@
 
 All notable project changes are documented here.
 
-## [0.1.0] - Initial experimental foundation
+Version 1.0.0 marks the first stable public API/package baseline for the currently
+implemented simulator scope. It does not imply complete ISA coverage or
+cycle-accurate CPU/GPU timing.
+
+## [1.0.0] - First stable public release
 
 ### Added
 
