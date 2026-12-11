@@ -512,7 +512,9 @@ void OoOCore::dispatch() {
             instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
             instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned;
         if (reorder.branch) {
-            if (instruction.opcode != OoOpcode::JumpRegister && instruction.opcode != OoOpcode::JumpRegisterAndLink &&
+            if (!instruction.target_is_byte_address &&
+                instruction.opcode != OoOpcode::JumpRegister &&
+                instruction.opcode != OoOpcode::JumpRegisterAndLink &&
                 (instruction.immediate < 0 || static_cast<u64>(instruction.immediate) >= program_.size()))
                 throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the program");
             reorder.rename_checkpoint = rename_map_;
