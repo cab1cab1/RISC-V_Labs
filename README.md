@@ -7,13 +7,17 @@ in C++23. It is intended as an experimental environment for instruction-set
 simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
-> **Development status:** Working experimental CPU and GPU simulator foundations.
-> The CPU includes an RV64I integer subset plus RV64M multiply/divide operations, a functional interpreter, an experimental standalone out-of-order integer scheduler, binary32/binary64 floating-point arithmetic primitives, and a deterministic MESI-style multicore memory-coherence model with branch recovery, a deterministic MESI-style multicore memory-coherence model, and GPU shared-memory bank-conflict counters and a deterministic MESI-style multicore memory-coherence model, and a five-stage
-> in-order pipeline, branch prediction, optional data-cache stalls, machine CSR
-> operations, and synchronous traps for implemented fault classes. The GPU includes
-> per-warp scheduling, nested SIMT divergence/reconvergence, integer operations,
-> shared-memory loads/stores, and simplified transaction coalescing. This is not a
-> complete RISC-V implementation or a cycle-accurate model.
+> **Development status:** Experimental CPU and GPU simulator foundations.
+> The CPU includes an RV64I integer subset and RV64M multiply/divide in the
+> interpreter and five-stage pipeline. Separate experimental subsystems provide
+> an out-of-order integer micro-op scheduler, binary32/binary64 arithmetic
+> primitives, and deterministic MESI-style coherent memory with serialized
+> LR/SC and AMOADD semantics. The GPU provides per-warp SIMT execution,
+> divergence/reconvergence, shared-memory operations, transaction coalescing,
+> bank-conflict counters, and configurable bank-conflict stall timing. Trace
+> recording and deterministic profiling primitives are available. These
+> components are not yet a complete RISC-V implementation, integrated OoO or
+> multicore CPU, full GPU, or cycle-accurate system model.
 
 ## Version
 
@@ -168,10 +172,10 @@ with the generated platform packages attached.
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
 - [x] RV64M integer multiply/divide extension in interpreter and five-stage pipeline
-- [ ] RV64A atomics, RV64F/D floating point, RV64C compressed, RVV vector extensions
-- [ ] Out-of-order and speculative execution
-- [ ] Multicore and cache-coherence models
-- [ ] Performance visualization
+- [ ] Full RV64A instruction integration, RV64F/D execution, RV64C compressed, RVV vector extensions (coherent-memory LR/SC and AMOADD primitives and standalone FPU arithmetic exist)
+- [ ] Integrated RV64 out-of-order execution and load/store queue (standalone OoO micro-op scheduler exists)
+- [ ] Multicore CPU execution and concurrent memory ordering (deterministic coherent-memory substrate exists)
+- [ ] Trace-driven visualization and comprehensive profiling/benchmark suite (trace recorder and basic profiler primitives exist)
 
 ## Design principles
 
