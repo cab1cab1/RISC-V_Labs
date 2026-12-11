@@ -16,9 +16,6 @@ public:
         const u32 funct3 = (c >> 13U) & 7U;
         const u32 rd = (c >> 7U) & 31U;
         const u32 rs2 = (c >> 2U) & 31U;
-        const u32 rp1 = 8U + ((c >> 7U) & 7U);
-        const u32 rpd = 8U + ((c >> 2U) & 7U);
-        const u32 rp2 = 8U + ((c >> 2U) & 7U);
         const u32 bit12 = (c >> 12U) & 1U;
         const auto sx = [](u32 value, unsigned width) constexpr -> i64 {
             const u64 sign = u64{1} << (width - 1U);
@@ -113,7 +110,6 @@ public:
                 const u32 compact = 8U + ((c >> 7U) & 7U);
                 if (subop == 0U || subop == 1U) {
                     const u32 shamt = (bit12 << 5U) | ((c >> 2U) & 31U);
-                    if ((shamt & 32U) != 0U) return std::nullopt; // RV64 shift amount is six bits; bit12 is reserved here.
                     return I(static_cast<i64>((subop == 1U ? 0x400U : 0U) | shamt), compact, 5, compact);
                 }
                 if (subop == 2U) return I(imm, compact, 7, compact); // C.ANDI
@@ -155,7 +151,7 @@ public:
             if (funct3 == 2U || funct3 == 3U) {
                 if (rd == 0U) return std::nullopt;
                 const u32 imm = funct3 == 2U
-                    ? (((c >> 12U) & 1U) << 5U) | (((c >> 4U) & 7U) << 2U) | (((c >> 2U) & 1U) << 6U)
+                    ? (((c >> 12U) & 1U) << 5U) | (((c >> 4U) & 7U) << 2U) | (((c >> 2U) & 3U) << 6U)
                     : (((c >> 12U) & 1U) << 5U) | (((c >> 5U) & 3U) << 3U) | (((c >> 2U) & 7U) << 6U);
                 return I(static_cast<i64>(imm), 2, funct3 == 2U ? 2U : 3U, rd, 0x03U);
             }
