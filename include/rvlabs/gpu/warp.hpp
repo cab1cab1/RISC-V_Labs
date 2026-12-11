@@ -17,6 +17,7 @@ public:
         u64 active_lane_operations = 0;
         u64 memory_operations = 0;
         u64 memory_transactions = 0;
+        u64 memory_bank_conflicts = 0;
         u64 divergent_branches = 0;
     };
     static constexpr std::size_t SIZE = 32;
@@ -38,7 +39,8 @@ public:
     // Executes one warp-synchronous instruction across every active lane.
     [[nodiscard]] u64 execute(const Instruction& instruction);
     [[nodiscard]] u64 execute(const Instruction& instruction, memory::Memory* memory,
-                              u64& memory_operations, u64& memory_transactions);
+                              u64& memory_operations, u64& memory_transactions,
+                              u64& memory_bank_conflicts);
 
 private:
     std::array<Lane, SIZE> lanes_{};
