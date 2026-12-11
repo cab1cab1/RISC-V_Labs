@@ -67,6 +67,16 @@ and automatic interrupt delivery are not wired into the pipeline. The model
 does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
 point, compressed instructions, or vector extensions. RV64M is now implemented in both the interpreter and five-stage pipeline; RV64A atomics, RV64F/D, RV64C, and RVV remain future work.
 
+### Floating-point execution primitives
+
+A standalone FPU helper currently provides binary32/binary64 arithmetic, min/max,
+sign injection, comparisons, canonical NaNs, and RISC-V-style NaN boxing for
+single-precision values in 64-bit registers. It uses the host's default IEEE-754
+rounding behavior and does not yet implement dynamic rounding modes, accrued
+exception flags, conversions, floating-point register state, or RV64F/RV64D
+instruction decoding/retirement. It is a tested arithmetic foundation, not an
+implemented F/D ISA extension.
+
 ### Experimental out-of-order integer core
 
 A separate `OoOCore` execution model provides configurable dispatch, issue,
