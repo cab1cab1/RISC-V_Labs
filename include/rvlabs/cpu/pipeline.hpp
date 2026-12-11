@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/branch_predictor.hpp"
