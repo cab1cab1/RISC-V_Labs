@@ -102,6 +102,17 @@ The CPU demo compares the functional interpreter with the five-stage pipeline.
 The GPU demo runs a warp-wide store/load/add sequence and reports coalesced
 memory transactions.
 
+Build and run the optional CPU/GPU microbenchmarks:
+
+```bash
+cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DRVLABS_BUILD_BENCHMARKS=ON
+cmake --build build-bench --config Release --target rvlabs_bench --parallel
+./build-bench/benchmarks/rvlabs_bench
+```
+
+These are reproducible simulator workloads, not claims about physical CPU/GPU
+hardware performance. CI compiles the benchmark target on each supported OS.
+
 Create a local package:
 
 ```bash
@@ -131,6 +142,7 @@ with the generated platform packages attached.
 - [x] Experimental 32-bit SIMT integer instruction execution across resident warps
 - [x] Automated memory, decoder, CPU-program, scheduler, and GPU bookkeeping tests
 - [x] Cross-platform CI packaging
+- [x] Dependency-free CPU interpreter/pipeline and GPU SIMT microbenchmark target
 - [x] RV64I instruction decoder (RV64I integer instruction subset implemented; legality tests expanding)
 - [x] Functional RV64I instruction execution (single-step interpreter; no pipeline timing)
 - [x] Initial five-stage in-order CPU pipeline (ALU, branch, load/store subset)
