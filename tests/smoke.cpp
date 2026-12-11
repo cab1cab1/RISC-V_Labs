@@ -185,6 +185,11 @@ int main() {
     CHECK(csrs.read(cpu::CSRFile::INSTRET) == 45);
     check_error([&] { csrs.write(cpu::CSRFile::MISA, 0); });
     check_error([&] { csrs.write(cpu::CSRFile::MTVEC, 0x102); });
+    csrs.write(cpu::CSRFile::MSTATUS, u64{1} << 12U); // Reserved MPP coerces to U.
+    CHECK((csrs.read(cpu::CSRFile::MSTATUS) & (u64{3} << 11U)) == 0);
+    csrs.write(cpu::CSRFile::MSTATUS, u64{3} << 11U);
+    CHECK((csrs.read(cpu::CSRFile::MSTATUS) & (u64{3} << 11U)) == (u64{3} << 11U));
+
     csrs.set_privilege(cpu::PrivilegeLevel::User);
     check_error([&] { (void)csrs.read(cpu::CSRFile::MSTATUS); });
     check_error([&] { csrs.write(cpu::CSRFile::MSCRATCH, 1); });
