@@ -743,6 +743,38 @@ int main() {
     CHECK(memory_gpu.statistics().memory_transactions == 2);
     CHECK(memory_gpu.statistics().memory_bank_conflicts == 0);
 
+    // Cache-backed GPU global loads propagate cache latency into warp issue
+    // stalls while preserving lane results and transaction accounting.
+    memory::Memory gpu_cache_backing(512);
+    gpu_cache_backing.write32(64, 0xA1B2C3D4U);
+    memory::CacheConfig gpu_cache_config;
+    gpu_cache_config.capacity_bytes = 128;
+    gpu_cache_config.line_size = 64;
+    gpu_cache_config.associativity = 2;
+    gpu_cache_config.hit_latency = 1;
+    gpu_cache_config.miss_latency = 6;
+    memory::Cache gpu_data_cache(gpu_cache_backing, gpu_cache_config);
+    gpu::GPU cached_gpu(1);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        cached_gpu.warp(0).lane(lane).write_address_register(1, 64);
+    simulation::TraceRecorder cache_gpu_trace;
+    cached_gpu.set_trace_recorder(&cache_gpu_trace);
+    cached_gpu.run({{gpu::Opcode::Load32, 2, 1, 0, 0},
+                    {gpu::Opcode::Halt, 0, 0, 0, 0}}, gpu_data_cache, 20);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        CHECK(cached_gpu.warp(0).lane(lane).read_register(2) == 0xA1B2C3D4U);
+    CHECK(cached_gpu.statistics().memory_transactions == 1);
+    CHECK(cached_gpu.statistics().cache_reads == 32);
+    CHECK(cached_gpu.statistics().cache_misses == 1);
+    CHECK(cached_gpu.statistics().cache_hits == 31);
+    CHECK(cached_gpu.statistics().cache_stall_cycles == 5);
+    CHECK(cached_gpu.statistics().memory_stall_cycles == 5);
+    CHECK(cached_gpu.cycles() == 7);
+    bool saw_cache_stall = false;
+    for (const auto& event : cache_gpu_trace.events())
+        saw_cache_stall = saw_cache_stall || event.event == "cache_stall";
+    CHECK(saw_cache_stall);
+
     // Strided accesses mapping distinct words to one of 32 banks conflict.
     memory::Memory bank_memory(4096);
     gpu::GPU bank_gpu(1);
