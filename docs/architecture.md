@@ -124,7 +124,11 @@ unit contention. It is an experimental scheduler, not a complete OoO RV64 CPU.
 This is an experimental SIMT execution foundation, not a complete GPU. It does
 not yet implement predicated instruction variants, a full SIMT stack ABI,
 cache integration or compute-unit timing. Bank conflicts are counted with a
-single-ported 32-bank model but are not yet converted into stall cycles.
+single-ported 32-bank model. The GPU scheduler can convert each additional
+bank word conflict into a configurable per-warp stall penalty (one cycle per
+conflict by default); stalled warps do not issue while other resident warps
+remain eligible. This is a deliberately simple timing model, not a complete
+banked SRAM or memory-controller implementation.
 Branches use explicit post-dominator/reconvergence instruction indices supplied
 by the program author. Memory transactions are counted by unique 128-byte
 sectors per warp instruction; this is a simple coalescing model, not a detailed
@@ -145,9 +149,33 @@ the same environment; they are not cross-machine hardware performance claims.
 - Deterministic tick callbacks, invoked in registration order after the
   clock advances.
 - Cycle count and basic statistics container.
+- Deterministic in-memory `TraceRecorder` events with JSON Lines export.
+- A small named-counter `Profiler` with stable, sorted snapshots.
+- GPU warp-issue and bank-conflict events can be written to a caller-owned trace recorder.
 
 The scheduler is a host-side coordination primitive; it does not by itself
 make CPU or GPU execution cycle-accurate.
+
+## Remaining advanced engineering targets
+
+The following items are intentionally tracked separately from the existing
+experimental foundations:
+
+1. Connect the OoO engine to decoded RV64 instructions and precise retirement.
+2. Add a load/store queue, forwarding, fences, and an explicit memory-order model.
+3. Complete branch speculation/checkpoint handling across the decoded ISA and
+   memory side effects.
+4. Decode and execute the RV64A AMO family in the interpreter and pipeline;
+   the current coherent-memory LR/SC and AMOADD methods are only a substrate.
+5. Add architectural floating-point register state, conversions, rounding modes,
+   exception flags, RV64F/D decode/execute, and RV64C decompression.
+6. Schedule multiple CPU cores against shared coherent memory with deterministic
+   interleaving and memory-order tests.
+7. Extend GPU timing to configurable banks, ports, queues, cache behavior, and
+   compute-unit/resource contention.
+8. Add CPU/pipeline/OoO/multicore/GPU event instrumentation, trace analysis,
+   visualization, and representative benchmark suites. The current trace API
+   and GPU trace events are the first infrastructure layer only.
 
 ## Planned implementation sequence
 
