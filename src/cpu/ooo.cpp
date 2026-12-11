@@ -1169,13 +1169,14 @@ void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value
     }
     const address_t target = csrs_.enter_trap(architectural_cause, entry.pc, value);
     flush_speculation();
-    if ((target & 3U) != 0 || target / 4U >= program_.size()) {
+    const auto target_index = (target & 1U) == 0 ? instruction_index(target) : std::nullopt;
+    if (!target_index) {
         pc_ = program_.size();
         architectural_pc_ = target;
         halted_ = true;
         return;
     }
-    pc_ = static_cast<std::size_t>(target / 4U);
+    pc_ = *target_index;
     architectural_pc_ = target;
 }
 
@@ -1189,7 +1190,7 @@ void OoOCore::retire() {
         }
         if (entry.opcode == OoOpcode::Illegal) {
             take_trap(entry, OoOTrapCause::IllegalInstruction, entry.pc == std::numeric_limits<u64>::max() ? 0 :
-                static_cast<u64>(program_[static_cast<std::size_t>(entry.pc / 4U)].raw));
+                static_cast<u64>(entry.raw_instruction));
             return;
         }
         if (entry.opcode == OoOpcode::Ecall) {
@@ -1201,28 +1202,27 @@ void OoOCore::retire() {
         if (entry.opcode == OoOpcode::Mret) {
             try {
                 const u64 target = csrs_.read(CSRFile::MEPC);
-                if ((target & 3U) != 0) {
+                if ((target & 1U) != 0) {
                     take_trap(entry, OoOTrapCause::InstructionAddressMisaligned, target);
                     return;
                 }
+                const auto return_index = instruction_index(target);
                 (void)csrs_.return_from_trap();
                 rob_.pop_front();
                 ++stats_.retired;
                 ++count;
                 flush_speculation();
-                if (target / 4U >= program_.size()) {
-                    ReorderEntry fetch_fault{};
-                    fetch_fault.pc = target;
+                if (!return_index) {
                     trap_ = {true, target, OoOTrapCause::InstructionAccessFault, target};
                     const address_t vector = csrs_.enter_trap(TrapCause::InstructionAccessFault, target, target);
-                    if ((vector & 3U) != 0 || vector / 4U >= program_.size()) {
+                    const auto vector_index = (vector & 1U) == 0 ? instruction_index(vector) : std::nullopt;
+                    if (!vector_index) {
                         halted_ = true; pc_ = program_.size(); architectural_pc_ = vector;
                     } else {
-                        pc_ = static_cast<std::size_t>(vector / 4U); architectural_pc_ = vector;
+                        pc_ = *vector_index; architectural_pc_ = vector;
                     }
-                    (void)fetch_fault;
                 } else {
-                    pc_ = static_cast<std::size_t>(target / 4U);
+                    pc_ = *return_index;
                     architectural_pc_ = target;
                 }
                 return;
@@ -1255,7 +1255,7 @@ void OoOCore::retire() {
                     wake_dependents(entry.new_physical, false, old_value);
                 }
             } catch (const Error&) {
-                const u32 raw = program_[static_cast<std::size_t>(entry.pc / 4U)].raw;
+                const u32 raw = entry.raw_instruction;
                 take_trap(entry, OoOTrapCause::IllegalInstruction, raw);
                 return;
             }
@@ -1400,12 +1400,13 @@ void OoOCore::take_interrupt(u64 cause) {
     else if (cause == 7) trap_cause = OoOTrapCause::MachineTimerInterrupt;
     trap_ = {true, fault_pc, trap_cause, 0, true, cause};
     flush_speculation();
-    if ((target & 3U) != 0 || target / 4U >= program_.size()) {
+    const auto target_index = (target & 1U) == 0 ? instruction_index(target) : std::nullopt;
+    if (!target_index) {
         pc_ = program_.size();
         architectural_pc_ = target;
         halted_ = true;
     } else {
-        pc_ = static_cast<std::size_t>(target / 4U);
+        pc_ = *target_index;
         architectural_pc_ = target;
     }
 }
