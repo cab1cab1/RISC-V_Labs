@@ -119,6 +119,39 @@ int main() {
     CHECK(decoded_core.statistics().branch_mispredictions == 1);
     CHECK(decoded_core.statistics().squashed_instructions >= 1);
 
+    // Mixed-width RV64C front-end: C.NOP, 32-bit BEQ, compressed LI, and
+    // C.EBREAK use halfword byte PCs and resolve the taken target by boundary.
+    const rvlabs::u32 compressed_branch = encode_b_raw(6, 0, 0, 0);
+    const std::vector<rvlabs::u16> compressed_branch_stream{
+        0x0001U,
+        static_cast<rvlabs::u16>(compressed_branch & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_branch >> 16U),
+        0x4125U, // C.LI x2,9 (wrong path)
+        0x419DU, // C.LI x3,7
+        0x9002U  // C.EBREAK
+    };
+    OoOCore compressed_branch_core(OoOCore::decode_rv64c(compressed_branch_stream));
+    compressed_branch_core.run(200);
+    CHECK(compressed_branch_core.read_register(2) == 0);
+    CHECK(compressed_branch_core.read_register(3) == 7);
+    CHECK(compressed_branch_core.statistics().branch_mispredictions == 1);
+
+    // C.JALR writes the halfword-length link (PC+2), not PC+4, and
+    // redirects to a halfword-aligned instruction boundary.
+    const std::vector<rvlabs::u16> compressed_jalr_stream{
+        0x4099U, // C.LI x1,6
+        0x9082U, // C.JALR x1
+        0x4125U, // C.LI x2,9 (wrong path)
+        0x419DU, // C.LI x3,7
+        0x9002U  // C.EBREAK
+    };
+    OoOCore compressed_jalr_core(OoOCore::decode_rv64c(compressed_jalr_stream));
+    compressed_jalr_core.run(200);
+    CHECK(compressed_jalr_core.read_register(1) == 4);
+    CHECK(compressed_jalr_core.read_register(2) == 0);
+    CHECK(compressed_jalr_core.read_register(3) == 7);
+    CHECK(compressed_jalr_core.statistics().branch_mispredictions == 1);
+
     // Decoded RV64M and RV64I word operations cover the complete integer
     // multiply/divide/remainder families, including sign-extension rules.
     const auto encode_r_raw = [](int funct7, int rs2, int rs1, int funct3, int rd, int opcode = 0x33) {
