@@ -41,6 +41,15 @@ int main() {
     CHECK(waw.read_register(1) == 19);
     CHECK(waw.read_register(2) == 20);
 
+    OoOCore signed_div({
+        {OoOpcode::AddImmediate, 1, 0, 0, -21},
+        {OoOpcode::AddImmediate, 2, 0, 0, 4},
+        {OoOpcode::Div, 3, 1, 2, 0},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    signed_div.run(100);
+    CHECK(signed_div.read_register(3) == static_cast<rvlabs::u64>(-5));
+
     // Reset restores the initial rename map and architectural state.
     core.reset();
     CHECK(core.read_register(1) == 0);
