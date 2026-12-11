@@ -845,6 +845,15 @@ int main() {
     CHECK(fp_memory.read32(256) == std::bit_cast<u32>(3.75F));
     CHECK(fp_cpu.read_fp_register(6) == fp_cpu.read_fp_register(3));
 
+    memory::Memory fp64_memory(128);
+    fp64_memory.write32(0, encode_fp(0x01, 2, 1, 0, 3)); // FADD.D f3, f1, f2
+    fp64_memory.write32(4, 0x00100073U);
+    cpu::CPU fp64_cpu(fp64_memory);
+    fp64_cpu.write_fp_register(1, std::bit_cast<u64>(1.25));
+    fp64_cpu.write_fp_register(2, std::bit_cast<u64>(2.5));
+    fp64_cpu.run(4);
+    CHECK(std::bit_cast<double>(fp64_cpu.read_fp_register(3)) == 3.75);
+
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

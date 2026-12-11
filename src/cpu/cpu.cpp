@@ -160,6 +160,8 @@ Instruction Decoder::decode(u32 raw) const {
             default: break;
             }
         }
+        if ((out.funct7 & 0x7EU) <= 0x0CU && out.funct3 != 0)
+            selected = Opcode::Invalid; // Only RNE is implemented until FCSR rounding modes land.
         out.opcode = selected;
         break;
     }
@@ -448,7 +450,7 @@ void CPU::step() {
         case Opcode::Sd: store64(data_address(8), b); break;
         case Opcode::Flw: fp_registers_[ins.rd] = FPU::box_single(load32(data_address(4))); break;
         case Opcode::Fld: fp_registers_[ins.rd] = load64(data_address(8)); break;
-        case Opcode::Fsw: store32(data_address(4), FPU::unbox_single(fp_registers_[ins.rs2])); break;
+        case Opcode::Fsw: store32(data_address(4), static_cast<u32>(fp_registers_[ins.rs2])); break;
         case Opcode::Fsd: store64(data_address(8), fp_registers_[ins.rs2]); break;
         case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
         case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli:
