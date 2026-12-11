@@ -689,7 +689,9 @@ void PipelineCPU::tick() {
                     } else if (!RV64CDecompressor::is_32bit_prefix(first_half)) {
                         next_if_id.fault = true;
                         next_if_id.fault_cause = TrapCause::IllegalInstruction;
-                        next_if_id.fault_value = first_half;
+                        // mtval reports the low 32 bits of the unsupported
+                        // instruction-length prefix when the bytes are readable.
+                        next_if_id.fault_value = memory_.read32(fetch_pc_);
                     } else {
                         next_if_id.instruction.raw = memory_.read32(fetch_pc_);
                         next_if_id.instruction_length = 4;
