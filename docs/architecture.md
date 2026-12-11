@@ -150,9 +150,11 @@ no instruction-cache state. Machine external/software/timer interrupts are
 arbitrated from `mip` and `mie` and delivered at precise retirement boundaries;
 external has priority over software, then timer. Younger speculative work is
 squashed and `mepc` records the next unretired architectural PC. EBREAK remains
-a simulator stop instruction. FCSR rounding-mode control, accrued exception
-flags, conversions, fused operations, compressed-instruction fetch, and
-independent functional-unit contention remain unimplemented. It is an
+a simulator stop instruction. FCSR rounding-mode control, accrued exception flags, conversions, fused
+operations, and independent functional-unit contention remain unimplemented.
+The OoO frontend also accepts a halfword stream through `decode_rv64c`,
+expands the implemented RV64C subset, tracks mixed 16/32-bit instruction
+boundaries and PC+2 link values, and applies IALIGN=16 for compressed streams. It is an
 experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
