@@ -40,6 +40,9 @@ public:
     static constexpr u16 MIP = 0x344;
     static constexpr u16 CYCLE = 0xC00;
     static constexpr u16 INSTRET = 0xC02;
+    static constexpr u16 FFLAGS = 0x001;
+    static constexpr u16 FRM = 0x002;
+    static constexpr u16 FCSR = 0x003;
 
     void reset() noexcept;
     [[nodiscard]] u64 read(u16 address) const;
@@ -66,6 +69,7 @@ private:
     u64 mip_ = 0;
     u64 cycles_ = 0;
     u64 retired_ = 0;
+    u32 fcsr_ = 0;
     PrivilegeLevel privilege_ = PrivilegeLevel::Machine;
     TrapRecord last_trap_{};
 
