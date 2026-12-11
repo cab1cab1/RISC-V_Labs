@@ -173,7 +173,7 @@ with the generated platform packages attached.
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
 - [x] RV64M integer multiply/divide extension in interpreter and five-stage pipeline
 - [x] RV64A LR/SC and full AMO.W/AMO.D family in the functional interpreter and five-stage pipeline (aq/rl currently use the model's stronger serialized ordering)
-- [ ] RV64F/D architectural register state and instruction execution; standalone binary32/binary64 arithmetic primitives exist
+- [x] RV64F/D execution subset in the functional interpreter and five-stage pipeline: FP register files, FLW/FLD/FSW/FSD, binary32/binary64 arithmetic, min/max, sign injection, and comparisons (RNE only; conversions, accrued flags, and other rounding modes remain)
 - [ ] RV64C compressed instruction fetch/decompression and RVV vector extensions
 - [ ] Full integrated RV64 OoO execution (decoded integer subset and experimental ROB/renaming engine exist)
 - [x] OoO load/store queue foundation with in-order store retirement, exact-match store-to-load forwarding, conservative partial-overlap blocking, and FENCE ordering
