@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/csr.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 // Compile all public headers together to catch missing includes and include-order bugs.
 #include "rvlabs/common/config.hpp"
 #include "rvlabs/common/constants.hpp"
