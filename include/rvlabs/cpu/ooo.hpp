@@ -12,7 +12,7 @@ namespace rvlabs::cpu {
 
 // A deliberately small decoded-integer interface for the out-of-order
 // microarchitecture model. It is not an RV64 instruction decoder.
-enum class OoOpcode : u8 { Add, Sub, Mul, Div, DivUnsigned, AddImmediate, Halt };
+enum class OoOpcode : u8 { Add, Sub, Mul, Div, DivUnsigned, AddImmediate, BranchEqual, BranchNotEqual, Jump, Halt };
 
 struct OoInstruction {
     OoOpcode opcode = OoOpcode::Halt;
@@ -45,6 +45,8 @@ public:
         u64 rob_stalls = 0;
         u64 reservation_stalls = 0;
         u64 out_of_order_completions = 0;
+        u64 branch_mispredictions = 0;
+        u64 squashed_instructions = 0;
     };
 
     explicit OoOCore(std::vector<OoInstruction> program, OoOConfig config = {});
@@ -72,6 +74,8 @@ private:
         std::size_t old_physical = no_register;
         bool complete = false;
         bool halt = false;
+        bool branch = false;
+        std::array<std::size_t, architectural_registers> rename_checkpoint{};
         u64 result = 0;
     };
     struct ReservationEntry {
@@ -105,6 +109,9 @@ private:
     std::size_t next_sequence_ = 0;
     bool halt_dispatched_ = false;
     bool halted_ = false;
+    bool recovery_pending_ = false;
+    std::size_t recovery_sequence_ = 0;
+    std::size_t recovery_target_ = 0;
     Statistics stats_{};
 
     [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
@@ -115,6 +122,7 @@ private:
     void complete(const Executing& item);
     void retire();
     void reclaim_physical_registers();
+    void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
 };
 
