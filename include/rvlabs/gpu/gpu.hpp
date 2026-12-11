@@ -17,13 +17,16 @@ public:
         u64 active_lane_operations = 0;
         u64 memory_operations = 0;
         u64 memory_transactions = 0;
+        u64 warp_instructions = 0;
+        u64 divergent_branches = 0;
     };
 
     explicit GPU(std::size_t warp_count = 1);
     void reset();
     void tick();
 
-    // All resident warps issue the same instruction in lockstep.
+    // Each resident warp issues one instruction per cycle; divergent paths are
+    // serialized within a warp and reconverge at explicit post-dominators.
     void run(const std::vector<Instruction>& program, cycle_t max_cycles = 0);
     void run(const std::vector<Instruction>& program, memory::Memory& memory,
              cycle_t max_cycles = 0);
