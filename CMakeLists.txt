@@ -43,6 +43,7 @@ add_library(rvlabs_core STATIC
     src/cpu/branch_predictor.cpp
     src/cpu/csr.cpp
     src/cpu/pipeline.cpp
+    src/cpu/ooo.cpp
     src/gpu/gpu.cpp
     src/memory/memory.cpp
     src/memory/cache.cpp
