@@ -135,6 +135,36 @@ Instruction Decoder::decode(u32 raw) const {
                 break;
             }
         }
+        if (out.funct3 == 0 && (out.funct7 == 0x60 || out.funct7 == 0x61)) {
+            const bool single = out.funct7 == 0x60;
+            switch (out.rs2) {
+            case 0: out.opcode = single ? Opcode::FcvtWS : Opcode::FcvtWD; break;
+            case 1: out.opcode = single ? Opcode::FcvtWUS : Opcode::FcvtWUD; break;
+            case 2: out.opcode = single ? Opcode::FcvtLS : Opcode::FcvtLD; break;
+            case 3: out.opcode = single ? Opcode::FcvtLUS : Opcode::FcvtLUD; break;
+            default: break;
+            }
+            break;
+        }
+        if (out.funct3 == 0 && (out.funct7 == 0x68 || out.funct7 == 0x69)) {
+            const bool single = out.funct7 == 0x68;
+            switch (out.rs2) {
+            case 0: out.opcode = single ? Opcode::FcvtSW : Opcode::FcvtDW; break;
+            case 1: out.opcode = single ? Opcode::FcvtSWU : Opcode::FcvtDWU; break;
+            case 2: out.opcode = single ? Opcode::FcvtSL : Opcode::FcvtDL; break;
+            case 3: out.opcode = single ? Opcode::FcvtSLU : Opcode::FcvtDLU; break;
+            default: break;
+            }
+            break;
+        }
+        if (out.funct3 == 0 && out.funct7 == 0x20 && out.rs2 == 1) {
+            out.opcode = Opcode::FcvtSD;
+            break;
+        }
+        if (out.funct3 == 0 && out.funct7 == 0x21 && out.rs2 == 0) {
+            out.opcode = Opcode::FcvtDS;
+            break;
+        }
         const bool is_single = out.funct7 == 0x00 || out.funct7 == 0x04 ||
             out.funct7 == 0x08 || out.funct7 == 0x0C || out.funct7 == 0x10 ||
             out.funct7 == 0x14 || out.funct7 == 0x50;
