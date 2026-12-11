@@ -22,7 +22,7 @@ int main() {
     assert(!RV64CDecompressor::decompress(0x0000U)); // zero ADDI4SPN immediate
     assert(!RV64CDecompressor::decompress(0x6001U)); // reserved C.LUI destination x0
     assert(!RV64CDecompressor::decompress(0x0002U)); // reserved C.SLLI x0
-    assert(!RV64CDecompressor::decompress(0xE000U)); // reserved quadrant/funct3 combination
+    assert(!RV64CDecompressor::decompress(0x0003U)); // 32-bit prefix is not a compressed instruction
 
     // Every possible halfword has a deterministic, non-throwing result.
     for (std::uint32_t raw = 0; raw <= 0xFFFFU; ++raw) {
