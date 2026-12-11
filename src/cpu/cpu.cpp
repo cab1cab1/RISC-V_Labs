@@ -629,6 +629,25 @@ void CPU::step() {
                 csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | converted.flags);
             break;
         }
+        case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS:
+        case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD: {
+            const bool single = ins.opcode == Opcode::FmaddS || ins.opcode == Opcode::FmsubS ||
+                ins.opcode == Opcode::FnmsubS || ins.opcode == Opcode::FnmaddS;
+            FpFusedOperation operation = FpFusedOperation::MultiplyAdd;
+            if (ins.opcode == Opcode::FmsubS || ins.opcode == Opcode::FmsubD)
+                operation = FpFusedOperation::MultiplySubtract;
+            else if (ins.opcode == Opcode::FnmsubS || ins.opcode == Opcode::FnmsubD)
+                operation = FpFusedOperation::NegativeMultiplySubtract;
+            else if (ins.opcode == Opcode::FnmaddS || ins.opcode == Opcode::FnmaddD)
+                operation = FpFusedOperation::NegativeMultiplyAdd;
+            const FpResult fused = FPU::fused(operation, fp_registers_[ins.rs1],
+                fp_registers_[ins.rs2], fp_registers_[ins.rs3],
+                single ? FpFormat::Binary32 : FpFormat::Binary64);
+            fp_registers_[ins.rd] = fused.value;
+            if (fused.flags != 0)
+                csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | fused.flags);
+            break;
+        }
         case Opcode::FclassS: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary32); write_rd = true; break;
         case Opcode::FclassD: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary64); write_rd = true; break;
         case Opcode::FmvXW: result = sext32(static_cast<u32>(fp_registers_[ins.rs1])); write_rd = true; break;
