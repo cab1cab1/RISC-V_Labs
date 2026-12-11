@@ -30,8 +30,9 @@ write-through, no-write-allocate write policy. Access results report modeled
 latency and statistics track requests, line hits/misses, and evictions. The
 cache is integrated as an optional CPU data cache. The five-stage pipeline
 freezes younger stages for the remaining modeled hit/miss latency and resumes
-with the completed memory operation. Instruction fetch remains uncached. There
-is no multi-level hierarchy, write-back policy, or coherence model.
+with the completed memory operation. Instruction fetch remains uncached. This original cache wrapper has no
+multi-level hierarchy or write-back policy; the separate `CoherentMemory`
+substrate below models private write-back caches and coherence independently.
 
 ### CPU
 
@@ -100,7 +101,7 @@ unit contention. It is an experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
-`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model also exposes serialized 64-bit LR/SC and AMOADD operations. Reservations are tracked per core at cache-line granularity and invalidated by stores to that line. These operations provide an atomic-semantics substrate, not full RV64A instruction decoding or concurrent interleaving. The model does not yet schedule multiple CPU pipelines, model simultaneous requests, or model network-on-chip timing.
+`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model also exposes serialized 64-bit LR/SC and AMOADD operations. Reservations are tracked per core at an aligned 8-byte granule and invalidated by stores overlapping that granule. These operations provide an atomic-semantics substrate, not full RV64A instruction decoding or concurrent interleaving. The model does not yet schedule multiple CPU pipelines, model simultaneous requests, or model network-on-chip timing.
 
 ### GPU
 
@@ -113,14 +114,15 @@ unit contention. It is an experimental scheduler, not a complete OoO RV64 CPU.
   a nested divergence stack, and lane-mask restoration.
 - Instruction, warp-issue, active-lane-operation, and divergence counters;
   inactive lanes are masked.
-- Per-lane 64-bit address registers, shared-memory 32-bit loads/stores, and
-  128-byte transaction coalescing counters.
+- Per-lane 64-bit address registers, shared-memory 32-bit loads/stores,
+  128-byte transaction coalescing, and 32-bank conflict counters.
 - Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
   shifts, signed/unsigned less-than, load/store, NOP, and HALT.
 
 This is an experimental SIMT execution foundation, not a complete GPU. It does
 not yet implement predicated instruction variants, a full SIMT stack ABI,
-cache integration, shared-memory bank conflicts, or compute-unit timing.
+cache integration or compute-unit timing. Bank conflicts are counted with a
+single-ported 32-bank model but are not yet converted into stall cycles.
 Branches use explicit post-dominator/reconvergence instruction indices supplied
 by the program author. Memory transactions are counted by unique 128-byte
 sectors per warp instruction; this is a simple coalescing model, not a detailed
