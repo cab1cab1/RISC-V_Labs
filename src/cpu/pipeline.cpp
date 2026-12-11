@@ -1,6 +1,7 @@
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/alu.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/memory/coherence.hpp"
 
 #include <bit>
@@ -32,6 +33,7 @@ PipelineCPU::PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coheren
 
 void PipelineCPU::reset() {
     registers_.reset();
+    fp_registers_.fill(0);
     fetch_pc_ = 0;
     halted_ = false;
     stop_fetch_ = false;
@@ -48,7 +50,6 @@ void PipelineCPU::reset() {
 
 bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     switch (op) {
-    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
     case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
     case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
     case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
@@ -62,6 +63,7 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
     case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
     case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+    case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
     case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu:
     case Opcode::Xori: case Opcode::Ori: case Opcode::Andi:
     case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
@@ -135,15 +137,52 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     }
 }
 bool PipelineCPU::is_load(Opcode op) noexcept {
-    return op == Opcode::Atomic || op == Opcode::Lb || op == Opcode::Lh || op == Opcode::Lw ||
+    return op == Opcode::Flw || op == Opcode::Fld || op == Opcode::Atomic || op == Opcode::Lb || op == Opcode::Lh || op == Opcode::Lw ||
         op == Opcode::Ld || op == Opcode::Lbu || op == Opcode::Lhu || op == Opcode::Lwu;
 }
 bool PipelineCPU::is_store(Opcode op) noexcept {
-    return op == Opcode::Sb || op == Opcode::Sh || op == Opcode::Sw || op == Opcode::Sd;
+    return op == Opcode::Fsw || op == Opcode::Fsd || op == Opcode::Sb || op == Opcode::Sh || op == Opcode::Sw || op == Opcode::Sd;
 }
 
 u64 PipelineCPU::writeback_value(const Latch& latch) const {
     return latch.result;
+}
+
+bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::Flw: case Opcode::Fld:
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: return true;
+    default: return false;
+    }
+}
+bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::Fsw: case Opcode::Fsd: return true;
+    default: return false;
+    }
+}
+bool PipelineCPU::uses_fp_rs2(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+    case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+    case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+    case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+    case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+    case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::Fsw: case Opcode::Fsd: return true;
+    default: return false;
+    }
 }
 
 bool PipelineCPU::drained() const noexcept {
@@ -162,7 +201,8 @@ void PipelineCPU::tick() {
                 std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
                 mem_wb_.pc, 0, mem_wb_.instruction.raw});
         }
-        if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
+        if (mem_wb_.writes_fp) fp_registers_[mem_wb_.instruction.rd] = mem_wb_.result;
+        else if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
         if (mem_wb_.halt) halted_ = true;
         ++stats_.retired;
     }
