@@ -64,6 +64,13 @@ enum class Opcode : u8 {
     Sraw,
 
     Fence,
+    Csrrw,
+    Csrrs,
+    Csrrc,
+    Csrrwi,
+    Csrrsi,
+    Csrrci,
+    Mret,
     Ecall,
     Ebreak
 };
