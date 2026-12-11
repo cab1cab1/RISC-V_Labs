@@ -5,6 +5,8 @@
 
 namespace rvlabs::cpu {
 
+BranchPredictor::BranchPredictor() : BranchPredictor(Config{}) {}
+
 BranchPredictor::BranchPredictor(Config config) : config_(config) {
     if (config_.entries == 0 || !std::has_single_bit(config_.entries))
         throw Error(ErrorCode::InvalidConfiguration,
