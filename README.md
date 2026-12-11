@@ -122,7 +122,9 @@ cpack -C Release
 ```
 
 The package contains the simulator executable, static core library, public headers,
-CMake exported target definitions, README, and license.
+CMake package configuration, exported targets, README, and license. Downstream
+CMake projects can use `find_package(RISCVLabs CONFIG REQUIRED)` and link
+`RISCVLabs::Core`.
 
 ## Continuous integration and packages
 
