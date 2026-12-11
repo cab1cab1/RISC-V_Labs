@@ -53,6 +53,9 @@ private:
         u64 rhs = 0;
         u64 result = 0;
         u64 store_value = 0;
+        u64 fp_lhs = 0;
+        u64 fp_rhs = 0;
+        bool writes_fp = false;
         address_t address = 0;
         bool writes_rd = false;
         bool is_load = false;
@@ -74,6 +77,7 @@ private:
     Latch pending_mem_wb_{};
     cycle_t memory_wait_cycles_ = 0;
     Registers registers_{};
+    std::array<u64, 32> fp_registers_{};
     Decoder decoder_{};
     BranchPredictor predictor_{};
     CSRFile csrs_{};
@@ -93,6 +97,9 @@ private:
     [[nodiscard]] static bool is_load(Opcode opcode) noexcept;
     [[nodiscard]] static bool is_store(Opcode opcode) noexcept;
     [[nodiscard]] u64 writeback_value(const Latch& latch) const;
+    [[nodiscard]] static bool writes_fp_register(Opcode opcode) noexcept;
+    [[nodiscard]] static bool uses_fp_rs1(Opcode opcode) noexcept;
+    [[nodiscard]] static bool uses_fp_rs2(Opcode opcode) noexcept;
 };
 
 } // namespace rvlabs::cpu
