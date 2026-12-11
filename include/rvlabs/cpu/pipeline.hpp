@@ -36,6 +36,8 @@ public:
     void run(cycle_t max_cycles = 0);
 
     [[nodiscard]] u64 read_register(u8 index) const { return registers_.read(index); }
+    [[nodiscard]] u64 read_fp_register(u8 index) const;
+    void write_fp_register(u8 index, u64 value);
     [[nodiscard]] address_t fetch_pc() const noexcept { return fetch_pc_; }
     [[nodiscard]] bool halted() const noexcept { return halted_; }
     [[nodiscard]] bool drained() const noexcept;
