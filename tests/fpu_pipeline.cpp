@@ -1,6 +1,7 @@
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/csr.hpp"
+#include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/memory/memory.hpp"
 
