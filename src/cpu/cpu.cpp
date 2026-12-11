@@ -194,6 +194,19 @@ Instruction Decoder::decode(u32 raw) const {
     case 0x73:
         if (raw == 0x00000073U) out.opcode = Opcode::Ecall;
         else if (raw == 0x00100073U) out.opcode = Opcode::Ebreak;
+        else if (raw == 0x30200073U) out.opcode = Opcode::Mret;
+        else {
+            out.immediate = static_cast<i64>(bits(raw, 31, 20));
+            switch (out.funct3) {
+            case 1: out.opcode = Opcode::Csrrw; break;
+            case 2: out.opcode = Opcode::Csrrs; break;
+            case 3: out.opcode = Opcode::Csrrc; break;
+            case 5: out.opcode = Opcode::Csrrwi; break;
+            case 6: out.opcode = Opcode::Csrrsi; break;
+            case 7: out.opcode = Opcode::Csrrci; break;
+            default: break;
+            }
+        }
         break;
     default: break;
     }
