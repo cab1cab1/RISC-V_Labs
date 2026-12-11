@@ -447,7 +447,7 @@ void PipelineCPU::tick() {
             redirect_target = (lhs + imm) & ~u64{1};
             predictor_.update(id_ex_.pc, true, redirect_target, id_ex_.predicted_next_pc == redirect_target);
             redirect = id_ex_.predicted_next_pc != redirect_target ||
-                (redirect_target & 3U) != 0;
+                (redirect_target & 1U) != 0;
             break;
         case Opcode::Beq: case Opcode::Bne: case Opcode::Blt:
         case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu: {
@@ -714,7 +714,7 @@ void PipelineCPU::tick() {
                 } else if (fetched_op == Opcode::Jal) {
                     next_if_id.predicted_next_pc = fetch_pc_ + immediate_bits(fetched.immediate);
                     fetch_pc_ = next_if_id.predicted_next_pc;
-                } else fetch_pc_ += 4U;
+                } else fetch_pc_ += next_if_id.instruction_length;
             }
         }
     }
