@@ -51,6 +51,12 @@ int main() {
     CHECK(FPU::execute(FpOperation::Divide, 0, 0, FpFormat::Binary64) ==
         FPU::canonical_nan(FpFormat::Binary64));
 
+    CHECK(FPU::classify(FPU::box_single(0x00000000U), FpFormat::Binary32) == (1U << 4U));
+    CHECK(FPU::classify(FPU::box_single(0x80000000U), FpFormat::Binary32) == (1U << 3U));
+    CHECK(FPU::classify(FPU::box_single(0x7F800000U), FpFormat::Binary32) == (1U << 7U));
+    CHECK(FPU::classify(FPU::box_single(0x7FC00000U), FpFormat::Binary32) == (1U << 9U));
+    CHECK(FPU::classify(FPU::box_single(0x7F800001U), FpFormat::Binary32) == (1U << 8U));
+    CHECK(FPU::classify(0x3FF8000000000000ULL, FpFormat::Binary64) == (1U << 6U));
     const auto divide_by_zero = FPU::execute_with_flags(FpOperation::Divide,
         std::bit_cast<u64>(1.0), std::bit_cast<u64>(0.0), FpFormat::Binary64);
     CHECK((divide_by_zero.flags & 0x08U) != 0); // DZ
