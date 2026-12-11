@@ -22,7 +22,7 @@ enum class OoOpcode : u8 {
     SetLessThan, SetLessThanUnsigned,
     BranchEqual, BranchNotEqual, BranchLessThan, BranchGreaterEqual,
     BranchLessThanUnsigned, BranchGreaterEqualUnsigned,
-    Jump, Halt, Load, Store, Fence
+    Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence
 };
 
 struct OoInstruction {
@@ -33,6 +33,7 @@ struct OoInstruction {
     i64 immediate = 0;
     u8 memory_width = 0;
     bool unsigned_load = false;
+    u64 link_value = 0;
 };
 
 struct OoOConfig {
@@ -113,6 +114,7 @@ private:
         u64 value1 = 0;
         u64 value2 = 0;
         i64 immediate = 0;
+        u64 link_value = 0;
         bool source1_ready = true;
         bool source2_ready = true;
     };
