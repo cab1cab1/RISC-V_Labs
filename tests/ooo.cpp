@@ -47,7 +47,7 @@ int main() {
     // remains an operand of a waiting younger instruction.
     OoOCore mapping_lifetime({
         {OoOpcode::AddImmediate, 1, 0, 0, 7},
-        {OoOpcode::Div, 2, 0, 0, 0},
+        {OoOpcode::Mul, 2, 0, 0, 0},
         {OoOpcode::Add, 3, 1, 2, 0},
         {OoOpcode::AddImmediate, 1, 0, 0, 99},
         {OoOpcode::Halt, 0, 0, 0, 0}
