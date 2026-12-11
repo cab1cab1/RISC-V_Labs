@@ -382,7 +382,7 @@ int main() {
     CHECK(misaligned_load.read_register(3) == 0);
 
     OoOCore out_of_bounds_load({
-        {OoOpcode::AddImmediate, 1, 0, 0, 1023},
+        {OoOpcode::AddImmediate, 1, 0, 0, 1024},
         {OoOpcode::Load, 2, 1, 0, 0, 4, true},
         {OoOpcode::AddImmediate, 3, 0, 0, 77},
         {OoOpcode::Halt, 0, 0, 0, 0}
@@ -391,7 +391,7 @@ int main() {
     CHECK(out_of_bounds_load.last_trap().valid);
     CHECK(out_of_bounds_load.last_trap().cause == OoOTrapCause::LoadAccessFault);
     CHECK(out_of_bounds_load.last_trap().pc == 4);
-    CHECK(out_of_bounds_load.last_trap().value == 1023);
+    CHECK(out_of_bounds_load.last_trap().value == 1024);
     CHECK(out_of_bounds_load.read_register(3) == 0);
 
     OoOCore out_of_bounds_store({
