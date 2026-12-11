@@ -2,6 +2,7 @@
 
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/registers.hpp"
+#include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/memory/memory.hpp"
 
@@ -27,6 +28,9 @@ public:
         return halted_;
     }
 
+    [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
+    [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
+
     [[nodiscard]]
     const Registers& registers() const noexcept {
         return registers_;
@@ -36,6 +40,7 @@ private:
     memory::Memory& memory_;
 
     Registers registers_{};
+    CSRFile csrs_{};
     Decoder decoder_{};
 
     address_t pc_ = 0;
