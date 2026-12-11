@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/rv64c.hpp"
+#include "rvlabs/cpu/csr.hpp"
 
 #include <array>
 #include <cassert>
