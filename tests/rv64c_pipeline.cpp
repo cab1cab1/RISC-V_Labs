@@ -27,6 +27,15 @@ int main() {
     branch_pipeline.run(100);
     if (!branch_pipeline.halted() || branch_pipeline.read_register(1) != 7U) return 4;
 
+    // A 32-bit instruction may begin at PC=2 when IALIGN=16.
+    memory::Memory mixed_memory(256);
+    mixed_memory.write16(0, 0xA009U); // C.J +2
+    mixed_memory.write32(2, 0x00700093U); // ADDI x1, x0, 7 (at PC=2)
+    mixed_memory.write16(6, 0x9002U); // C.EBREAK
+    cpu::PipelineCPU mixed_pipeline(mixed_memory);
+    mixed_pipeline.run(100);
+    if (!mixed_pipeline.halted() || mixed_pipeline.read_register(1) != 7U) return 8;
+
     // C.JALR writes PC+2 to x1 and discards the sequential instruction.
     memory::Memory link_memory(256);
     link_memory.write16(0, 0x4119U); // C.LI x2, 6
