@@ -66,17 +66,18 @@ public:
                 if (imm == 0U) return std::nullopt;
                 return I(static_cast<i64>(imm), 2, 0, dest);
             }
-            if (funct3 == 2U || funct3 == 3U) {
+            if (funct3 == 1U || funct3 == 2U || funct3 == 3U) {
                 const u32 imm = funct3 == 2U
                     ? (((c >> 10U) & 7U) << 3U) | (((c >> 6U) & 1U) << 2U) | (((c >> 5U) & 1U) << 6U)
                     : (((c >> 10U) & 7U) << 3U) | (((c >> 5U) & 3U) << 6U);
+                if (funct3 == 1U) return I(static_cast<i64>(imm), base, 3U, dest, 0x07U); // C.FLD
                 return I(static_cast<i64>(imm), base, funct3 == 2U ? 2U : 3U, dest, 0x03U);
             }
-            if (funct3 == 6U || funct3 == 7U) {
+            if (funct3 == 5U || funct3 == 6U || funct3 == 7U) {
                 const u32 imm = funct3 == 6U
                     ? (((c >> 10U) & 7U) << 3U) | (((c >> 6U) & 1U) << 2U) | (((c >> 5U) & 1U) << 6U)
                     : (((c >> 10U) & 7U) << 3U) | (((c >> 5U) & 3U) << 6U);
-                return S(imm, dest, base, funct3 == 6U ? 2U : 3U);
+                return S(imm, dest, base, funct3 == 6U ? 2U : 3U); // C.FSD shares SD encoding
             }
             return std::nullopt;
         }
@@ -147,11 +148,12 @@ public:
                 const u32 shamt = (bit12 << 5U) | ((c >> 2U) & 31U);
                 return I(static_cast<i64>(shamt), rd, 1, rd);
             }
-            if (funct3 == 2U || funct3 == 3U) {
-                if (rd == 0U) return std::nullopt;
+            if (funct3 == 1U || funct3 == 2U || funct3 == 3U) {
+                if (funct3 != 1U && rd == 0U) return std::nullopt;
                 const u32 imm = funct3 == 2U
                     ? (((c >> 12U) & 1U) << 5U) | (((c >> 4U) & 7U) << 2U) | (((c >> 2U) & 3U) << 6U)
                     : (((c >> 12U) & 1U) << 5U) | (((c >> 5U) & 3U) << 3U) | (((c >> 2U) & 7U) << 6U);
+                if (funct3 == 1U) return I(static_cast<i64>(imm), 2, 3U, rd, 0x07U); // C.FLDSP
                 return I(static_cast<i64>(imm), 2, funct3 == 2U ? 2U : 3U, rd, 0x03U);
             }
             if (funct3 == 4U) {
@@ -166,10 +168,11 @@ public:
                 if (rs2 == 0U) return I(0, rd, 0, 1, 0x67U); // C.JALR
                 return R(0, rs2, rd, 0, rd); // C.ADD (rd=x0 is a HINT)
             }
-            if (funct3 == 6U || funct3 == 7U) {
+            if (funct3 == 5U || funct3 == 6U || funct3 == 7U) {
                 const u32 imm = funct3 == 6U
                     ? (((c >> 9U) & 0xFU) << 2U) | (((c >> 7U) & 3U) << 6U)
                     : (((c >> 10U) & 7U) << 3U) | (((c >> 7U) & 7U) << 6U);
+                if (funct3 == 5U) return S(imm, rs2, 2, 3U); // C.FSDSP
                 return S(imm, rs2, 2, funct3 == 6U ? 2U : 3U);
             }
             return std::nullopt;
