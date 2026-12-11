@@ -1,5 +1,6 @@
 #include "rvlabs/memory/cache.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
+#include "rvlabs/common/errors.hpp"
 
 #include <array>
 #include <cstdlib>
