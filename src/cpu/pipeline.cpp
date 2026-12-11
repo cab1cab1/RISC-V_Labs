@@ -592,11 +592,27 @@ void PipelineCPU::tick() {
     // ID: detect the classic load-use dependency; one bubble is inserted.
     bool stall = false;
     if (if_id_.valid && id_ex_.valid && is_load(id_ex_.instruction.opcode) &&
-        id_ex_.instruction.rd != 0) {
+        id_ex_.instruction.rd != 0 && id_ex_.instruction.opcode != Opcode::Flw &&
+        id_ex_.instruction.opcode != Opcode::Fld) {
         const auto op = decoder_.decode(if_id_.instruction.raw).opcode;
         const Instruction consumer = decoder_.decode(if_id_.instruction.raw);
         stall = (uses_rs1(op) && consumer.rs1 == id_ex_.instruction.rd) ||
                 (uses_rs2(op) && consumer.rs2 == id_ex_.instruction.rd);
+    }
+    if (if_id_.valid && !stall) {
+        const Instruction consumer = decoder_.decode(if_id_.instruction.raw);
+        const auto pending_fp_write = [](const Latch& latch) {
+            return latch.valid && PipelineCPU::writes_fp_register(latch.instruction.opcode);
+        };
+        const bool reads_fp1 = uses_fp_rs1(consumer.opcode);
+        const bool reads_fp2 = uses_fp_rs2(consumer.opcode);
+        const bool dep_id = pending_fp_write(id_ex_) &&
+            ((reads_fp1 && consumer.rs1 == id_ex_.instruction.rd) ||
+             (reads_fp2 && consumer.rs2 == id_ex_.instruction.rd));
+        const bool dep_ex = pending_fp_write(ex_mem_) &&
+            ((reads_fp1 && consumer.rs1 == ex_mem_.instruction.rd) ||
+             (reads_fp2 && consumer.rs2 == ex_mem_.instruction.rd));
+        stall = dep_id || dep_ex;
     }
 
     if (redirect || squash_younger) {
@@ -631,6 +647,8 @@ void PipelineCPU::tick() {
                     next_id_ex.lhs = registers_.read(ins.rs1);
                     next_id_ex.rhs = registers_.read(ins.rs2);
                     next_id_ex.store_value = next_id_ex.rhs;
+                    next_id_ex.fp_lhs = fp_registers_[ins.rs1];
+                    next_id_ex.fp_rhs = fp_registers_[ins.rs2];
                 }
             }
         }
