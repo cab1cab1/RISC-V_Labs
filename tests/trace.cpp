@@ -4,7 +4,7 @@
 #include <iostream>
 #include <string>
 
-#define CHECK(expr) do { if (!(expr)) { std::cerr << "FAILED: " #expr << '\\n'; ++failures; } } while (false)
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "FAILED: " #expr << '\n'; ++failures; } } while (false)
 
 int main() {
     using namespace rvlabs;
@@ -15,9 +15,9 @@ int main() {
     trace.record({2, "gpu", "bank\"conflict", 1, 3, 0x20, 0x180, 31});
     const std::string json = trace.to_json_lines();
     CHECK(trace.size() == 2);
-    CHECK(json.find("\\\"bank\\\\\"conflict\\\"") != std::string::npos);
-    CHECK(json.find("\\"core\\":1") != std::string::npos);
-    CHECK(json.find("\\"value\\":31") != std::string::npos);
+    CHECK(json.find("bank\\\"conflict") != std::string::npos);
+    CHECK(json.find("\"core\":1") != std::string::npos);
+    CHECK(json.find("\"value\":31") != std::string::npos);
     trace.clear();
     CHECK(trace.empty());
 
