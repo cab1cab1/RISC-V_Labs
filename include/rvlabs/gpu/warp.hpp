@@ -38,7 +38,7 @@ public:
     // Executes one warp-synchronous instruction across every active lane.
     [[nodiscard]] u64 execute(const Instruction& instruction);
     [[nodiscard]] u64 execute(const Instruction& instruction, memory::Memory* memory,
-                              u64& memory_transactions);
+                              u64& memory_operations, u64& memory_transactions);
 
 private:
     std::array<Lane, SIZE> lanes_{};
