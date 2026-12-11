@@ -193,6 +193,7 @@ void OoOCore::dispatch() {
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
         reorder.store = instruction.opcode == OoOpcode::Store;
+        reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::BranchEqual ||
             instruction.opcode == OoOpcode::BranchNotEqual || instruction.opcode == OoOpcode::Jump;
@@ -225,6 +226,7 @@ void OoOCore::dispatch() {
                 if (!memory_) throw Error(ErrorCode::InvalidConfiguration, "OoO memory instruction has no memory");
                 load_store_queue_.push_back({reorder.sequence, instruction.opcode == OoOpcode::Store,
                     false, 0, instruction.memory_width, 0, instruction.unsigned_load});
+                if (instruction.opcode == OoOpcode::Store) ++stats_.store_queue_entries;
             }
             if (instruction.rd != 0) {
                 reorder.architectural_destination = instruction.rd;
@@ -321,25 +323,26 @@ void OoOCore::issue() {
 bool OoOCore::memory_issue_allowed(const ReservationEntry& operation) const {
     const auto current = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
         [&](const LoadStoreEntry& entry) { return entry.sequence == operation.rob_index; });
-    if (current == load_store_queue_.end()) return operation.opcode == OoOpcode::Fence;
     if (operation.opcode == OoOpcode::Fence) {
-        return std::none_of(load_store_queue_.begin(), current, [](const LoadStoreEntry&) { return true; });
+        return std::none_of(load_store_queue_.begin(), load_store_queue_.end(),
+            [&](const LoadStoreEntry& entry) { return entry.sequence < operation.rob_index; });
     }
+    if (current == load_store_queue_.end()) return false;
     for (auto it = load_store_queue_.begin(); it != current; ++it) {
         if (!it->store) continue;
         if (!it->address_ready) return false;
-
+        const address_t load_begin = static_cast<address_t>(operation.value1 +
+            static_cast<u64>(operation.immediate));
+        const address_t load_end = load_begin + current->width;
+        const address_t store_end = it->address + it->width;
+        const bool overlaps = load_begin < store_end && it->address < load_end;
+        if (overlaps && (load_begin != it->address || current->width != it->width))
+            return false;
     }
-    // A younger memory operation cannot pass an older fence.
     const auto rob_current = std::find_if(rob_.begin(), rob_.end(),
         [&](const ReorderEntry& entry) { return entry.sequence == operation.rob_index; });
     if (rob_current != rob_.end() && std::any_of(rob_.begin(), rob_current,
-        [](const ReorderEntry& entry) { return entry.complete == false && entry.memory_width == 0 &&
-            entry.sequence != 0; })) {
-        // Fence ordering is checked below by looking at its still-live station.
-        for (const auto& station : stations_)
-            if (station.opcode == OoOpcode::Fence && station.rob_index < operation.rob_index) return false;
-    }
+        [](const ReorderEntry& entry) { return entry.fence; })) return false;
     return true;
 }
 
@@ -519,6 +522,8 @@ void OoOCore::recover_branch() {
         ++stats_.squashed_instructions;
     }
     rob_.erase(first_younger, rob_.end());
+    load_store_queue_.erase(std::remove_if(load_store_queue_.begin(), load_store_queue_.end(),
+        [&](const LoadStoreEntry& entry) { return entry.sequence > recovery_sequence_; }), load_store_queue_.end());
     stations_.erase(std::remove_if(stations_.begin(), stations_.end(), [&](const ReservationEntry& station) {
         return station.rob_index > recovery_sequence_;
     }), stations_.end());

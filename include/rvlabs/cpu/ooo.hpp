@@ -87,6 +87,7 @@ private:
         bool halt = false;
         bool branch = false;
         bool store = false;
+        bool fence = false;
         address_t memory_address = 0;
         u64 store_value = 0;
         u8 memory_width = 0;

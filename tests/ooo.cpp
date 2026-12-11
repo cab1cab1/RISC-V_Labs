@@ -141,6 +141,40 @@ int main() {
     signed_div.run(100);
     CHECK(signed_div.read_register(3) == static_cast<rvlabs::u64>(-5));
 
+    // OoO load/store queue: stores become visible only at retirement, and
+    // a younger same-address load may forward from the youngest older store.
+    rvlabs::memory::Memory lsq_memory(1024);
+    std::vector<OoInstruction> lsq_program{
+        {OoOpcode::AddImmediate, 1, 0, 0, 256},
+        {OoOpcode::AddImmediate, 2, 0, 0, 42},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Load, 3, 1, 0, 0, 4, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    };
+    OoOCore lsq_core(std::move(lsq_program), lsq_memory);
+    lsq_core.run(200);
+    CHECK(lsq_core.halted());
+    CHECK(lsq_core.read_register(3) == 42);
+    CHECK(lsq_memory.read32(256) == 42);
+    CHECK(lsq_core.statistics().load_forwardings == 1);
+    CHECK(lsq_core.statistics().memory_operations_retired == 2);
+    CHECK(lsq_core.statistics().store_queue_entries == 1);
+
+    // A fence cannot issue until older memory operations have retired.
+    rvlabs::memory::Memory fence_memory(1024);
+    std::vector<OoInstruction> fence_program{
+        {OoOpcode::AddImmediate, 1, 0, 0, 128},
+        {OoOpcode::AddImmediate, 2, 0, 0, 77},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Fence, 0, 0, 0, 0},
+        {OoOpcode::Load, 3, 1, 0, 0, 4, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    };
+    OoOCore fence_core(std::move(fence_program), fence_memory);
+    fence_core.run(200);
+    CHECK(fence_core.read_register(3) == 77);
+    CHECK(fence_core.statistics().memory_operations_retired == 2);
+
     bool rejected_configuration = false;
     try {
         OoOCore invalid({}, OoOConfig{32});
