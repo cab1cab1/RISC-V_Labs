@@ -1055,27 +1055,49 @@ void OoOCore::complete(const Executing& item) {
     ++stats_.completed;
     if (entry->branch && result != 0 &&
         (!recovery_pending_ || entry->sequence < recovery_sequence_)) {
-        std::size_t target_index = 0;
+        u64 target_bytes = 0;
+        std::optional<std::size_t> target_index;
         if (item.operation.opcode == OoOpcode::JumpRegister ||
             item.operation.opcode == OoOpcode::JumpRegisterAndLink) {
-            const u64 target_bytes = (item.operation.value1 +
+            target_bytes = (item.operation.value1 +
                 static_cast<u64>(item.operation.immediate)) & ~u64{1};
-            if ((target_bytes & 3U) != 0 || target_bytes / 4U >= program_.size()) {
+            target_index = instruction_index(target_bytes);
+        } else if (item.operation.target_is_byte_address) {
+            if (item.operation.immediate < 0) {
                 entry->fault = true;
-                entry->fault_cause = (target_bytes & 3U) != 0
-                    ? OoOTrapCause::InstructionAddressMisaligned
-                    : OoOTrapCause::InstructionAccessFault;
+                entry->fault_cause = OoOTrapCause::InstructionAccessFault;
+                entry->fault_value = 0;
+                return;
+            }
+            target_bytes = static_cast<u64>(item.operation.immediate);
+            if ((target_bytes & 1U) != 0) {
+                entry->fault = true;
+                entry->fault_cause = OoOTrapCause::InstructionAddressMisaligned;
                 entry->fault_value = target_bytes;
                 return;
             }
-            target_index = static_cast<std::size_t>(target_bytes / 4U);
+            target_index = instruction_index(target_bytes);
         } else {
+            if (item.operation.immediate < 0 ||
+                static_cast<u64>(item.operation.immediate) >= program_.size()) {
+                entry->fault = true;
+                entry->fault_cause = OoOTrapCause::InstructionAccessFault;
+                entry->fault_value = static_cast<u64>(item.operation.immediate);
+                return;
+            }
             target_index = static_cast<std::size_t>(item.operation.immediate);
+            target_bytes = instruction_pc(*target_index);
         }
-        entry->next_pc = static_cast<u64>(target_index) * 4U;
+        if (!target_index) {
+            entry->fault = true;
+            entry->fault_cause = OoOTrapCause::InstructionAccessFault;
+            entry->fault_value = target_bytes;
+            return;
+        }
+        entry->next_pc = target_bytes;
         recovery_pending_ = true;
         recovery_sequence_ = entry->sequence;
-        recovery_target_ = target_index;
+        recovery_target_ = *target_index;
     }
 
     // A completed younger operation while an older one remains incomplete is
