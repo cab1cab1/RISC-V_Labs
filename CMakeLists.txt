@@ -69,6 +69,17 @@ if(RVLABS_BUILD_BENCHMARKS)
 endif()
 
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+configure_package_config_file(
+    "${PROJECT_SOURCE_DIR}/cmake/RISCVLabsConfig.cmake.in"
+    "${PROJECT_BINARY_DIR}/RISCVLabsConfig.cmake"
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/RISCVLabs")
+write_basic_package_version_file(
+    "${PROJECT_BINARY_DIR}/RISCVLabsConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
+
 install(TARGETS rvlabs RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS rvlabs_core
     EXPORT RISCVLabsTargets
@@ -77,6 +88,10 @@ install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT RISCVLabsTargets
     FILE RISCVLabsTargets.cmake
     NAMESPACE RISCVLabs::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/RISCVLabs)
+install(FILES
+    "${PROJECT_BINARY_DIR}/RISCVLabsConfig.cmake"
+    "${PROJECT_BINARY_DIR}/RISCVLabsConfigVersion.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/RISCVLabs)
 install(FILES README.md LICENSE DESTINATION .)
 
