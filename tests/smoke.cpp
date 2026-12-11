@@ -171,6 +171,7 @@ int main() {
     // Machine CSR state, trap entry/return, and vectored interrupt addresses.
     cpu::CSRFile csrs;
     CHECK((csrs.read(cpu::CSRFile::MISA) & (u64{1} << 12U)) != 0); // M extension advertised.
+    CHECK((csrs.read(cpu::CSRFile::MISA) & (u64{1} << 2U)) != 0); // C extension advertised.
     csrs.write(cpu::CSRFile::MTVEC, 0x100);
     csrs.write(cpu::CSRFile::MSTATUS, u64{1} << 3U);
     const address_t trap_handler = csrs.enter_trap(
@@ -184,7 +185,7 @@ int main() {
     CHECK(csrs.return_from_trap() == 0x24);
     CHECK((csrs.read(cpu::CSRFile::MSTATUS) & (u64{1} << 3U)) != 0);
     csrs.write(cpu::CSRFile::MEPC, 0x27);
-    CHECK(csrs.read(cpu::CSRFile::MEPC) == 0x24);
+    CHECK(csrs.read(cpu::CSRFile::MEPC) == 0x26);
     csrs.write(cpu::CSRFile::MTVEC, 0x201);
     CHECK(csrs.enter_interrupt(7, 0x40) == 0x21C);
     CHECK((csrs.read(cpu::CSRFile::MCAUSE) >> 63U) == 1);
@@ -384,22 +385,14 @@ int main() {
         static_cast<u64>(cpu::TrapCause::LoadAddressMisaligned));
     CHECK(misaligned_load_pipeline.csrs().last_trap().value == 1);
 
-    // Misaligned JAL targets trap at the branch instruction, not at speculative fetch.
+    // With C enabled, a JAL may legally target a halfword-aligned address.
     memory::Memory pipeline_misaligned_jump_memory(128);
     pipeline_misaligned_jump_memory.write32(0, encode_j(2, 0));
-    pipeline_misaligned_jump_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
-    pipeline_misaligned_jump_memory.write32(36, encode_i(4, 5, 0, 5));
-    pipeline_misaligned_jump_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
-    pipeline_misaligned_jump_memory.write32(44, 0x30200073U);
-    pipeline_misaligned_jump_memory.write32(4, 0x00100073U);
+    pipeline_misaligned_jump_memory.write16(2, 0x9002U); // C.EBREAK at PC=2
     cpu::PipelineCPU misaligned_jump_pipeline(pipeline_misaligned_jump_memory);
-    misaligned_jump_pipeline.csrs().write(cpu::CSRFile::MTVEC, 32);
     misaligned_jump_pipeline.run(100);
     CHECK(misaligned_jump_pipeline.halted() && misaligned_jump_pipeline.drained());
-    CHECK(misaligned_jump_pipeline.csrs().last_trap().cause ==
-        static_cast<u64>(cpu::TrapCause::InstructionAddressMisaligned));
-    CHECK(misaligned_jump_pipeline.csrs().last_trap().pc == 0);
-    CHECK(misaligned_jump_pipeline.csrs().last_trap().value == 2);
+    CHECK(!misaligned_jump_pipeline.csrs().last_trap().valid);
 
     // A taken direct jump to unmapped memory becomes an instruction access trap.
     memory::Memory pipeline_fetch_fault_memory(16);
