@@ -775,6 +775,36 @@ int main() {
         saw_cache_stall = saw_cache_stall || event.event == "cache_stall";
     CHECK(saw_cache_stall);
 
+    // The same warp memory path can traverse private L1 and shared L2 levels.
+    memory::Memory gpu_hierarchy_backing(512);
+    gpu_hierarchy_backing.write32(128, 0x55667788U);
+    memory::CacheConfig gpu_l1_config;
+    gpu_l1_config.capacity_bytes = 64;
+    gpu_l1_config.line_size = 16;
+    gpu_l1_config.associativity = 1;
+    gpu_l1_config.hit_latency = 1;
+    gpu_l1_config.miss_latency = 2;
+    memory::CacheConfig gpu_l2_config;
+    gpu_l2_config.capacity_bytes = 128;
+    gpu_l2_config.line_size = 32;
+    gpu_l2_config.associativity = 1;
+    gpu_l2_config.hit_latency = 3;
+    gpu_l2_config.miss_latency = 5;
+    memory::CacheHierarchy gpu_hierarchy(gpu_hierarchy_backing, 1,
+        gpu_l1_config, gpu_l2_config, 20);
+    gpu::GPU hierarchy_gpu(1);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        hierarchy_gpu.warp(0).lane(lane).write_address_register(1, 128);
+    hierarchy_gpu.run({{gpu::Opcode::Load32, 2, 1, 0, 0},
+                       {gpu::Opcode::Halt, 0, 0, 0, 0}}, gpu_hierarchy, 0, 40);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        CHECK(hierarchy_gpu.warp(0).lane(lane).read_register(2) == 0x55667788U);
+    CHECK(hierarchy_gpu.statistics().cache_l1_misses == 1);
+    CHECK(hierarchy_gpu.statistics().cache_l1_hits == 31);
+    CHECK(hierarchy_gpu.statistics().cache_l2_misses == 1);
+    CHECK(hierarchy_gpu.statistics().cache_memory_reads == 1);
+    CHECK(hierarchy_gpu.statistics().cache_stall_cycles == 26);
+
     // Strided accesses mapping distinct words to one of 32 banks conflict.
     memory::Memory bank_memory(4096);
     gpu::GPU bank_gpu(1);
