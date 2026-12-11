@@ -45,15 +45,21 @@ struct OoInstruction {
     u8 memory_width = 0;
     bool unsigned_load = false;
     u64 link_value = 0;
+    bool csr_immediate = false;
+    u32 raw = 0;
 };
 
 enum class OoOTrapCause : u64 {
     InstructionAddressMisaligned = 0,
     InstructionAccessFault = 1,
+    IllegalInstruction = 2,
+    Breakpoint = 3,
     LoadAddressMisaligned = 4,
     LoadAccessFault = 5,
     StoreAddressMisaligned = 6,
-    StoreAccessFault = 7
+    StoreAccessFault = 7,
+    EnvironmentCallFromUser = 8,
+    EnvironmentCallFromMachine = 11
 };
 
 struct OoOTrap {
@@ -110,7 +116,10 @@ public:
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] u64 read_register(u8 index) const;
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
-    [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }\n    [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }\n    [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }\n    [[nodiscard]] u64 pc() const noexcept { return static_cast<u64>(pc_) * 4U; }
+    [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
+    [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
+    [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
+    [[nodiscard]] u64 pc() const noexcept { return static_cast<u64>(pc_) * 4U; }
     [[nodiscard]] std::size_t reorder_buffer_size() const noexcept { return rob_.size(); }
     [[nodiscard]] std::size_t reservation_station_size() const noexcept { return stations_.size(); }
 
@@ -132,6 +141,8 @@ private:
         bool fence = false;
         bool atomic = false;
         u8 atomic_operation = 0;
+        OoOpcode opcode = OoOpcode::Halt;
+        u64 csr_source = 0;
         bool fault = false;
         OoOTrapCause fault_cause = OoOTrapCause::InstructionAccessFault;
         u64 fault_value = 0;
@@ -190,7 +201,8 @@ private:
     std::size_t recovery_sequence_ = 0;
     std::size_t recovery_target_ = 0;
     Statistics stats_{};
-    OoOTrap trap_{};\n    CSRFile csrs_{};
+    OoOTrap trap_{};
+    CSRFile csrs_{};\n    CSRFile csrs_{};
 
     [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
     [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
@@ -202,7 +214,9 @@ private:
     [[nodiscard]] u64 execute_load(const ReservationEntry& operation);
     void commit_store(const ReorderEntry& entry);
     [[nodiscard]] u64 execute_atomic(const ReorderEntry& entry);
-    void retire();\n    void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);\n    void flush_speculation();
+    void retire();
+    void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);
+    void flush_speculation();\n    void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);\n    void flush_speculation();
     void reclaim_physical_registers();
     void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
