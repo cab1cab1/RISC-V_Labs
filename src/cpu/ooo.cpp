@@ -897,7 +897,7 @@ void OoOCore::commit_store(const ReorderEntry& entry) {
     }
 }
 
-u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
+u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_flags) {
     const auto sign_extend_word = [](u32 value) -> u64 {
         return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
     };
@@ -1023,13 +1023,17 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectNegateS:
     case OoOpcode::FpSignInjectXorS: case OoOpcode::FpEqualS:
     case OoOpcode::FpLessS: case OoOpcode::FpLessEqualS:
-        return FPU::execute(fp_operation(), lhs, rhs, FpFormat::Binary32);
+        const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary32);
+        if (fp_flags != nullptr) *fp_flags = result.flags;
+        return result.value;
     case OoOpcode::FpAddD: case OoOpcode::FpSubD: case OoOpcode::FpMulD:
     case OoOpcode::FpDivD: case OoOpcode::FpMinD: case OoOpcode::FpMaxD:
     case OoOpcode::FpSignInjectD: case OoOpcode::FpSignInjectNegateD:
     case OoOpcode::FpSignInjectXorD: case OoOpcode::FpEqualD:
     case OoOpcode::FpLessD: case OoOpcode::FpLessEqualD:
-        return FPU::execute(fp_operation(), lhs, rhs, FpFormat::Binary64);
+        const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary64);
+        if (fp_flags != nullptr) *fp_flags = result.flags;
+        return result.value;
     case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence:
     case OoOpcode::Atomic: case OoOpcode::CsrReadWrite: case OoOpcode::CsrReadSet:
     case OoOpcode::CsrReadClear: case OoOpcode::CsrReadWriteImmediate:
@@ -1058,6 +1062,7 @@ void OoOCore::complete(const Executing& item) {
     });
     if (entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO completion lost its ROB entry");
     entry->result = result;
+    entry->fp_flags = fp_flags;
     entry->complete = true;
     ++stats_.completed;
     if (entry->branch && result != 0 &&
@@ -1301,6 +1306,8 @@ void OoOCore::retire() {
             }
         }
         rob_.pop_front();
+        if (entry.fp_flags != 0)
+            csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | entry.fp_flags);
         if (entry.memory_width != 0) {
             load_store_queue_.erase(std::remove_if(load_store_queue_.begin(), load_store_queue_.end(),
                 [&](const LoadStoreEntry& item) { return item.sequence == entry.sequence; }), load_store_queue_.end());
