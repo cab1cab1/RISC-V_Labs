@@ -388,6 +388,35 @@ void OoOCore::issue() {
                 [](const ReorderEntry& entry) { return entry.branch && !entry.complete; });
             if (older_branch_unresolved) { ++it; continue; }
         }
+        if (it->opcode == OoOpcode::Atomic) {
+            auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (rob_entry == rob_.end())
+                throw Error(ErrorCode::SimulationError, "OoO atomic lost its ROB entry");
+            // Atomics are serialized at the ROB head. The memory side effect is
+            // deferred until retirement, so a squashed path cannot modify memory.
+            if (rob_entry != rob_.begin()) { ++it; continue; }
+            if (!coherent_)
+                throw Error(ErrorCode::InvalidConfiguration,
+                    "OoO RV64A instructions require a coherent-memory attachment");
+            const address_t address = static_cast<address_t>(it->value1);
+            const u8 width = rob_entry->memory_width;
+            if ((address & static_cast<address_t>(width - 1U)) != 0) {
+                rob_entry->fault = true;
+                rob_entry->fault_cause = rob_entry->atomic_operation == 0b00010
+                    ? OoOTrapCause::LoadAddressMisaligned
+                    : OoOTrapCause::StoreAddressMisaligned;
+                rob_entry->fault_value = address;
+            }
+            rob_entry->memory_address = address;
+            rob_entry->store_value = it->value2;
+            rob_entry->complete = true;
+            ++stats_.completed;
+            it = stations_.erase(it);
+            ++issued;
+            ++stats_.issued;
+            continue;
+        }
         if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store) {
             const auto queue = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
                 [&](const LoadStoreEntry& entry) { return entry.sequence == it->rob_index; });
@@ -473,10 +502,20 @@ bool OoOCore::memory_issue_allowed(const ReservationEntry& operation) const {
     const auto current = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
         [&](const LoadStoreEntry& entry) { return entry.sequence == operation.rob_index; });
     if (operation.opcode == OoOpcode::Fence) {
-        return std::none_of(load_store_queue_.begin(), load_store_queue_.end(),
+        const bool older_memory = std::any_of(load_store_queue_.begin(), load_store_queue_.end(),
             [&](const LoadStoreEntry& entry) { return entry.sequence < operation.rob_index; });
+        const auto current_rob = std::find_if(rob_.begin(), rob_.end(),
+            [&](const ReorderEntry& entry) { return entry.sequence == operation.rob_index; });
+        const bool older_atomic = current_rob != rob_.end() &&
+            std::any_of(rob_.begin(), current_rob,
+                [](const ReorderEntry& entry) { return entry.atomic; });
+        return !older_memory && !older_atomic;
     }
     if (current == load_store_queue_.end()) return false;
+    const auto rob_current = std::find_if(rob_.begin(), rob_.end(),
+        [&](const ReorderEntry& entry) { return entry.sequence == operation.rob_index; });
+    if (rob_current != rob_.end() && std::any_of(rob_.begin(), rob_current,
+        [](const ReorderEntry& entry) { return entry.atomic; })) return false;
     for (auto it = load_store_queue_.begin(); it != current; ++it) {
         if (!it->store) continue;
         if (!it->address_ready) return false;
@@ -485,10 +524,8 @@ bool OoOCore::memory_issue_allowed(const ReservationEntry& operation) const {
         // would unnecessarily serialize partial-overlap accesses and can
         // prevent the LSQ from modeling common store-to-load forwarding.
     }
-    const auto rob_current = std::find_if(rob_.begin(), rob_.end(),
-        [&](const ReorderEntry& entry) { return entry.sequence == operation.rob_index; });
     if (rob_current != rob_.end() && std::any_of(rob_.begin(), rob_current,
-        [](const ReorderEntry& entry) { return entry.fence; })) return false;
+        [](const ReorderEntry& entry) { return entry.fence || entry.atomic; })) return false;
     return true;
 }
 
@@ -532,6 +569,38 @@ u64 OoOCore::execute_load(const ReservationEntry& operation) {
         if (current->width == 4) return static_cast<u64>(static_cast<i64>(static_cast<std::int32_t>(raw)));
     }
     return raw;
+}
+
+u64 OoOCore::execute_atomic(const ReorderEntry& entry) {
+    if (!coherent_)
+        throw Error(ErrorCode::InvalidConfiguration,
+            "OoO RV64A instructions require a coherent-memory attachment");
+    const std::size_t width = entry.memory_width;
+    switch (entry.atomic_operation) {
+    case 0b00010: // LR.W / LR.D
+        return coherent_->load_reserved(core_id_, entry.memory_address, width);
+    case 0b00011: // SC.W / SC.D
+        return coherent_->store_conditional(core_id_, entry.memory_address,
+            entry.store_value, width);
+    default: {
+        using Atomic = memory::CoherentMemory::AtomicOp;
+        Atomic operation{};
+        switch (entry.atomic_operation) {
+        case 0b00000: operation = Atomic::Add; break;
+        case 0b00001: operation = Atomic::Swap; break;
+        case 0b00100: operation = Atomic::Xor; break;
+        case 0b01000: operation = Atomic::Or; break;
+        case 0b01100: operation = Atomic::And; break;
+        case 0b10000: operation = Atomic::Min; break;
+        case 0b10100: operation = Atomic::Max; break;
+        case 0b11000: operation = Atomic::MinUnsigned; break;
+        case 0b11100: operation = Atomic::MaxUnsigned; break;
+        default: throw Error(ErrorCode::InvalidInstruction, "Unsupported OoO AMO operation");
+        }
+        return coherent_->atomic_rmw(core_id_, entry.memory_address,
+            entry.store_value, width, operation);
+    }
+    }
 }
 
 void OoOCore::commit_store(const ReorderEntry& entry) {
@@ -743,6 +812,39 @@ void OoOCore::retire() {
             recovery_pending_ = false;
             halt_dispatched_ = true;
             return;
+        }
+        if (entry.atomic) {
+            try {
+                const u64 value = execute_atomic(entry);
+                if (entry.new_physical != no_register) {
+                    physical_[entry.new_physical].value = value;
+                    physical_[entry.new_physical].ready = true;
+                    for (auto& waiting : stations_) {
+                        if (waiting.source1 == entry.new_physical) {
+                            waiting.value1 = value;
+                            waiting.source1_ready = true;
+                        }
+                        if (waiting.source2 == entry.new_physical) {
+                            waiting.value2 = value;
+                            waiting.source2_ready = true;
+                        }
+                    }
+                }
+            } catch (const Error& error) {
+                if (error.code() != ErrorCode::OutOfBounds) throw;
+                const bool load = entry.atomic_operation == 0b00010;
+                trap_ = {true, entry.pc,
+                    load ? OoOTrapCause::LoadAccessFault : OoOTrapCause::StoreAccessFault,
+                    entry.memory_address};
+                halted_ = true;
+                rob_.clear();
+                stations_.clear();
+                executing_.clear();
+                load_store_queue_.clear();
+                recovery_pending_ = false;
+                halt_dispatched_ = true;
+                return;
+            }
         }
         if (entry.store) {
             try {
