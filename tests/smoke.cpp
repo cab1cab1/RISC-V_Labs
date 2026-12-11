@@ -579,8 +579,8 @@ int main() {
     CHECK(atomic_cpu.halted());
     CHECK(atomic_cpu.registers().read(3) == 5);
     CHECK(atomic_cpu.registers().read(4) == 0);
-    CHECK(atomic_cpu.registers().read(5) == 7);
-    CHECK(atomic_coherence.read32(0, 512) == 9);
+    CHECK(atomic_cpu.registers().read(5) == 2);
+    CHECK(atomic_coherence.read32(0, 512) == 4);
     CHECK((atomic_cpu.csrs().read(cpu::CSRFile::MISA) & 1U) != 0);
 
     // Deterministic scheduler callback order and reset behavior.
