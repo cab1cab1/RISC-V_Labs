@@ -47,6 +47,7 @@ public:
     void reset() noexcept;
     [[nodiscard]] const CacheConfig& config() const noexcept { return config_; }
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
+    void validate(address_t address, std::size_t width) const;
 
     [[nodiscard]] CacheRead<u8> read8(address_t address);
     [[nodiscard]] CacheRead<u16> read16(address_t address);

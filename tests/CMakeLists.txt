@@ -33,3 +33,7 @@ add_test(NAME rvlabs_rv64c COMMAND rvlabs_rv64c_test)
 add_executable(rvlabs_rv64c_pipeline_test rv64c_pipeline.cpp)
 target_link_libraries(rvlabs_rv64c_pipeline_test PRIVATE RISCVLabs::Core)
 add_test(NAME rvlabs_rv64c_pipeline COMMAND rvlabs_rv64c_pipeline_test)
+
+add_executable(rvlabs_multicore_pipeline_test multicore_pipeline.cpp)
+target_link_libraries(rvlabs_multicore_pipeline_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_multicore_pipeline COMMAND rvlabs_multicore_pipeline_test)

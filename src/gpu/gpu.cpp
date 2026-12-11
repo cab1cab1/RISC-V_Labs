@@ -83,7 +83,8 @@ void Warp::retire_lanes(const ActiveMask& mask) noexcept {
 }
 
 bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
-                StepStatistics& statistics, std::size_t bank_count, std::size_t bank_ports) {
+                StepStatistics& statistics, std::size_t bank_count, std::size_t bank_ports,
+                memory::Cache* cache) {
     statistics = {};
     if (complete()) return false;
 
@@ -172,7 +173,8 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
     const ActiveMask executing_mask = active_mask_;
     statistics.active_lane_operations = execute(
         instruction, memory, statistics.memory_operations,
-        statistics.memory_transactions, statistics.memory_bank_conflicts, bank_count, bank_ports);
+        statistics.memory_transactions, statistics.memory_bank_conflicts, bank_count, bank_ports,
+        cache, &statistics.memory_latency);
     ++program_counter_;
     if (instruction.opcode == Opcode::Halt) {
         retire_lanes(executing_mask);
@@ -199,7 +201,8 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
 
 u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
                   u64& memory_operations, u64& memory_transactions,
-                  u64& memory_bank_conflicts, std::size_t bank_count, std::size_t bank_ports) {
+                  u64& memory_bank_conflicts, std::size_t bank_count, std::size_t bank_ports,
+                  memory::Cache* cache, cycle_t* memory_latency) {
     const auto valid_register = [](u8 index) { return index < Lane::REGISTER_COUNT; };
     switch (instruction.opcode) {
     case Opcode::MoveImmediate:
@@ -222,14 +225,14 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
     case Opcode::Load32:
         if (!valid_register(instruction.rd) || !valid_register(instruction.rs1))
             throw DecodeError("Invalid register in GPU load instruction");
-        if (memory == nullptr)
-            throw Error(ErrorCode::IllegalOperation, "GPU load requires shared memory");
+        if (memory == nullptr && cache == nullptr)
+            throw Error(ErrorCode::IllegalOperation, "GPU load requires memory or a cache");
         break;
     case Opcode::Store32:
         if (!valid_register(instruction.rs1) || !valid_register(instruction.rs2))
             throw DecodeError("Invalid register in GPU store instruction");
-        if (memory == nullptr)
-            throw Error(ErrorCode::IllegalOperation, "GPU store requires shared memory");
+        if (memory == nullptr && cache == nullptr)
+            throw Error(ErrorCode::IllegalOperation, "GPU store requires memory or a cache");
         break;
     case Opcode::BranchIfZero: case Opcode::BranchIfNonZero: case Opcode::Jump:
         throw DecodeError("GPU control flow must execute through the warp scheduler");
@@ -248,7 +251,8 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             const address_t address = lanes_[index].read_address_register(instruction.rs1) +
                 static_cast<address_t>(instruction.immediate);
             // Preflight every active lane before mutating memory or registers.
-            (void)memory->read32(address);
+            if (cache != nullptr) cache->validate(address, 4);
+            else (void)memory->read32(address);
             addresses[index] = address;
             sectors.insert(address / 128U);
             bank_words[static_cast<std::size_t>((address / 4U) % bank_count)].insert(address / 4U);
@@ -307,11 +311,24 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             break;
         case Opcode::SetLessThanUnsigned: result = lhs < rhs ? 1U : 0U; break;
         case Opcode::Load32:
-            result = memory->read32(addresses[index]);
+            if (cache != nullptr) {
+                const auto cached = cache->read32(addresses[index]);
+                result = cached.value;
+                if (memory_latency != nullptr)
+                    *memory_latency = std::max(*memory_latency, cached.latency);
+            } else {
+                result = memory->read32(addresses[index]);
+            }
             ++memory_operations;
             break;
         case Opcode::Store32:
-            memory->write32(addresses[index], rhs);
+            if (cache != nullptr) {
+                const cycle_t latency = cache->write32(addresses[index], rhs);
+                if (memory_latency != nullptr)
+                    *memory_latency = std::max(*memory_latency, latency);
+            } else {
+                memory->write32(addresses[index], rhs);
+            }
             writes_result = false;
             ++memory_operations;
             break;
@@ -354,19 +371,27 @@ void GPU::set_warp_issue_width(std::size_t width) {
 void GPU::tick() { ++cycles_; }
 
 void GPU::run(const std::vector<Instruction>& program, cycle_t max_cycles) {
-    run_impl(program, nullptr, max_cycles);
+    run_impl(program, nullptr, nullptr, max_cycles);
 }
 
 void GPU::run(const std::vector<Instruction>& program, memory::Memory& memory,
               cycle_t max_cycles) {
-    run_impl(program, &memory, max_cycles);
+    run_impl(program, &memory, nullptr, max_cycles);
+}
+
+void GPU::run(const std::vector<Instruction>& program, memory::Cache& cache,
+              cycle_t max_cycles) {
+    run_impl(program, nullptr, &cache, max_cycles);
 }
 
 void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memory,
-                   cycle_t max_cycles) {
+                   memory::Cache* cache, cycle_t max_cycles) {
     cycles_ = 0;
     stats_ = {};
     warp_stall_cycles_.assign(warps_.size(), 0);
+    next_warp_ = 0;
+    const memory::Cache::Statistics cache_before = cache != nullptr
+        ? cache->statistics() : memory::Cache::Statistics{};
     for (auto& current_warp : warps_) current_warp.begin_program();
 
     while (!warps_.empty() && !std::all_of(warps_.begin(), warps_.end(),
@@ -389,7 +414,8 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             }
             const u32 instruction_pc = current_warp.program_counter();
             Warp::StepStatistics step_stats{};
-            const bool issued = current_warp.step(program, memory, step_stats, shared_memory_banks_, shared_memory_bank_ports_);
+            const bool issued = current_warp.step(program, memory, step_stats,
+                shared_memory_banks_, shared_memory_bank_ports_, cache);
             if (!issued) continue;
             issued_this_cycle = true;
             ++issued_warps;
@@ -412,17 +438,36 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
                 }
             }
 
+            cycle_t bank_stall = 0;
             if (step_stats.memory_bank_conflicts != 0 && bank_conflict_penalty_ != 0) {
                 const cycle_t conflicts = step_stats.memory_bank_conflicts;
                 if (bank_conflict_penalty_ > std::numeric_limits<cycle_t>::max() / conflicts)
                     throw Error(ErrorCode::InvalidConfiguration,
                         "GPU bank-conflict penalty overflows the cycle counter");
-                warp_stall_cycles_[warp_index] = conflicts * bank_conflict_penalty_;
-                stats_.bank_conflict_stall_cycles += conflicts * bank_conflict_penalty_;
+                bank_stall = conflicts * bank_conflict_penalty_;
+                stats_.bank_conflict_stall_cycles += bank_stall;
+            }
+            const cycle_t cache_stall = step_stats.memory_latency > 1
+                ? step_stats.memory_latency - 1U : 0U;
+            if (cache_stall > std::numeric_limits<cycle_t>::max() - bank_stall)
+                throw Error(ErrorCode::InvalidConfiguration, "GPU combined memory stall overflows the cycle counter");
+            warp_stall_cycles_[warp_index] = cache_stall + bank_stall;
+            stats_.cache_stall_cycles += cache_stall;
+            if (cache_stall != 0 && trace_ != nullptr) {
+                trace_->record({cycles_ + 1U, "gpu", "cache_stall",
+                    std::numeric_limits<u32>::max(), static_cast<u32>(warp_index),
+                    instruction_pc, 0, cache_stall});
             }
         }
         if (issued_this_cycle) ++stats_.instructions;
         tick();
+    }
+    if (cache != nullptr) {
+        const auto& after = cache->statistics();
+        stats_.cache_reads = after.reads - cache_before.reads;
+        stats_.cache_writes = after.writes - cache_before.writes;
+        stats_.cache_hits = after.hits - cache_before.hits;
+        stats_.cache_misses = after.misses - cache_before.misses;
     }
 }
 

@@ -32,6 +32,17 @@ PipelineCPU::PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coheren
     reset();
 }
 
+void PipelineCPU::set_entry_point(address_t pc) {
+    if (stats_.cycles != 0 || if_id_.valid || id_ex_.valid || ex_mem_.valid ||
+        mem_wb_.valid || pending_mem_wb_.valid)
+        throw Error(ErrorCode::IllegalOperation, "Pipeline entry point must be set before execution");
+    if ((pc & 1U) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Pipeline entry point must be halfword aligned");
+    fetch_pc_ = pc;
+    halted_ = false;
+    stop_fetch_ = false;
+}
+
 void PipelineCPU::reset() {
     registers_.reset();
     fp_registers_.fill(0);
