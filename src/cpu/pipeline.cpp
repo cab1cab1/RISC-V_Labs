@@ -180,7 +180,7 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
-    case Opcode::Fsw: case Opcode::Fsd: return true;
+        return true;
     default: return false;
     }
 }
