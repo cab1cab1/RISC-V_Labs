@@ -52,6 +52,9 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
+    case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+    case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+    case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
@@ -301,6 +304,9 @@ void PipelineCPU::tick() {
         case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
         case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
         case Opcode::Or: case Opcode::And:
+        case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+        case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+        case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
             result = ALU::execute(op, lhs, rhs_reg); break;
         case Opcode::Addiw: result = signed_word(static_cast<u32>(lhs + imm)); break;
         case Opcode::Slliw: result = signed_word(static_cast<u32>(lhs) << (imm & 31U)); break;
