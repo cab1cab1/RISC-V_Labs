@@ -68,15 +68,22 @@ and automatic interrupt delivery are not wired into the pipeline. The model
 does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
 point, compressed instructions, or vector extensions. RV64M is now implemented in both the interpreter and five-stage pipeline; RV64A atomics, RV64F/D, RV64C, and RVV remain future work.
 
-### Floating-point execution primitives
+### Floating-point execution
 
-A standalone FPU helper currently provides binary32/binary64 arithmetic, min/max,
-sign injection, comparisons, canonical NaNs, and RISC-V-style NaN boxing for
-single-precision values in 64-bit registers. It uses the host's default IEEE-754
-rounding behavior and does not yet implement dynamic rounding modes, accrued
-exception flags, conversions, floating-point register state, or RV64F/RV64D
-instruction decoding/retirement. It is a tested arithmetic foundation, not an
-implemented F/D ISA extension.
+The functional interpreter and five-stage pipeline each maintain a separate
+32-entry, 64-bit floating-point register file. The implemented RV64F/D subset
+includes FLW/FLD/FSW/FSD; binary32/binary64 add, subtract, multiply, divide,
+minimum/maximum, sign injection, and equality/ordering comparisons. Single-
+precision values use RISC-V NaN boxing. The pipeline interlocks dependent
+floating-point operations and stores until older FP results reach writeback.
+The FPU helper canonicalizes NaN results and implements signed-zero behavior
+for minimum/maximum.
+
+This is a deliberately partial F/D implementation. Only RNE is accepted for
+arithmetic; conversions, dynamic rounding modes, accrued `fflags`, fused
+operations, and the remaining F/D instruction families are not implemented.
+The MISA F/D extension bits are not advertised until architectural coverage is
+complete.
 
 ### Experimental out-of-order integer core
 
@@ -174,9 +181,10 @@ experimental foundations:
 4. RV64A LR/SC and the full AMO.W/AMO.D operation family are decoded and executed
    by the functional interpreter and in-order pipeline through coherent memory.
    The model serializes atomics, so aq/rl receive stronger ordering than requested.
-5. Standalone binary32/binary64 FPU arithmetic primitives exist, but architectural
-   floating-point registers, conversions, rounding modes, exception flags,
-   RV64F/D instruction integration, and RV64C decompression remain.
+5. RV64F/D register files, loads/stores, arithmetic, min/max, sign injection, and
+   comparisons are integrated into the functional interpreter and in-order pipeline.
+   Conversions, non-RNE rounding modes, accrued exception flags, and remaining F/D
+   instruction families are outstanding; RV64C decompression remains.
 6. A deterministic round-robin multicore functional executor runs interpreter
    cores against shared coherent memory. It is not a cycle-accurate multicore
    pipeline or a complete RVWMO concurrency simulator.
