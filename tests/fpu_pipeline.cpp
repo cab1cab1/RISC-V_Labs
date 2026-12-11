@@ -44,6 +44,7 @@ namespace {
 
 int main() {
     using namespace rvlabs;
+    using namespace rvlabs::cpu;
     memory::Memory memory(1024);
     memory.write32(256, std::bit_cast<u32>(1.5F));
     memory.write32(260, std::bit_cast<u32>(2.25F));
