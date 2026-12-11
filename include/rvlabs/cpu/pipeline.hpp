@@ -3,6 +3,7 @@
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/branch_predictor.hpp"
+#include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/memory/cache.hpp"
@@ -20,6 +21,7 @@ public:
         u64 data_stalls = 0;
         u64 control_flushes = 0;
         u64 memory_stall_cycles = 0;
+        u64 traps = 0;
     };
 
     explicit PipelineCPU(memory::Memory& memory);
@@ -35,6 +37,8 @@ public:
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
     [[nodiscard]] const BranchPredictor::Statistics& predictor_statistics() const noexcept { return predictor_.statistics(); }
+    [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
+    [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
 
 private:
     struct Latch {
@@ -63,6 +67,7 @@ private:
     Registers registers_{};
     Decoder decoder_{};
     BranchPredictor predictor_{};
+    CSRFile csrs_{};
     address_t fetch_pc_ = 0;
     bool halted_ = false;
     bool stop_fetch_ = false;
