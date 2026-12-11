@@ -553,6 +553,36 @@ int main() {
     for (address_t offset = 512; offset < 528; ++offset)
         CHECK(pipeline_memory.read8(offset) == reference_memory.read8(offset));
 
+    // End-to-end RV64A decode/execute through the functional CPU and coherent memory.
+    const auto encode_amo = [](u8 funct5, u8 rs2, u8 rs1, u8 funct3, u8 rd) {
+        return (static_cast<u32>(funct5) << 27U) |
+            (static_cast<u32>(rs2) << 20U) |
+            (static_cast<u32>(rs1) << 15U) |
+            (static_cast<u32>(funct3) << 12U) |
+            (static_cast<u32>(rd) << 7U) | 0x2FU;
+    };
+    memory::Memory atomic_cpu_memory(1024);
+    atomic_cpu_memory.write32(512, 5);
+    const std::array<u32, 6> atomic_program{
+        encode_i(512, 0, 0, 1),                    // data pointer
+        encode_i(2, 0, 0, 2),                      // operand
+        encode_amo(0b00010, 0, 1, 2, 3),            // LR.W x3, (x1)
+        encode_amo(0b00011, 2, 1, 2, 4),            // SC.W x4, x2, (x1)
+        encode_amo(0b00000, 2, 1, 2, 5),            // AMOADD.W x5, x2, (x1)
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < atomic_program.size(); ++i)
+        atomic_cpu_memory.write32(static_cast<address_t>(i * 4U), atomic_program[i]);
+    memory::CoherentMemory atomic_coherence(atomic_cpu_memory, 1);
+    cpu::CPU atomic_cpu(atomic_cpu_memory, atomic_coherence, 0);
+    atomic_cpu.run(16);
+    CHECK(atomic_cpu.halted());
+    CHECK(atomic_cpu.registers().read(3) == 5);
+    CHECK(atomic_cpu.registers().read(4) == 0);
+    CHECK(atomic_cpu.registers().read(5) == 7);
+    CHECK(atomic_coherence.read32(0, 512) == 9);
+    CHECK((atomic_cpu.csrs().read(cpu::CSRFile::MISA) & 1U) != 0);
+
     // Deterministic scheduler callback order and reset behavior.
     simulation::Scheduler scheduler;
     std::vector<cycle_t> seen;
