@@ -131,6 +131,39 @@ FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpForm
     return {value, flags};
 }
 
+u32 FPU::classify(u64 value, FpFormat format) noexcept {
+    bool sign = false;
+    u64 exponent = 0;
+    u64 fraction = 0;
+    u64 exponent_mask = 0;
+    u64 quiet_bit = 0;
+    if (format == FpFormat::Binary32) {
+        const u32 bits = unbox_single(value);
+        sign = (bits >> 31U) != 0;
+        exponent = (bits >> 23U) & 0xFFU;
+        fraction = bits & 0x7FFFFFU;
+        exponent_mask = 0xFFU;
+        quiet_bit = 0x400000U;
+    } else {
+        sign = (value >> 63U) != 0;
+        exponent = (value >> 52U) & 0x7FFU;
+        fraction = value & 0x000FFFFFFFFFFFFFULL;
+        exponent_mask = 0x7FFU;
+        quiet_bit = 0x0008000000000000ULL;
+    }
+    unsigned category = 0;
+    if (exponent == exponent_mask) {
+        if (fraction == 0) category = sign ? 0U : 7U;
+        else category = (fraction & quiet_bit) != 0 ? 9U : 8U;
+    } else if (exponent == 0) {
+        if (fraction == 0) category = sign ? 3U : 4U;
+        else category = sign ? 2U : 5U;
+    } else {
+        category = sign ? 1U : 6U;
+    }
+    return u32{1} << category;
+}
+
 u64 FPU::execute(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
     return execute_with_flags(operation, lhs, rhs, format).value;
 }
