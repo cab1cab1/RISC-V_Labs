@@ -174,7 +174,7 @@ with the generated platform packages attached.
 - [x] RV64M integer multiply/divide extension in interpreter and five-stage pipeline
 - [x] RV64A LR/SC and full AMO.W/AMO.D family in the functional interpreter and five-stage pipeline (aq/rl currently use the model's stronger serialized ordering)
 - [x] RV64F/D execution subset in the functional interpreter and five-stage pipeline: FP register files, FLW/FLD/FSW/FSD, binary32/binary64 arithmetic, min/max, sign injection, and comparisons (RNE only; conversions, accrued flags, and other rounding modes remain)
-- [ ] RV64C compressed instruction fetch/decompression and RVV vector extensions
+- [ ] Complete RV64C support and RVV vector extensions (compressed integer decompression and variable-length pipeline fetch are implemented; remaining C encodings and interpreter fetch are outstanding)
 - [ ] Full integrated RV64 OoO execution (decoded integer subset and experimental ROB/renaming engine exist)
 - [x] OoO load/store queue foundation with in-order store retirement, exact-match store-to-load forwarding, conservative partial-overlap blocking, and FENCE ordering
 - [x] Deterministic round-robin multicore functional CPU execution over coherent shared memory; a cycle-accurate multicore pipeline and full RVWMO model remain
