@@ -577,6 +577,34 @@ int main() {
 
 
 
+    // Shared GPU memory uses per-lane 64-bit addresses and 128-byte coalescing sectors.
+    memory::Memory gpu_shared_memory(1024);
+    gpu::GPU memory_gpu(1);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+        memory_gpu.warp(0).lane(lane).write_address_register(1, lane * 4U);
+        memory_gpu.warp(0).lane(lane).write_register(2, static_cast<u32>(lane + 100U));
+    }
+    memory_gpu.warp(0).lane(0).write_address_register(0, 999);
+    CHECK(memory_gpu.warp(0).lane(0).read_address_register(0) == 0);
+    const std::vector<gpu::Instruction> memory_gpu_program{
+        {gpu::Opcode::Store32, 0, 1, 2, 0},
+        {gpu::Opcode::Load32, 3, 1, 0, 0},
+        {gpu::Opcode::AddImmediate, 4, 3, 0, 1},
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    memory_gpu.run(memory_gpu_program, gpu_shared_memory, 8);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+        CHECK(gpu_shared_memory.read32(lane * 4U) == lane + 100U);
+        CHECK(memory_gpu.warp(0).lane(lane).read_register(3) == lane + 100U);
+        CHECK(memory_gpu.warp(0).lane(lane).read_register(4) == lane + 101U);
+    }
+    CHECK(memory_gpu.statistics().memory_operations == 64);
+    CHECK(memory_gpu.statistics().memory_transactions == 2);
+    check_error([&] {
+        gpu::GPU no_memory_gpu(1);
+        no_memory_gpu.run({{gpu::Opcode::Load32, 1, 2, 0, 0}}, 4);
+    });
+
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;
