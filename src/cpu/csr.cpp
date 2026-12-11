@@ -41,9 +41,14 @@ void CSRFile::write(u16 address, u64 value) {
     if (privilege_ != PrivilegeLevel::Machine)
         throw Error(ErrorCode::IllegalOperation, "Machine CSR access outside machine mode");
     switch (address) {
-    case MSTATUS:
-        mstatus_ = value & MSTATUS_WRITABLE;
+    case MSTATUS: {
+        u64 mpp = value & MSTATUS_MPP_MASK;
+        // This model implements only U and M privilege levels. Reserved
+        // encodings are WARL-coerced to the least-privileged supported mode.
+        if (mpp != 0 && mpp != MSTATUS_MPP_MASK) mpp = 0;
+        mstatus_ = (value & (MSTATUS_MIE | MSTATUS_MPIE)) | mpp;
         break;
+    }
     case MIE: mie_ = value; break;
     case MTVEC: {
         const u64 mode = value & 3U;
