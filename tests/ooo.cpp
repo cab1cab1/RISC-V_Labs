@@ -493,6 +493,63 @@ int main() {
     CHECK(squash_atomic_memory.read32(256) == 13);
     CHECK(squash_atomic_coherence.statistics(0).atomic_operations == 0);
 
+    // Exercise the remaining AMO operation selectors, including the
+    // signed/unsigned min/max distinction for 64-bit values.
+    const auto run_amo = [&](int funct5, int funct3, int old_value, int operand) {
+        rvlabs::memory::Memory memory(1024);
+        if (funct3 == 2) memory.write32(256, static_cast<rvlabs::u32>(old_value));
+        else memory.write64(256, static_cast<rvlabs::u64>(static_cast<rvlabs::i64>(old_value)));
+        rvlabs::memory::CoherentMemory coherent(memory, 1);
+        const std::vector<rvlabs::u32> program{
+            encode_i_raw(256, 0, 0, 1),
+            encode_i_raw(operand, 0, 0, 2),
+            encode_atomic_raw(funct5, 2, 1, funct3, 3),
+            0x00100073U
+        };
+        OoOCore core(OoOCore::decode_rv64(program), memory, coherent, 0);
+        core.run(200);
+        coherent.flush();
+        return std::pair<rvlabs::u64, rvlabs::u64>{
+            core.read_register(3), funct3 == 2 ? memory.read32(256) : memory.read64(256)};
+    };
+    const auto amo_swap = run_amo(0b00001, 2, 18, 52);
+    CHECK(amo_swap.first == 18 && amo_swap.second == 52);
+    const auto amo_xor = run_amo(0b00100, 2, 18, 52);
+    CHECK(amo_xor.first == 18 && amo_xor.second == (18U ^ 52U));
+    const auto amo_or = run_amo(0b01000, 2, 18, 52);
+    CHECK(amo_or.first == 18 && amo_or.second == (18U | 52U));
+    const auto amo_and = run_amo(0b01100, 2, 18, 52);
+    CHECK(amo_and.first == 18 && amo_and.second == (18U & 52U));
+    const auto amo_min = run_amo(0b10000, 3, -5, 3);
+    CHECK(amo_min.first == static_cast<rvlabs::u64>(-5));
+    CHECK(amo_min.second == static_cast<rvlabs::u64>(-5));
+    const auto amo_max = run_amo(0b10100, 3, -5, 3);
+    CHECK(amo_max.first == static_cast<rvlabs::u64>(-5) && amo_max.second == 3);
+    const auto amo_minu = run_amo(0b11000, 3, -1, 3);
+    CHECK(amo_minu.first == static_cast<rvlabs::u64>(-1) && amo_minu.second == 3);
+    const auto amo_maxu = run_amo(0b11100, 3, 3, -1);
+    CHECK(amo_maxu.first == 3 && amo_maxu.second == static_cast<rvlabs::u64>(-1));
+
+    // LR.W/SC.W use the 32-bit reservation width and return sign-extended
+    // loaded data plus the architectural SC success code.
+    rvlabs::memory::Memory atomic_word_memory(1024);
+    atomic_word_memory.write32(256, 42);
+    rvlabs::memory::CoherentMemory atomic_word_coherence(atomic_word_memory, 1);
+    const std::vector<rvlabs::u32> atomic_word_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_atomic_raw(0b00010, 0, 1, 2, 3),      // LR.W x3,(x1)
+        encode_i_raw(77, 0, 0, 2),
+        encode_atomic_raw(0b00011, 2, 1, 2, 4),      // SC.W x4,x2,(x1)
+        0x00100073U
+    };
+    OoOCore atomic_word_core(OoOCore::decode_rv64(atomic_word_program),
+        atomic_word_memory, atomic_word_coherence, 0);
+    atomic_word_core.run(200);
+    atomic_word_coherence.flush();
+    CHECK(atomic_word_core.read_register(3) == 42);
+    CHECK(atomic_word_core.read_register(4) == 0);
+    CHECK(atomic_word_memory.read32(256) == 77);
+
     bool rejected_configuration = false;
     try {
         OoOCore invalid({}, OoOConfig{32});
