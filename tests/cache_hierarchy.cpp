@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 
 #define CHECK(expr) do { if (!(expr)) { \
     std::cerr << __FILE__ << ':' << __LINE__ << ": CHECK failed: " #expr "\n"; \
@@ -51,8 +52,8 @@ int main() {
     CHECK(hierarchy.statistics().memory_reads == 1);
     CHECK(hierarchy.statistics().memory_writes == 1);
 
-    backing.write64(14, 0x8877665544332211ULL);
-    const auto crossing = hierarchy.read64(0, 14);
+    backing.write64(128, 0x8877665544332211ULL);
+    const auto crossing = hierarchy.read64(0, 128);
     CHECK(crossing.value == 0x8877665544332211ULL);
     CHECK(crossing.latency > 0);
 
