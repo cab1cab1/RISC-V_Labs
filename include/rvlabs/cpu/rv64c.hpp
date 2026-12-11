@@ -11,6 +11,12 @@ namespace rvlabs::cpu {
 // Hints are represented by their architectural no-op/equivalent encoding.
 class RV64CDecompressor {
 public:
+    // This simulator currently supports only 16-bit C and 32-bit base
+    // instructions. Prefixes with bits[4:0]=11111 begin longer encodings.
+    [[nodiscard]] static constexpr bool is_32bit_prefix(u16 first_half) noexcept {
+        return (first_half & 3U) == 3U && (first_half & 0x1FU) != 0x1FU;
+    }
+
     [[nodiscard]] static constexpr std::optional<u32> decompress(u16 c) noexcept {
         const u32 quadrant = c & 3U;
         const u32 funct3 = (c >> 13U) & 7U;
