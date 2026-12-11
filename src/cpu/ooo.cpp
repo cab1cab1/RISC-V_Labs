@@ -411,13 +411,10 @@ bool OoOCore::memory_issue_allowed(const ReservationEntry& operation) const {
     for (auto it = load_store_queue_.begin(); it != current; ++it) {
         if (!it->store) continue;
         if (!it->address_ready) return false;
-        const address_t load_begin = static_cast<address_t>(operation.value1 +
-            static_cast<u64>(operation.immediate));
-        const address_t load_end = load_begin + current->width;
-        const address_t store_end = it->address + it->width;
-        const bool overlaps = load_begin < store_end && it->address < load_end;
-        if (overlaps && (load_begin != it->address || current->width != it->width))
-            return false;
+        // Once an older store's address is known, any overlap can be
+        // resolved by byte-wise forwarding at load execution. Waiting here
+        // would unnecessarily serialize partial-overlap accesses and can
+        // prevent the LSQ from modeling common store-to-load forwarding.
     }
     const auto rob_current = std::find_if(rob_.begin(), rob_.end(),
         [&](const ReorderEntry& entry) { return entry.sequence == operation.rob_index; });
@@ -430,24 +427,36 @@ u64 OoOCore::execute_load(const ReservationEntry& operation) {
     const auto current = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
         [&](const LoadStoreEntry& entry) { return entry.sequence == operation.rob_index; });
     if (current == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO load missing LSQ entry");
-    const LoadStoreEntry* forwarding = nullptr;
-    for (auto it = load_store_queue_.begin(); it != current; ++it) {
-        if (it->store && it->address_ready && it->address == current->address &&
-            it->width == current->width) forwarding = &*it;
-    }
     u64 raw = 0;
-    if (forwarding) {
-        raw = forwarding->data;
-        ++stats_.load_forwardings;
-    } else {
-        switch (current->width) {
-        case 1: raw = memory_->read8(current->address); break;
-        case 2: raw = memory_->read16(current->address); break;
-        case 4: raw = memory_->read32(current->address); break;
-        case 8: raw = memory_->read64(current->address); break;
-        default: throw Error(ErrorCode::SimulationError, "Invalid OoO load width");
+    switch (current->width) {
+    case 1: raw = memory_->read8(current->address); break;
+    case 2: raw = memory_->read16(current->address); break;
+    case 4: raw = memory_->read32(current->address); break;
+    case 8: raw = memory_->read64(current->address); break;
+    default: throw Error(ErrorCode::SimulationError, "Invalid OoO load width");
+    }
+
+    // Overlay bytes from all older stores in program order. Later older
+    // stores overwrite earlier ones, so the youngest matching store wins
+    // independently for each byte of a partially-overlapping load.
+    bool forwarded = false;
+    const u64 load_begin = current->address;
+    const u64 load_end = load_begin + current->width;
+    for (auto it = load_store_queue_.begin(); it != current; ++it) {
+        if (!it->store || !it->address_ready) continue;
+        const u64 store_begin = it->address;
+        const u64 store_end = store_begin + it->width;
+        const u64 overlap_begin = std::max(load_begin, store_begin);
+        const u64 overlap_end = std::min(load_end, store_end);
+        for (u64 address = overlap_begin; address < overlap_end; ++address) {
+            const unsigned store_shift = static_cast<unsigned>((address - store_begin) * 8U);
+            const unsigned load_shift = static_cast<unsigned>((address - load_begin) * 8U);
+            const u64 byte_value = (it->data >> store_shift) & 0xFFU;
+            raw = (raw & ~(u64{0xFF} << load_shift)) | (byte_value << load_shift);
+            forwarded = true;
         }
     }
+    if (forwarded) ++stats_.load_forwardings;
     if (!current->unsigned_load) {
         if (current->width == 1) return static_cast<u64>(static_cast<i64>(static_cast<std::int8_t>(raw)));
         if (current->width == 2) return static_cast<u64>(static_cast<i64>(static_cast<std::int16_t>(raw)));
