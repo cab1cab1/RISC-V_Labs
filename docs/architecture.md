@@ -141,9 +141,14 @@ Faulting instructions and younger speculative work are discarded while older
 retired effects remain committed. The OoO frontend is fixed-width: trap vectors
 and `mepc` targets address 4-byte slots in the supplied instruction vector. A
 vector outside the supplied program halts the model while retaining trap state.
-EBREAK remains a simulator stop instruction. Interrupt arbitration/delivery,
-floating-point register renaming/execution, compressed-instruction fetch, and
-independent functional-unit contention remain unimplemented. It is an
+FENCE.I is recognized as a serializing no-op because the model has no
+instruction-cache state. Machine external/software/timer interrupts are
+arbitrated from `mip` and `mie` and delivered at precise retirement boundaries;
+external has priority over software, then timer. Younger speculative work is
+squashed and `mepc` records the next unretired architectural PC. EBREAK remains
+a simulator stop instruction. Floating-point register renaming/execution,
+compressed-instruction fetch, and independent functional-unit contention
+remain unimplemented. It is an
 experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
