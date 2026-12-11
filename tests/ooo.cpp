@@ -160,6 +160,49 @@ int main() {
     CHECK(lsq_core.statistics().memory_operations_retired == 2);
     CHECK(lsq_core.statistics().store_queue_entries == 1);
 
+    // Partial-overlap loads wait for the older store to retire, then read
+    // the committed byte rather than forwarding an incorrectly sized value.
+    rvlabs::memory::Memory overlap_memory(1024);
+    OoOCore overlap_core({
+        {OoOpcode::AddImmediate, 1, 0, 0, 300},
+        {OoOpcode::AddImmediate, 2, 0, 0, 0x11223344},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Load, 3, 1, 0, 1, 1, true},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, overlap_memory);
+    overlap_core.run(200);
+    CHECK(overlap_core.read_register(3) == 0x33);
+    CHECK(overlap_memory.read32(300) == 0x11223344);
+
+    // The actual RV64 decoder feeds loads/stores into the OoO LSQ.
+    const auto encode_s_raw = [](int immediate, int rs2, int rs1, int funct3) {
+        const rvlabs::u32 value = static_cast<rvlabs::u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | 0x23U;
+    };
+    const auto encode_load_raw = [](int immediate, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x03U;
+    };
+    const std::vector<rvlabs::u32> decoded_memory_program{
+        encode_i_raw(320, 0, 0, 1),
+        encode_i_raw(55, 0, 0, 2),
+        encode_s_raw(0, 2, 1, 2),
+        encode_load_raw(0, 1, 2, 3),
+        0x00100073U
+    };
+    rvlabs::memory::Memory decoded_memory(1024);
+    OoOCore decoded_memory_core(OoOCore::decode_rv64(decoded_memory_program), decoded_memory);
+    decoded_memory_core.run(200);
+    CHECK(decoded_memory_core.read_register(3) == 55);
+    CHECK(decoded_memory.read32(320) == 55);
+    CHECK(decoded_memory_core.statistics().load_forwardings == 1);
+
     // A fence cannot issue until older memory operations have retired.
     rvlabs::memory::Memory fence_memory(1024);
     std::vector<OoInstruction> fence_program{
