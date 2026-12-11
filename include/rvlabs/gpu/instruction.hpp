@@ -19,10 +19,13 @@ enum class Opcode : u8 {
     ShiftRightArithmetic,
     SetLessThanSigned,
     SetLessThanUnsigned,
+    Load32,
+    Store32,
     Halt
 };
 
-// A compact experimental SIMT instruction. All operations are 32-bit per lane.
+// A compact experimental SIMT instruction. Data operations are 32-bit per lane;
+// memory operations use separate 64-bit lane address registers.
 struct Instruction {
     Opcode opcode = Opcode::Nop;
     u8 rd = 0;
