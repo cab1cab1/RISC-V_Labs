@@ -7,22 +7,27 @@ constexpr u64 MSTATUS_MIE = u64{1} << 3U;
 constexpr u64 MSTATUS_MPIE = u64{1} << 7U;
 constexpr u64 MSTATUS_MPP_MASK = u64{3} << 11U;
 constexpr u64 INTERRUPT_FLAG = u64{1} << 63U;
-constexpr u64 MISA_RV64_IMAC = (u64{2} << 62U) | (u64{1} << 0U) | (u64{1} << 2U) | (u64{1} << 8U) | (u64{1} << 12U);
+constexpr u64 MISA_RV64_IMACFD = (u64{2} << 62U) | (u64{1} << 0U) | (u64{1} << 2U) | (u64{1} << 3U) | (u64{1} << 5U) | (u64{1} << 8U) | (u64{1} << 12U);
 }
 
 void CSRFile::reset() noexcept {
     mstatus_ = mie_ = mtvec_ = mscratch_ = mepc_ = 0;
     mcause_ = mtval_ = mip_ = cycles_ = retired_ = 0;
+    fcsr_ = 0;
     privilege_ = PrivilegeLevel::Machine;
     last_trap_ = {};
 }
 
 u64 CSRFile::read(u16 address) const {
-    if (privilege_ != PrivilegeLevel::Machine && address != CYCLE && address != INSTRET)
+    const bool floating_csr = address == FFLAGS || address == FRM || address == FCSR;
+    if (privilege_ != PrivilegeLevel::Machine && address != CYCLE && address != INSTRET && !floating_csr)
         throw Error(ErrorCode::IllegalOperation, "Machine CSR read outside machine mode");
     switch (address) {
     case MSTATUS: return mstatus_;
-    case MISA: return MISA_RV64_IMAC;
+    case MISA: return MISA_RV64_IMACFD;
+    case FFLAGS: return fcsr_ & 0x1FU;
+    case FRM: return (fcsr_ >> 5U) & 0x7U;
+    case FCSR: return fcsr_ & 0xFFU;
     case MIE: return mie_;
     case MTVEC: return mtvec_;
     case MSCRATCH: return mscratch_;
@@ -37,9 +42,13 @@ u64 CSRFile::read(u16 address) const {
 }
 
 void CSRFile::write(u16 address, u64 value) {
-    if (privilege_ != PrivilegeLevel::Machine)
+    const bool floating_csr = address == FFLAGS || address == FRM || address == FCSR;
+    if (privilege_ != PrivilegeLevel::Machine && !floating_csr)
         throw Error(ErrorCode::IllegalOperation, "Machine CSR access outside machine mode");
     switch (address) {
+    case FFLAGS: fcsr_ = (fcsr_ & ~0x1FU) | (static_cast<u32>(value) & 0x1FU); break;
+    case FRM: fcsr_ = (fcsr_ & ~(0x7U << 5U)) | ((static_cast<u32>(value) & 0x7U) << 5U); break;
+    case FCSR: fcsr_ = static_cast<u32>(value) & 0xFFU; break;
     case MSTATUS: {
         u64 mpp = value & MSTATUS_MPP_MASK;
         // This model implements only U and M privilege levels. Reserved
