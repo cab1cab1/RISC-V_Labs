@@ -32,7 +32,8 @@ public:
         }
     };
 
-    explicit BranchPredictor(Config config = {});
+    BranchPredictor();
+    explicit BranchPredictor(Config config);
     [[nodiscard]] BranchPrediction predict(address_t pc);
     void update(address_t pc, bool taken, address_t target, bool prediction_correct);
     void reset() noexcept;
