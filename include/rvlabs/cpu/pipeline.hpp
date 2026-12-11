@@ -33,6 +33,7 @@ public:
     PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id);
 
     void reset();
+    void set_entry_point(address_t pc);
     void tick();
     void set_trace_recorder(simulation::TraceRecorder* recorder) noexcept { trace_ = recorder; }
     void run(cycle_t max_cycles = 0);
