@@ -38,7 +38,9 @@ public:
     [[nodiscard]] bool step(const std::vector<Instruction>& program,
                             memory::Memory* memory, StepStatistics& statistics,
                             std::size_t bank_count = 32, std::size_t bank_ports = 1,
-                            memory::Cache* cache = nullptr);
+                            memory::Cache* cache = nullptr,
+                            memory::CacheHierarchy* hierarchy = nullptr,
+                            std::size_t core_id = 0);
 
     // Executes one warp-synchronous instruction across every active lane.
     [[nodiscard]] u64 execute(const Instruction& instruction);
@@ -48,7 +50,9 @@ public:
                               u64& memory_operations, u64& memory_transactions,
                               u64& memory_bank_conflicts, std::size_t bank_count = 32,
                               std::size_t bank_ports = 1, memory::Cache* cache = nullptr,
-                              cycle_t* memory_latency = nullptr);
+                              cycle_t* memory_latency = nullptr,
+                              memory::CacheHierarchy* hierarchy = nullptr,
+                              std::size_t core_id = 0);
 
 private:
     std::array<Lane, SIZE> lanes_{};
