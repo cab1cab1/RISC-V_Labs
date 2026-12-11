@@ -306,9 +306,20 @@ int main() {
     for (std::size_t i = 0; i < piped_program.size(); ++i)
         piped_memory.write32(static_cast<address_t>(i * 4U), piped_program[i]);
     cpu::PipelineCPU pipeline(piped_memory);
+    simulation::TraceRecorder pipeline_trace;
+    pipeline.set_trace_recorder(&pipeline_trace);
     pipeline.run(100);
     CHECK(pipeline.halted());
     CHECK(pipeline.drained());
+    bool saw_pipeline_retire = false;
+    bool saw_pipeline_read = false;
+    bool saw_pipeline_write = false;
+    for (const auto& event : pipeline_trace.events()) {
+        saw_pipeline_retire = saw_pipeline_retire || event.event == "retire";
+        saw_pipeline_read = saw_pipeline_read || event.event == "memory_read";
+        saw_pipeline_write = saw_pipeline_write || event.event == "memory_write";
+    }
+    CHECK(saw_pipeline_retire && saw_pipeline_read && saw_pipeline_write);
     CHECK(pipeline.read_register(3) == 19);
     CHECK(pipeline.read_register(4) == 19);
     CHECK(pipeline.read_register(5) == 20);
