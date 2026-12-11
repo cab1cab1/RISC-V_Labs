@@ -28,6 +28,7 @@ void PipelineCPU::reset() {
     halted_ = false;
     stop_fetch_ = false;
     predictor_.reset();
+    csrs_.reset();
     stats_ = {};
     if_id_ = {};
     id_ex_ = {};
@@ -113,6 +114,7 @@ void PipelineCPU::tick() {
         if (mem_wb_.halt) halted_ = true;
         ++stats_.retired;
     }
+    csrs_.set_counters(stats_.cycles, stats_.retired);
 
     // A variable-latency data access freezes the pipeline behind MEM.
     if (memory_wait_cycles_ != 0) {
