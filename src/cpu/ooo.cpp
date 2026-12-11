@@ -1022,18 +1022,20 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
     case OoOpcode::FpDivS: case OoOpcode::FpMinS: case OoOpcode::FpMaxS:
     case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectNegateS:
     case OoOpcode::FpSignInjectXorS: case OoOpcode::FpEqualS:
-    case OoOpcode::FpLessS: case OoOpcode::FpLessEqualS:
+    case OoOpcode::FpLessS: case OoOpcode::FpLessEqualS: {
         const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary32);
         if (fp_flags != nullptr) *fp_flags = result.flags;
         return result.value;
+    }
     case OoOpcode::FpAddD: case OoOpcode::FpSubD: case OoOpcode::FpMulD:
     case OoOpcode::FpDivD: case OoOpcode::FpMinD: case OoOpcode::FpMaxD:
     case OoOpcode::FpSignInjectD: case OoOpcode::FpSignInjectNegateD:
     case OoOpcode::FpSignInjectXorD: case OoOpcode::FpEqualD:
-    case OoOpcode::FpLessD: case OoOpcode::FpLessEqualD:
+    case OoOpcode::FpLessD: case OoOpcode::FpLessEqualD: {
         const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary64);
         if (fp_flags != nullptr) *fp_flags = result.flags;
         return result.value;
+    }
     case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence:
     case OoOpcode::Atomic: case OoOpcode::CsrReadWrite: case OoOpcode::CsrReadSet:
     case OoOpcode::CsrReadClear: case OoOpcode::CsrReadWriteImmediate:
@@ -1045,8 +1047,9 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
 }
 
 void OoOCore::complete(const Executing& item) {
+    u8 fp_flags = 0;
     u64 result = evaluate(item.operation.opcode, item.operation.value1,
-        item.operation.value2, item.operation.immediate);
+        item.operation.value2, item.operation.immediate, &fp_flags);
     if (item.operation.opcode == OoOpcode::JumpAndLink ||
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;
