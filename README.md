@@ -8,7 +8,7 @@ simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
 > **Development status:** Working experimental CPU and GPU simulator foundations.
-> The CPU includes an RV64I integer subset plus RV64M multiply/divide operations, functional interpreter, five-stage
+> The CPU includes an RV64I integer subset plus RV64M multiply/divide operations, a functional interpreter, an experimental standalone out-of-order integer scheduler, and a five-stage
 > in-order pipeline, branch prediction, optional data-cache stalls, machine CSR
 > operations, and synchronous traps for implemented fault classes. The GPU includes
 > per-warp scheduling, nested SIMT divergence/reconvergence, integer operations,
