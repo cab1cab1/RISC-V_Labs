@@ -204,6 +204,21 @@ Instruction Decoder::decode(u32 raw) const {
         default: break;
         }
         break;
+    case 0x2F: {
+        if (out.funct3 != 2 && out.funct3 != 3) break;
+        const u8 funct5 = static_cast<u8>(bits(raw, 31, 27));
+        if (funct5 == 0b00010 && out.rs2 != 0) break;
+        switch (funct5) {
+        case 0b00000: case 0b00001: case 0b00010: case 0b00011:
+        case 0b00100: case 0b01000: case 0b01100:
+        case 0b10000: case 0b10100: case 0b11000: case 0b11100:
+            out.opcode = Opcode::Atomic;
+            out.immediate = funct5;
+            break;
+        default: break;
+        }
+        break;
+    }
     case 0x0F:
         if (out.funct3 == 0) out.opcode = Opcode::Fence;
         break;
@@ -273,6 +288,13 @@ u64 ALU::execute(Opcode operation, u64 lhs, u64 rhs) {
 
 CPU::CPU(memory::Memory& memory) : memory_(memory) { reset(); }
 
+CPU::CPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id)
+    : memory_(memory), coherent_(&coherent), core_id_(core_id) {
+    if (core_id >= coherent.core_count())
+        throw std::out_of_range("Coherent-memory core index out of range");
+    reset();
+}
+
 void CPU::reset() {
     registers_.reset();
     csrs_.reset();
@@ -316,6 +338,15 @@ void CPU::step() {
             return address;
         };
 
+        const auto load8 = [&](address_t x) { return coherent_ ? coherent_->read8(core_id_, x) : memory_.read8(x); };
+        const auto load16 = [&](address_t x) { return coherent_ ? coherent_->read16(core_id_, x) : memory_.read16(x); };
+        const auto load32 = [&](address_t x) { return coherent_ ? coherent_->read32(core_id_, x) : memory_.read32(x); };
+        const auto load64 = [&](address_t x) { return coherent_ ? coherent_->read64(core_id_, x) : memory_.read64(x); };
+        const auto store8 = [&](address_t x, u8 v) { if (coherent_) coherent_->write8(core_id_, x, v); else memory_.write8(x, v); };
+        const auto store16 = [&](address_t x, u16 v) { if (coherent_) coherent_->write16(core_id_, x, v); else memory_.write16(x, v); };
+        const auto store32 = [&](address_t x, u32 v) { if (coherent_) coherent_->write32(core_id_, x, v); else memory_.write32(x, v); };
+        const auto store64 = [&](address_t x, u64 v) { if (coherent_) coherent_->write64(core_id_, x, v); else memory_.write64(x, v); };
+
         switch (ins.opcode) {
         case Opcode::Lui: result = std::bit_cast<u64>(ins.immediate); write_rd = true; break;
         case Opcode::Auipc: result = pc_ + std::bit_cast<u64>(ins.immediate); write_rd = true; break;
@@ -333,17 +364,17 @@ void CPU::step() {
         case Opcode::Bge: if (std::bit_cast<i64>(a) >= std::bit_cast<i64>(b)) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
         case Opcode::Bltu: if (a < b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
         case Opcode::Bgeu: if (a >= b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-        case Opcode::Lb: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(data_address(1))))); write_rd = true; break;
-        case Opcode::Lh: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(data_address(2))))); write_rd = true; break;
-        case Opcode::Lw: result = sext32(memory_.read32(data_address(4))); write_rd = true; break;
-        case Opcode::Ld: result = memory_.read64(data_address(8)); write_rd = true; break;
+        case Opcode::Lb: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(load8(data_address(1))))); write_rd = true; break;
+        case Opcode::Lh: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(load16(data_address(2))))); write_rd = true; break;
+        case Opcode::Lw: result = sext32(load32(data_address(4))); write_rd = true; break;
+        case Opcode::Ld: result = load64(data_address(8)); write_rd = true; break;
         case Opcode::Lbu: result = memory_.read8(data_address(1)); write_rd = true; break;
         case Opcode::Lhu: result = memory_.read16(data_address(2)); write_rd = true; break;
         case Opcode::Lwu: result = memory_.read32(data_address(4)); write_rd = true; break;
-        case Opcode::Sb: memory_.write8(data_address(1), static_cast<u8>(b)); break;
-        case Opcode::Sh: memory_.write16(data_address(2), static_cast<u16>(b)); break;
-        case Opcode::Sw: memory_.write32(data_address(4), static_cast<u32>(b)); break;
-        case Opcode::Sd: memory_.write64(data_address(8), b); break;
+        case Opcode::Sb: store8(data_address(1), static_cast<u8>(b)); break;
+        case Opcode::Sh: store16(data_address(2), static_cast<u16>(b)); break;
+        case Opcode::Sw: store32(data_address(4), static_cast<u32>(b)); break;
+        case Opcode::Sd: store64(data_address(8), b); break;
         case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
         case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli:
         case Opcode::Srai:
@@ -394,6 +425,35 @@ void CPU::step() {
                 pc_, 0);
             synchronous_trap = true;
             break;
+        case Opcode::Atomic: {
+            if (!coherent_) throw DecodeError("RV64A requires a coherent-memory attachment");
+            const std::size_t width = ins.funct3 == 2 ? 4U : 8U;
+            const address_t address = data_address(width);
+            const u8 operation = static_cast<u8>(ins.immediate);
+            if (operation == 0b00010) {
+                result = coherent_->load_reserved(core_id_, address, width);
+            } else if (operation == 0b00011) {
+                result = coherent_->store_conditional(core_id_, address, b, width);
+            } else {
+                using Atomic = memory::CoherentMemory::AtomicOp;
+                Atomic op = Atomic::Add;
+                switch (operation) {
+                case 0b00000: op = Atomic::Add; break;
+                case 0b00001: op = Atomic::Swap; break;
+                case 0b00100: op = Atomic::Xor; break;
+                case 0b01000: op = Atomic::Or; break;
+                case 0b01100: op = Atomic::And; break;
+                case 0b10000: op = Atomic::Min; break;
+                case 0b10100: op = Atomic::Max; break;
+                case 0b11000: op = Atomic::MinUnsigned; break;
+                case 0b11100: op = Atomic::MaxUnsigned; break;
+                default: throw DecodeError("Unsupported RV64A operation");
+                }
+                result = coherent_->atomic_rmw(core_id_, address, b, width, op);
+            }
+            write_rd = true;
+            break;
+        }
         case Opcode::Fence: break;
         case Opcode::Ebreak: halted_ = true; break;
         case Opcode::Invalid: throw DecodeError("Invalid instruction");

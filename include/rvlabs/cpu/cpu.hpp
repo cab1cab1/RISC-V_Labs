@@ -5,12 +5,14 @@
 #include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/coherence.hpp"
 
 namespace rvlabs::cpu {
 
 class CPU {
 public:
     explicit CPU(memory::Memory& memory);
+    CPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id);
 
     void reset();
 
@@ -38,6 +40,8 @@ public:
 
 private:
     memory::Memory& memory_;
+    memory::CoherentMemory* coherent_ = nullptr;
+    std::size_t core_id_ = 0;
 
     Registers registers_{};
     CSRFile csrs_{};
