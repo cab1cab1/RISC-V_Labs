@@ -171,7 +171,7 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
     const ActiveMask executing_mask = active_mask_;
     statistics.active_lane_operations = execute(
         instruction, memory, statistics.memory_operations,
-        statistics.memory_transactions);
+        statistics.memory_transactions, statistics.memory_bank_conflicts);
     ++program_counter_;
     if (instruction.opcode == Opcode::Halt) {
         retire_lanes(executing_mask);
@@ -184,11 +184,14 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
 u64 Warp::execute(const Instruction& instruction) {
     u64 memory_operations = 0;
     u64 memory_transactions = 0;
-    return execute(instruction, nullptr, memory_operations, memory_transactions);
+    u64 memory_bank_conflicts = 0;
+    return execute(instruction, nullptr, memory_operations, memory_transactions,
+        memory_bank_conflicts);
 }
 
 u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
-                  u64& memory_operations, u64& memory_transactions) {
+                  u64& memory_operations, u64& memory_transactions,
+                  u64& memory_bank_conflicts) {
     const auto valid_register = [](u8 index) { return index < Lane::REGISTER_COUNT; };
     switch (instruction.opcode) {
     case Opcode::MoveImmediate:
@@ -228,6 +231,7 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
 
     std::array<address_t, SIZE> addresses{};
     std::set<u64> sectors;
+    std::array<std::set<u64>, 32> bank_words{};
     if (instruction.opcode == Opcode::Load32 || instruction.opcode == Opcode::Store32) {
         for (std::size_t index = 0; index < SIZE; ++index) {
             if (!active_mask_.test(index)) continue;
@@ -237,8 +241,13 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             (void)memory->read32(address);
             addresses[index] = address;
             sectors.insert(address / 128U);
+            bank_words[static_cast<std::size_t>((address / 4U) % 32U)].insert(address / 4U);
         }
         memory_transactions += static_cast<u64>(sectors.size());
+        for (const auto& words : bank_words) {
+            if (words.size() > 1U)
+                memory_bank_conflicts += static_cast<u64>(words.size() - 1U);
+        }
     }
 
     u64 operations = 0;
@@ -350,6 +359,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             stats_.active_lane_operations += step_stats.active_lane_operations;
             stats_.memory_operations += step_stats.memory_operations;
             stats_.memory_transactions += step_stats.memory_transactions;
+            stats_.memory_bank_conflicts += step_stats.memory_bank_conflicts;
             stats_.divergent_branches += step_stats.divergent_branches;
         }
         if (issued_this_cycle) ++stats_.instructions;
