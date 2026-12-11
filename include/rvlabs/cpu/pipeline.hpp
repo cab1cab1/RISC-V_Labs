@@ -30,6 +30,7 @@ public:
 
     explicit PipelineCPU(memory::Memory& memory);
     PipelineCPU(memory::Memory& memory, memory::Cache& data_cache);
+    PipelineCPU(memory::Memory& memory, memory::CacheHierarchy& hierarchy, std::size_t core_id);
     PipelineCPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t core_id);
 
     void reset();
@@ -78,6 +79,7 @@ private:
 
     memory::Memory& memory_;
     memory::Cache* data_cache_ = nullptr;
+    memory::CacheHierarchy* data_hierarchy_ = nullptr;
     memory::CoherentMemory* coherent_ = nullptr;
     std::size_t core_id_ = 0;
     Latch pending_mem_wb_{};
@@ -103,6 +105,14 @@ private:
     [[nodiscard]] static bool is_load(Opcode opcode) noexcept;
     [[nodiscard]] static bool is_store(Opcode opcode) noexcept;
     [[nodiscard]] u64 writeback_value(const Latch& latch) const;
+    [[nodiscard]] memory::CacheRead<u8> read_data8(address_t address);
+    [[nodiscard]] memory::CacheRead<u16> read_data16(address_t address);
+    [[nodiscard]] memory::CacheRead<u32> read_data32(address_t address);
+    [[nodiscard]] memory::CacheRead<u64> read_data64(address_t address);
+    [[nodiscard]] cycle_t write_data8(address_t address, u8 value);
+    [[nodiscard]] cycle_t write_data16(address_t address, u16 value);
+    [[nodiscard]] cycle_t write_data32(address_t address, u32 value);
+    [[nodiscard]] cycle_t write_data64(address_t address, u64 value);
     [[nodiscard]] static bool writes_fp_register(Opcode opcode) noexcept;
     [[nodiscard]] static bool uses_fp_rs1(Opcode opcode) noexcept;
     [[nodiscard]] static bool uses_fp_rs2(Opcode opcode) noexcept;
