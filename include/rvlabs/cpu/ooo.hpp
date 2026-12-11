@@ -42,6 +42,22 @@ struct OoInstruction {
     u64 link_value = 0;
 };
 
+enum class OoOTrapCause : u64 {
+    InstructionAddressMisaligned = 0,
+    InstructionAccessFault = 1,
+    LoadAddressMisaligned = 4,
+    LoadAccessFault = 5,
+    StoreAddressMisaligned = 6,
+    StoreAccessFault = 7
+};
+
+struct OoOTrap {
+    bool valid = false;
+    u64 pc = 0;
+    OoOTrapCause cause = OoOTrapCause::InstructionAccessFault;
+    u64 value = 0;
+};
+
 struct OoOConfig {
     std::size_t physical_registers = 64;
     std::size_t reorder_buffer_entries = 24;
@@ -87,6 +103,7 @@ public:
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] u64 read_register(u8 index) const;
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
+    [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
     [[nodiscard]] std::size_t reorder_buffer_size() const noexcept { return rob_.size(); }
     [[nodiscard]] std::size_t reservation_station_size() const noexcept { return stations_.size(); }
 
@@ -97,6 +114,7 @@ private:
     struct PhysicalRegister { u64 value = 0; bool ready = true; };
     struct ReorderEntry {
         std::size_t sequence = 0;
+        u64 pc = 0;
         u8 architectural_destination = 0;
         std::size_t new_physical = no_register;
         std::size_t old_physical = no_register;
@@ -105,6 +123,9 @@ private:
         bool branch = false;
         bool store = false;
         bool fence = false;
+        bool fault = false;
+        OoOTrapCause fault_cause = OoOTrapCause::InstructionAccessFault;
+        u64 fault_value = 0;
         address_t memory_address = 0;
         u64 store_value = 0;
         u8 memory_width = 0;
@@ -158,6 +179,7 @@ private:
     std::size_t recovery_sequence_ = 0;
     std::size_t recovery_target_ = 0;
     Statistics stats_{};
+    OoOTrap trap_{};
 
     [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
     [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
