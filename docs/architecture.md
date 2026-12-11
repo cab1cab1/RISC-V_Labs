@@ -67,6 +67,27 @@ and automatic interrupt delivery are not wired into the pipeline. The model
 does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
 point, compressed instructions, or vector extensions. RV64M is now implemented in both the interpreter and five-stage pipeline; RV64A atomics, RV64F/D, RV64C, and RVV remain future work.
 
+### Experimental out-of-order integer core
+
+A separate `OoOCore` execution model now provides a first microarchitectural
+implementation of out-of-order scheduling. It has configurable dispatch,
+issue, and retirement widths; a physical integer register file and rename map;
+reservation-station operand readiness and wakeup; variable multiply/divide
+latencies; a reorder buffer; and in-order architectural retirement. Independent
+younger operations may complete before older long-latency operations, while
+architectural register state is only updated in program order. WAW and WAR
+name dependencies are removed by physical-register renaming, and RAW
+dependencies are preserved through renamed source tags.
+
+This first OoO core consumes a small explicit integer micro-op program. It is
+not yet connected to the RV64 decoder or the existing `PipelineCPU`, and it
+does not yet model loads/stores, a load/store queue, branch prediction,
+speculative execution, misprediction recovery, precise exceptions, or
+interrupts. Its execution resources are abstract (the issue width limits
+dispatch to execution each cycle; functional-unit contention is not yet
+modeled independently). It is therefore an experimental OoO scheduling model,
+not a complete out-of-order RV64 processor.
+
 ### GPU
 
 - Configurable number of 32-lane warps at construction.
