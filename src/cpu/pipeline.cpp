@@ -137,26 +137,38 @@ void PipelineCPU::tick() {
     Latch next_ex_mem{};
     Latch next_id_ex{};
     Latch next_if_id{};
+    bool redirect = false;
+    bool squash_younger = false;
+    bool trap_in_mem = false;
+    address_t redirect_target = 0;
 
     // MEM: access backing memory directly, or use the configured data cache.
     if (ex_mem_.valid) {
         next_mem_wb = ex_mem_;
         const address_t address = ex_mem_.address;
+        const auto ensure_alignment = [&](std::size_t width) {
+            if (width > 1U && (address & static_cast<address_t>(width - 1U)) != 0)
+                throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned data access");
+        };
         cycle_t access_latency = 1;
+        try {
         switch (ex_mem_.instruction.opcode) {
         case Opcode::Lb:
             if (data_cache_) { const auto r = data_cache_->read8(address); next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(r.value))); access_latency = r.latency; }
             else next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(address))));
             break;
         case Opcode::Lh:
+            ensure_alignment(2);
             if (data_cache_) { const auto r = data_cache_->read16(address); next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(r.value))); access_latency = r.latency; }
             else next_mem_wb.result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(address))));
             break;
         case Opcode::Lw:
+            ensure_alignment(4);
             if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = signed_word(r.value); access_latency = r.latency; }
             else next_mem_wb.result = signed_word(memory_.read32(address));
             break;
         case Opcode::Ld:
+            ensure_alignment(8);
             if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
             else next_mem_wb.result = memory_.read64(address);
             break;
@@ -165,10 +177,12 @@ void PipelineCPU::tick() {
             else next_mem_wb.result = memory_.read8(address);
             break;
         case Opcode::Lhu:
+            ensure_alignment(2);
             if (data_cache_) { const auto r = data_cache_->read16(address); next_mem_wb.result = r.value; access_latency = r.latency; }
             else next_mem_wb.result = memory_.read16(address);
             break;
         case Opcode::Lwu:
+            ensure_alignment(4);
             if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = r.value; access_latency = r.latency; }
             else next_mem_wb.result = memory_.read32(address);
             break;
@@ -177,20 +191,44 @@ void PipelineCPU::tick() {
             else memory_.write8(address, static_cast<u8>(ex_mem_.store_value));
             break;
         case Opcode::Sh:
+            ensure_alignment(2);
             if (data_cache_) access_latency = data_cache_->write16(address, static_cast<u16>(ex_mem_.store_value));
             else memory_.write16(address, static_cast<u16>(ex_mem_.store_value));
             break;
         case Opcode::Sw:
+            ensure_alignment(4);
             if (data_cache_) access_latency = data_cache_->write32(address, static_cast<u32>(ex_mem_.store_value));
             else memory_.write32(address, static_cast<u32>(ex_mem_.store_value));
             break;
         case Opcode::Sd:
+            ensure_alignment(8);
             if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
             else memory_.write64(address, ex_mem_.store_value);
             break;
         default: break;
         }
-        if (data_cache_ && access_latency > 1) {
+        } catch (const Error& error) {
+            const Opcode memory_op = ex_mem_.instruction.opcode;
+            const bool load = is_load(memory_op);
+            const bool store = is_store(memory_op);
+            TrapCause cause = TrapCause::LoadAccessFault;
+            if (error.code() == ErrorCode::MemoryAlignmentError) {
+                cause = load ? TrapCause::LoadAddressMisaligned :
+                    (store ? TrapCause::StoreAddressMisaligned : TrapCause::LoadAccessFault);
+            } else if (error.code() == ErrorCode::OutOfBounds ||
+                       error.code() == ErrorCode::MemoryAccessViolation) {
+                cause = load ? TrapCause::LoadAccessFault :
+                    (store ? TrapCause::StoreAccessFault : TrapCause::LoadAccessFault);
+            } else {
+                throw;
+            }
+            redirect_target = csrs_.enter_trap(cause, ex_mem_.pc, address);
+            redirect = true;
+            trap_in_mem = true;
+            ++stats_.traps;
+            next_mem_wb = {};
+        }
+        if (!trap_in_mem && data_cache_ && access_latency > 1) {
             pending_mem_wb_ = next_mem_wb;
             memory_wait_cycles_ = access_latency - 1;
             mem_wb_ = {};
@@ -198,12 +236,8 @@ void PipelineCPU::tick() {
         }
     }
 
-    bool redirect = false;
-    bool squash_younger = false;
-    address_t redirect_target = 0;
-
     // EX: resolve operands with EX/MEM then MEM/WB forwarding.
-    if (id_ex_.valid) {
+    if (!trap_in_mem && id_ex_.valid) {
         next_ex_mem = id_ex_;
         const Opcode op = id_ex_.instruction.opcode;
         u64 lhs = id_ex_.lhs;
@@ -393,23 +427,34 @@ void PipelineCPU::tick() {
                 throw MemoryError(ErrorCode::MemoryAlignmentError, "Instruction fetch address is not aligned");
             next_if_id.valid = true;
             next_if_id.pc = fetch_pc_;
-            next_if_id.instruction.raw = memory_.read32(fetch_pc_);
-            next_if_id.predicted_next_pc = fetch_pc_ + 4U;
-            const Instruction fetched = decoder_.decode(next_if_id.instruction.raw);
-            const Opcode fetched_op = fetched.opcode;
-            const bool conditional = fetched_op == Opcode::Beq || fetched_op == Opcode::Bne ||
-                fetched_op == Opcode::Blt || fetched_op == Opcode::Bge ||
-                fetched_op == Opcode::Bltu || fetched_op == Opcode::Bgeu;
-            if (conditional || fetched_op == Opcode::Jalr) {
-                const BranchPrediction prediction = predictor_.predict(fetch_pc_);
-                if (prediction.taken && prediction.target_valid) {
-                    next_if_id.predicted_next_pc = prediction.target;
-                    fetch_pc_ = prediction.target;
+            try {
+                next_if_id.instruction.raw = memory_.read32(fetch_pc_);
+            } catch (const Error& error) {
+                if (error.code() != ErrorCode::OutOfBounds &&
+                    error.code() != ErrorCode::MemoryAccessViolation) throw;
+                fetch_pc_ = csrs_.enter_trap(
+                    TrapCause::InstructionAccessFault, fetch_pc_, fetch_pc_);
+                ++stats_.traps;
+                next_if_id = {};
+            }
+            if (next_if_id.valid) {
+                next_if_id.predicted_next_pc = fetch_pc_ + 4U;
+                const Instruction fetched = decoder_.decode(next_if_id.instruction.raw);
+                const Opcode fetched_op = fetched.opcode;
+                const bool conditional = fetched_op == Opcode::Beq || fetched_op == Opcode::Bne ||
+                    fetched_op == Opcode::Blt || fetched_op == Opcode::Bge ||
+                    fetched_op == Opcode::Bltu || fetched_op == Opcode::Bgeu;
+                if (conditional || fetched_op == Opcode::Jalr) {
+                    const BranchPrediction prediction = predictor_.predict(fetch_pc_);
+                    if (prediction.taken && prediction.target_valid) {
+                        next_if_id.predicted_next_pc = prediction.target;
+                        fetch_pc_ = prediction.target;
+                    } else fetch_pc_ += 4U;
+                } else if (fetched_op == Opcode::Jal) {
+                    next_if_id.predicted_next_pc = fetch_pc_ + immediate_bits(fetched.immediate);
+                    fetch_pc_ = next_if_id.predicted_next_pc;
                 } else fetch_pc_ += 4U;
-            } else if (fetched_op == Opcode::Jal) {
-                next_if_id.predicted_next_pc = fetch_pc_ + immediate_bits(fetched.immediate);
-                fetch_pc_ = next_if_id.predicted_next_pc;
-            } else fetch_pc_ += 4U;
+            }
         }
     }
 
