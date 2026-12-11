@@ -234,7 +234,7 @@ int main() {
     // A user-mode ECALL records cause 8 and MRET restores the saved U mode.
     const std::vector<rvlabs::u32> user_ecall_program{
         0x00000073U,
-        encode_i_raw(8, 0, 0, 2),
+        encode_i_raw(16, 0, 0, 2),
         encode_csr_raw(0x341, 2, 1, 0),
         0x30200073U,
         0x00100073U
@@ -243,7 +243,7 @@ int main() {
     user_ecall.csrs().write(CSRFile::MTVEC, 4);
     user_ecall.csrs().set_privilege(PrivilegeLevel::User);
     user_ecall.run(300);
-    CHECK(user_ecall.csrs().read(CSRFile::MCAUSE) == 8);
+    CHECK(user_ecall.csrs().last_trap().cause == 8);
     CHECK(user_ecall.csrs().privilege() == PrivilegeLevel::User);
 
     // Unsupported encodings become precise illegal-instruction traps.
