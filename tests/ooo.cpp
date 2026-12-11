@@ -133,6 +133,21 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
     };
+    const auto encode_fp_raw = [](int funct7, int rs2, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(funct7) << 25U) |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x53U;
+    };
+    const auto encode_s_raw = [](int immediate, int rs2, int rs1, int funct3, int opcode = 0x23) {
+        const auto value = static_cast<rvlabs::u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | static_cast<rvlabs::u32>(opcode);
+    };
     const std::vector<rvlabs::u32> decoded_m_program{
         encode_i_raw(-9, 0, 0, 1),
         encode_i_raw(4, 0, 0, 2),
@@ -171,6 +186,60 @@ int main() {
     CHECK(decoded_m_core.read_register(15) == 32);
     CHECK(decoded_m_core.read_register(16) == 0x7FFFFFFBU);
     CHECK(decoded_m_core.read_register(17) == static_cast<rvlabs::u64>(-5));
+
+    // OoO RV64F/D uses an independent physical FP register file and typed
+    // dependencies; comparisons write the integer register file.
+    const std::vector<rvlabs::u32> fp_program{
+        encode_fp_raw(0x00, 2, 1, 0, 3),       // FADD.S f3,f1,f2
+        encode_fp_raw(0x04, 1, 3, 0, 4),       // FSUB.S f4,f3,f1
+        encode_fp_raw(0x08, 2, 1, 0, 5),       // FMUL.S f5,f1,f2
+        encode_fp_raw(0x0C, 2, 5, 0, 6),       // FDIV.S f6,f5,f2
+        encode_fp_raw(0x14, 2, 1, 0, 7),       // FMIN.S f7,f1,f2
+        encode_fp_raw(0x14, 2, 1, 1, 8),       // FMAX.S f8,f1,f2
+        encode_fp_raw(0x50, 1, 1, 2, 10),      // FEQ.S x10,f1,f1
+        encode_fp_raw(0x50, 2, 1, 1, 11),      // FLT.S x11,f1,f2
+        encode_fp_raw(0x50, 1, 2, 0, 12),      // FLE.S x12,f2,f1
+        encode_fp_raw(0x01, 11, 10, 0, 13),    // FADD.D f13,f10,f11
+        0x00100073U
+    };
+    OoOCore fp_core(OoOCore::decode_rv64(fp_program));
+    fp_core.write_fp_register(1, FPU::box_single(0x3FC00000U)); // 1.5f
+    fp_core.write_fp_register(2, FPU::box_single(0x40100000U)); // 2.25f
+    fp_core.write_fp_register(10, 0x3FF8000000000000ULL);      // 1.5
+    fp_core.write_fp_register(11, 0x4002000000000000ULL);      // 2.25
+    fp_core.run(500);
+    CHECK(fp_core.read_fp_register(3) == FPU::box_single(0x40700000U)); // 3.75
+    CHECK(fp_core.read_fp_register(4) == FPU::box_single(0x40100000U)); // 2.25
+    CHECK(fp_core.read_fp_register(5) == FPU::box_single(0x40580000U)); // 3.375
+    CHECK(fp_core.read_fp_register(6) == FPU::box_single(0x3FC00000U)); // 1.5
+    CHECK(fp_core.read_fp_register(7) == FPU::box_single(0x3FC00000U));
+    CHECK(fp_core.read_fp_register(8) == FPU::box_single(0x40100000U));
+    CHECK(fp_core.read_register(10) == 1);
+    CHECK(fp_core.read_register(11) == 1);
+    CHECK(fp_core.read_register(12) == 0);
+    CHECK(fp_core.read_fp_register(13) == 0x400E000000000000ULL); // 3.75
+
+    // FLW/FSW and FLD/FSD participate in the same LSQ and preserve the
+    // architectural NaN-boxing rule for single-precision loads.
+    rvlabs::memory::Memory fp_memory(1024);
+    fp_memory.write32(256, 0x3FC00000U);
+    fp_memory.write64(264, 0x4002000000000000ULL);
+    const std::vector<rvlabs::u32> fp_memory_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),    // FLW f1,0(x1)
+        encode_fp_raw(0x00, 1, 1, 0, 2),      // FADD.S f2,f1,f1
+        encode_s_raw(4, 2, 1, 2, 0x27),       // FSW f2,4(x1)
+        encode_i_opcode(8, 1, 3, 3, 0x07),    // FLD f3,8(x1)
+        encode_s_raw(16, 3, 1, 3, 0x27),      // FSD f3,16(x1)
+        0x00100073U
+    };
+    OoOCore fp_memory_core(OoOCore::decode_rv64(fp_memory_program), fp_memory);
+    fp_memory_core.run(300);
+    CHECK(fp_memory_core.read_fp_register(1) == FPU::box_single(0x3FC00000U));
+    CHECK(fp_memory_core.read_fp_register(2) == FPU::box_single(0x40400000U));
+    CHECK(fp_memory.read32(260) == 0x40400000U);
+    CHECK(fp_memory_core.read_fp_register(3) == 0x4002000000000000ULL);
+    CHECK(fp_memory.read64(272) == 0x4002000000000000ULL);
 
     const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
         return (static_cast<rvlabs::u32>(csr) << 20U) |
