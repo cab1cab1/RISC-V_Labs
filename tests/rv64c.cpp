@@ -29,7 +29,10 @@ int main() {
     // Reserved encodings must be rejected, not silently translated.
     assert(!RV64CDecompressor::decompress(0x0000U)); // zero ADDI4SPN immediate
     assert(!RV64CDecompressor::decompress(0x6001U)); // reserved C.LUI destination x0
-    assert(!RV64CDecompressor::decompress(0x0002U)); // reserved C.SLLI x0
+    assert(!RV64CDecompressor::decompress(0x4002U)); // reserved C.LWSP x0
+    assert(RV64CDecompressor::decompress(0x0002U) == 0x00001013U); // C.SLLI x0, 0 (HINT)
+    assert(RV64CDecompressor::decompress(0x8006U) == 0x00100033U); // C.MV x0, x1 (HINT)
+    assert(RV64CDecompressor::decompress(0x9006U) == 0x00100033U); // C.ADD x0, x0, x1 (HINT)
     assert(!RV64CDecompressor::decompress(0x0003U)); // 32-bit prefix is not a compressed instruction
 
     // Every possible halfword has a deterministic, non-throwing result.
