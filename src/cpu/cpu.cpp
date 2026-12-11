@@ -243,96 +243,166 @@ void CPU::reset() {
 
 void CPU::step() {
     if (halted_) return;
-    if ((pc_ & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Instruction address is not 4-byte aligned");
-    const u32 raw = memory_.read32(pc_);
-    const Instruction ins = decoder_.decode(raw);
-    if (!ins.valid()) throw DecodeError("Illegal or unsupported RV64I instruction");
-    const u64 a = registers_.read(ins.rs1);
-    const u64 b = registers_.read(ins.rs2);
-    const u64 next_pc = pc_ + 4U;
-    u64 result = 0;
-    bool write_rd = false;
-    address_t target = next_pc;
 
-    switch (ins.opcode) {
-    case Opcode::Lui: result = std::bit_cast<u64>(ins.immediate); write_rd = true; break;
-    case Opcode::Auipc: result = pc_ + std::bit_cast<u64>(ins.immediate); write_rd = true; break;
-    case Opcode::Jal:
-        result = next_pc; target = pc_ + std::bit_cast<u64>(ins.immediate); write_rd = true; break;
-    case Opcode::Jalr:
-        result = next_pc; target = (a + std::bit_cast<u64>(ins.immediate)) & ~u64{1}; write_rd = true; break;
-    case Opcode::Beq: if (a == b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-    case Opcode::Bne: if (a != b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-    case Opcode::Blt: if (std::bit_cast<i64>(a) < std::bit_cast<i64>(b)) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-    case Opcode::Bge: if (std::bit_cast<i64>(a) >= std::bit_cast<i64>(b)) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-    case Opcode::Bltu: if (a < b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-    case Opcode::Bgeu: if (a >= b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
-    case Opcode::Lb: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(a + std::bit_cast<u64>(ins.immediate))))); write_rd = true; break;
-    case Opcode::Lh: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(a + std::bit_cast<u64>(ins.immediate))))); write_rd = true; break;
-    case Opcode::Lw: result = sext32(memory_.read32(a + std::bit_cast<u64>(ins.immediate))); write_rd = true; break;
-    case Opcode::Ld: result = memory_.read64(a + std::bit_cast<u64>(ins.immediate)); write_rd = true; break;
-    case Opcode::Lbu: result = memory_.read8(a + std::bit_cast<u64>(ins.immediate)); write_rd = true; break;
-    case Opcode::Lhu: result = memory_.read16(a + std::bit_cast<u64>(ins.immediate)); write_rd = true; break;
-    case Opcode::Lwu: result = memory_.read32(a + std::bit_cast<u64>(ins.immediate)); write_rd = true; break;
-    case Opcode::Sb: memory_.write8(a + std::bit_cast<u64>(ins.immediate), static_cast<u8>(b)); break;
-    case Opcode::Sh: memory_.write16(a + std::bit_cast<u64>(ins.immediate), static_cast<u16>(b)); break;
-    case Opcode::Sw: memory_.write32(a + std::bit_cast<u64>(ins.immediate), static_cast<u32>(b)); break;
-    case Opcode::Sd: memory_.write64(a + std::bit_cast<u64>(ins.immediate), b); break;
-    case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
-    case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli:
-    case Opcode::Srai:
-        result = ALU::execute(ins.opcode, a, std::bit_cast<u64>(ins.immediate)); write_rd = true; break;
-    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
-    case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
-    case Opcode::Or: case Opcode::And:
-        result = ALU::execute(ins.opcode, a, b); write_rd = true; break;
-    case Opcode::Addiw: result = sext32(static_cast<u32>(a + std::bit_cast<u64>(ins.immediate))); write_rd = true; break;
-    case Opcode::Slliw: result = sext32(static_cast<u32>(a) << (static_cast<u64>(ins.immediate) & 31U)); write_rd = true; break;
-    case Opcode::Srliw: result = sext32(static_cast<u32>(a) >> (static_cast<u64>(ins.immediate) & 31U)); write_rd = true; break;
-    case Opcode::Sraiw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (static_cast<u64>(ins.immediate) & 31U))); write_rd = true; break;
-    case Opcode::Addw: result = sext32(static_cast<u32>(a + b)); write_rd = true; break;
-    case Opcode::Subw: result = sext32(static_cast<u32>(a - b)); write_rd = true; break;
-    case Opcode::Sllw: result = sext32(static_cast<u32>(a) << (b & 31U)); write_rd = true; break;
-    case Opcode::Srlw: result = sext32(static_cast<u32>(a) >> (b & 31U)); write_rd = true; break;
-    case Opcode::Sraw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (b & 31U))); write_rd = true; break;
-    case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
-    case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
-        const u16 csr = static_cast<u16>(ins.raw >> 20U);
-        const bool immediate = ins.opcode == Opcode::Csrrwi ||
-            ins.opcode == Opcode::Csrrsi || ins.opcode == Opcode::Csrrci;
-        const u64 source = immediate ? ins.rs1 : a;
-        const u64 old_value = csrs_.read(csr);
-        bool write_csr = true;
-        u64 new_value = source;
-        if (ins.opcode == Opcode::Csrrs || ins.opcode == Opcode::Csrrsi) {
-            new_value = old_value | source;
-            write_csr = source != 0;
-        } else if (ins.opcode == Opcode::Csrrc || ins.opcode == Opcode::Csrrci) {
-            new_value = old_value & ~source;
-            write_csr = source != 0;
+    const address_t fault_pc = pc_;
+    u32 raw = 0;
+    Opcode active_opcode = Opcode::Invalid;
+    address_t fault_address = pc_;
+
+    try {
+        if ((pc_ & 3U) != 0)
+            throw MemoryError(ErrorCode::MemoryAlignmentError,
+                "Instruction address is not 4-byte aligned");
+
+        raw = memory_.read32(pc_);
+        const Instruction ins = decoder_.decode(raw);
+        if (!ins.valid()) throw DecodeError("Illegal or unsupported RV64I instruction");
+        active_opcode = ins.opcode;
+
+        const u64 a = registers_.read(ins.rs1);
+        const u64 b = registers_.read(ins.rs2);
+        const u64 next_pc = pc_ + 4U;
+        u64 result = 0;
+        bool write_rd = false;
+        address_t target = next_pc;
+
+        const auto data_address = [&](std::size_t width) {
+            const address_t address = a + std::bit_cast<u64>(ins.immediate);
+            fault_address = address;
+            if (width > 1U && (address & static_cast<address_t>(width - 1U)) != 0)
+                throw MemoryError(ErrorCode::MemoryAlignmentError,
+                    "Misaligned data access");
+            return address;
+        };
+
+        switch (ins.opcode) {
+        case Opcode::Lui: result = std::bit_cast<u64>(ins.immediate); write_rd = true; break;
+        case Opcode::Auipc: result = pc_ + std::bit_cast<u64>(ins.immediate); write_rd = true; break;
+        case Opcode::Jal:
+            result = next_pc; target = pc_ + std::bit_cast<u64>(ins.immediate); write_rd = true;
+            fault_address = target;
+            break;
+        case Opcode::Jalr:
+            result = next_pc; target = (a + std::bit_cast<u64>(ins.immediate)) & ~u64{1};
+            write_rd = true; fault_address = target;
+            break;
+        case Opcode::Beq: if (a == b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
+        case Opcode::Bne: if (a != b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
+        case Opcode::Blt: if (std::bit_cast<i64>(a) < std::bit_cast<i64>(b)) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
+        case Opcode::Bge: if (std::bit_cast<i64>(a) >= std::bit_cast<i64>(b)) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
+        case Opcode::Bltu: if (a < b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
+        case Opcode::Bgeu: if (a >= b) target = pc_ + std::bit_cast<u64>(ins.immediate); break;
+        case Opcode::Lb: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int8_t>(memory_.read8(data_address(1))))); write_rd = true; break;
+        case Opcode::Lh: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(memory_.read16(data_address(2))))); write_rd = true; break;
+        case Opcode::Lw: result = sext32(memory_.read32(data_address(4))); write_rd = true; break;
+        case Opcode::Ld: result = memory_.read64(data_address(8)); write_rd = true; break;
+        case Opcode::Lbu: result = memory_.read8(data_address(1)); write_rd = true; break;
+        case Opcode::Lhu: result = memory_.read16(data_address(2)); write_rd = true; break;
+        case Opcode::Lwu: result = memory_.read32(data_address(4)); write_rd = true; break;
+        case Opcode::Sb: memory_.write8(data_address(1), static_cast<u8>(b)); break;
+        case Opcode::Sh: memory_.write16(data_address(2), static_cast<u16>(b)); break;
+        case Opcode::Sw: memory_.write32(data_address(4), static_cast<u32>(b)); break;
+        case Opcode::Sd: memory_.write64(data_address(8), b); break;
+        case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
+        case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli:
+        case Opcode::Srai:
+            result = ALU::execute(ins.opcode, a, std::bit_cast<u64>(ins.immediate)); write_rd = true; break;
+        case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
+        case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
+        case Opcode::Or: case Opcode::And:
+            result = ALU::execute(ins.opcode, a, b); write_rd = true; break;
+        case Opcode::Addiw: result = sext32(static_cast<u32>(a + std::bit_cast<u64>(ins.immediate))); write_rd = true; break;
+        case Opcode::Slliw: result = sext32(static_cast<u32>(a) << (static_cast<u64>(ins.immediate) & 31U)); write_rd = true; break;
+        case Opcode::Srliw: result = sext32(static_cast<u32>(a) >> (static_cast<u64>(ins.immediate) & 31U)); write_rd = true; break;
+        case Opcode::Sraiw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (static_cast<u64>(ins.immediate) & 31U))); write_rd = true; break;
+        case Opcode::Addw: result = sext32(static_cast<u32>(a + b)); write_rd = true; break;
+        case Opcode::Subw: result = sext32(static_cast<u32>(a - b)); write_rd = true; break;
+        case Opcode::Sllw: result = sext32(static_cast<u32>(a) << (b & 31U)); write_rd = true; break;
+        case Opcode::Srlw: result = sext32(static_cast<u32>(a) >> (b & 31U)); write_rd = true; break;
+        case Opcode::Sraw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (b & 31U))); write_rd = true; break;
+        case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
+        case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
+            const u16 csr = static_cast<u16>(ins.raw >> 20U);
+            const bool immediate = ins.opcode == Opcode::Csrrwi ||
+                ins.opcode == Opcode::Csrrsi || ins.opcode == Opcode::Csrrci;
+            const u64 source = immediate ? ins.rs1 : a;
+            const u64 old_value = csrs_.read(csr);
+            bool write_csr = true;
+            u64 new_value = source;
+            if (ins.opcode == Opcode::Csrrs || ins.opcode == Opcode::Csrrsi) {
+                new_value = old_value | source;
+                write_csr = source != 0;
+            } else if (ins.opcode == Opcode::Csrrc || ins.opcode == Opcode::Csrrci) {
+                new_value = old_value & ~source;
+                write_csr = source != 0;
+            }
+            if (write_csr) csrs_.write(csr, new_value);
+            result = old_value;
+            write_rd = true;
+            break;
         }
-        if (write_csr) csrs_.write(csr, new_value);
-        result = old_value;
-        write_rd = true;
-        break;
+        case Opcode::Mret: target = csrs_.return_from_trap(); break;
+        case Opcode::Ecall:
+            target = csrs_.enter_trap(
+                csrs_.privilege() == PrivilegeLevel::User
+                    ? TrapCause::EnvironmentCallFromUser
+                    : TrapCause::EnvironmentCallFromMachine,
+                pc_, 0);
+            break;
+        case Opcode::Fence: break;
+        case Opcode::Ebreak: halted_ = true; break;
+        case Opcode::Invalid: throw DecodeError("Invalid instruction");
+        }
+
+        fault_address = target;
+        if ((target & 3U) != 0)
+            throw MemoryError(ErrorCode::MemoryAlignmentError,
+                "Control transfer target is not 4-byte aligned");
+
+        if (write_rd) registers_.write(ins.rd, result);
+        pc_ = target;
+        ++instructions_executed_;
+        csrs_.set_counters(instructions_executed_, instructions_executed_);
+    } catch (const Error& error) {
+        TrapCause cause = TrapCause::IllegalInstruction;
+        u64 trap_value = raw;
+        switch (error.code()) {
+        case ErrorCode::InvalidInstruction:
+        case ErrorCode::IllegalOperation:
+            cause = TrapCause::IllegalInstruction;
+            break;
+        case ErrorCode::MemoryAlignmentError:
+            if (active_opcode == Opcode::Lb || active_opcode == Opcode::Lh ||
+                active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
+                active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
+                active_opcode == Opcode::Lwu)
+                cause = TrapCause::LoadAddressMisaligned;
+            else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
+                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd)
+                cause = TrapCause::StoreAddressMisaligned;
+            else
+                cause = TrapCause::InstructionAddressMisaligned;
+            trap_value = fault_address;
+            break;
+        case ErrorCode::OutOfBounds:
+        case ErrorCode::MemoryAccessViolation:
+            if (active_opcode == Opcode::Lb || active_opcode == Opcode::Lh ||
+                active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
+                active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
+                active_opcode == Opcode::Lwu)
+                cause = TrapCause::LoadAccessFault;
+            else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
+                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd)
+                cause = TrapCause::StoreAccessFault;
+            else
+                cause = TrapCause::InstructionAccessFault;
+            trap_value = fault_address;
+            break;
+        default:
+            throw;
+        }
+        pc_ = csrs_.enter_trap(cause, fault_pc, trap_value);
     }
-    case Opcode::Mret: target = csrs_.return_from_trap(); break;
-    case Opcode::Ecall:
-        target = csrs_.enter_trap(
-            csrs_.privilege() == PrivilegeLevel::User
-                ? TrapCause::EnvironmentCallFromUser
-                : TrapCause::EnvironmentCallFromMachine,
-            pc_, 0);
-        break;
-    case Opcode::Fence: break;
-    case Opcode::Ebreak: halted_ = true; break;
-    case Opcode::Invalid: throw DecodeError("Invalid instruction");
-    }
-    if (write_rd) registers_.write(ins.rd, result);
-    if ((target & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Control transfer target is not 4-byte aligned");
-    pc_ = target;
-    ++instructions_executed_;
-    csrs_.set_counters(instructions_executed_, instructions_executed_);
 }
 
 void CPU::run(cycle_t max_instructions) {
