@@ -53,6 +53,10 @@ struct OoInstruction {
     bool fp_destination = false;
     bool fp_source1 = false;
     bool fp_source2 = false;
+    bool has_explicit_pc = false;
+    bool target_is_byte_address = false;
+    u8 instruction_length = 4;
+    u64 pc_bytes = 0;
     u32 raw = 0;
 };
 
@@ -119,6 +123,7 @@ public:
 
     // Decode a raw 32-bit RV64 program into the supported OoO micro-op subset.
     [[nodiscard]] static std::vector<OoInstruction> decode_rv64(const std::vector<u32>& program);
+    [[nodiscard]] static std::vector<OoInstruction> decode_rv64c(const std::vector<u16>& halfwords);
 
     void reset();
     void tick();
@@ -133,7 +138,8 @@ public:
     [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
     [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
-    [[nodiscard]] u64 pc() const noexcept { return static_cast<u64>(pc_) * 4U; }
+    [[nodiscard]] u64 pc() const noexcept { return pc_ < program_.size() ?
+        (program_[pc_].has_explicit_pc ? program_[pc_].pc_bytes : static_cast<u64>(pc_) * 4U) : architectural_pc_; }
     [[nodiscard]] std::size_t reorder_buffer_size() const noexcept { return rob_.size(); }
     [[nodiscard]] std::size_t reservation_station_size() const noexcept { return stations_.size(); }
 
@@ -146,6 +152,7 @@ private:
         std::size_t sequence = 0;
         u64 pc = 0;
         u64 next_pc = 0;
+        u32 raw_instruction = 0;
         u8 architectural_destination = 0;
         std::size_t new_physical = no_register;
         std::size_t old_physical = no_register;
@@ -185,6 +192,7 @@ private:
         bool destination_fp = false;
         bool source1_fp = false;
         bool source2_fp = false;
+        bool target_is_byte_address = false;
     };
     struct LoadStoreEntry {
         std::size_t sequence = 0;
@@ -248,6 +256,8 @@ private:
     void flush_speculation();
     void reclaim_physical_registers();
     void wake_dependents(std::size_t physical, bool fp, u64 value);
+    [[nodiscard]] u64 instruction_pc(std::size_t index) const noexcept;
+    [[nodiscard]] std::optional<std::size_t> instruction_index(u64 byte_pc) const noexcept;
     void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
 };
