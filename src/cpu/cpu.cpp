@@ -399,8 +399,12 @@ void CPU::step() {
             raw = *expanded;
             instruction_length = 2;
         } else {
-            if (!RV64CDecompressor::is_32bit_prefix(first_half))
+            if (!RV64CDecompressor::is_32bit_prefix(first_half)) {
+                // Preserve the low 32 instruction bits in mtval for unsupported
+                // longer encodings when those bytes are available.
+                raw = memory_.read32(pc_);
                 throw DecodeError("Unsupported instruction length prefix");
+            }
             raw = memory_.read32(pc_);
         }
         const Instruction ins = decoder_.decode(raw);
