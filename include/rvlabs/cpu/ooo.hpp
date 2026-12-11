@@ -55,6 +55,7 @@ struct OoInstruction {
     bool fp_source2 = false;
     bool has_explicit_pc = false;
     bool target_is_byte_address = false;
+    bool ialign_16 = false;
     u8 instruction_length = 4;
     u64 pc_bytes = 0;
     u32 raw = 0;
@@ -230,6 +231,7 @@ private:
     std::array<u64, architectural_registers> architectural_fp_{};
     std::size_t pc_ = 0;
     u64 architectural_pc_ = 0;
+    bool ialign_16_ = false;
     std::size_t next_sequence_ = 0;
     bool halt_dispatched_ = false;
     bool halted_ = false;
