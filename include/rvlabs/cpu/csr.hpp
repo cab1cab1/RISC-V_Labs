@@ -50,6 +50,7 @@ public:
 
     void set_counters(u64 cycles, u64 retired) noexcept;
     [[nodiscard]] PrivilegeLevel privilege() const noexcept { return privilege_; }
+    void set_privilege(PrivilegeLevel level);
     [[nodiscard]] const TrapRecord& last_trap() const noexcept { return last_trap_; }
     [[nodiscard]] address_t trap_vector(u64 cause, bool interrupt) const noexcept;
 
