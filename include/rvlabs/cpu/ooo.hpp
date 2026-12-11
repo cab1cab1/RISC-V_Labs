@@ -143,6 +143,7 @@ private:
         u8 atomic_operation = 0;
         OoOpcode opcode = OoOpcode::Halt;
         u64 csr_source = 0;
+        u16 csr_address = 0;
         bool fault = false;
         OoOTrapCause fault_cause = OoOTrapCause::InstructionAccessFault;
         u64 fault_value = 0;
