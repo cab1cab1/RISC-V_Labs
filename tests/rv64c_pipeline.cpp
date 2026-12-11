@@ -1,6 +1,5 @@
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/cpu/cpu.hpp"
-#include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/memory/memory.hpp"
 
 #include <cstdint>
