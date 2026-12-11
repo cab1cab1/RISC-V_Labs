@@ -7,12 +7,13 @@ in C++23. It is intended as an experimental environment for instruction-set
 simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
-> **Development status:** Functional CPU/GPU foundations with a five-stage
-> in-order CPU pipeline, bimodal branch prediction, variable-latency data-cache
-> stalls, machine CSR instructions, and synchronous trap delivery for the
-> implemented instruction and memory faults. The GPU has a small warp-synchronous
-> SIMT integer engine. Interrupt arbitration, advanced ISA extensions, divergence,
-> out-of-order execution, and multicore coherence remain future work.
+> **Development status:** Working experimental CPU and GPU simulator foundations.
+> The CPU includes an RV64I integer subset, functional interpreter, five-stage
+> in-order pipeline, branch prediction, optional data-cache stalls, machine CSR
+> operations, and synchronous traps for implemented fault classes. The GPU includes
+> per-warp scheduling, nested SIMT divergence/reconvergence, integer operations,
+> shared-memory loads/stores, and simplified transaction coalescing. This is not a
+> complete RISC-V implementation or a cycle-accurate model.
 
 ## Architecture goals
 
@@ -140,11 +141,13 @@ with the generated platform packages attached.
 - [x] Basic simulation clock and scheduler
 - [x] Initial GPU warp/lane bookkeeping
 - [x] Experimental 32-bit SIMT integer instruction execution across resident warps
+- [x] Per-warp program counters and nested structured divergence/reconvergence
+- [x] Per-lane 64-bit address registers, 32-bit memory operations, and simplified 128-byte transaction coalescing
 - [x] Automated memory, decoder, CPU-program, scheduler, and GPU bookkeeping tests
 - [x] Cross-platform CI packaging
 - [x] Dependency-free CPU interpreter/pipeline and GPU SIMT microbenchmark target
-- [x] RV64I instruction decoder (RV64I integer instruction subset implemented; legality tests expanding)
-- [x] Functional RV64I instruction execution (single-step interpreter; no pipeline timing)
+- [x] RV64I integer-subset decoder (the full RV64I specification is not implemented)
+- [x] Functional execution for the implemented integer subset (single-step interpreter)
 - [x] Initial five-stage in-order CPU pipeline (ALU, branch, load/store subset)
 - [x] EX/MEM and MEM/WB forwarding, load-use interlock, and taken-branch flushing
 - [x] Pipeline execution for the implemented RV64I integer instruction set (differential coverage)
@@ -154,8 +157,6 @@ with the generated platform packages attached.
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
-- [x] SIMT 32-bit global-memory loads/stores with 64-bit per-lane addresses and 128-byte transaction coalescing
-- [x] SIMT structured branch divergence/reconvergence with nested masks and per-warp program counters
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
 - [ ] Performance visualization
