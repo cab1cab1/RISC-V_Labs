@@ -156,6 +156,12 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::FeqD: out.opcode = OoOpcode::FpEqualD; out.fp_source1 = out.fp_source2 = true; break;
         case Opcode::FltD: out.opcode = OoOpcode::FpLessD; out.fp_source1 = out.fp_source2 = true; break;
         case Opcode::FleD: out.opcode = OoOpcode::FpLessEqualD; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FclassS: out.opcode = OoOpcode::FpClassS; out.fp_source1 = true; break;
+        case Opcode::FclassD: out.opcode = OoOpcode::FpClassD; out.fp_source1 = true; break;
+        case Opcode::FmvXW: out.opcode = OoOpcode::FpMoveToIntW; out.fp_source1 = true; break;
+        case Opcode::FmvXD: out.opcode = OoOpcode::FpMoveToIntD; out.fp_source1 = true; break;
+        case Opcode::FmvWX: out.opcode = OoOpcode::FpMoveFromIntW; out.fp_destination = true; break;
+        case Opcode::FmvDX: out.opcode = OoOpcode::FpMoveFromIntD; out.fp_destination = true; break;
         case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
         case Opcode::Csrrs: out.opcode = OoOpcode::CsrReadSet; break;
         case Opcode::Csrrc: out.opcode = OoOpcode::CsrReadClear; break;
@@ -1018,6 +1024,12 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
     case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
     case OoOpcode::Jump: case OoOpcode::JumpAndLink:
     case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
+    case OoOpcode::FpClassS: return FPU::classify(lhs, FpFormat::Binary32);
+    case OoOpcode::FpClassD: return FPU::classify(lhs, FpFormat::Binary64);
+    case OoOpcode::FpMoveToIntW: return sign_extend_word(static_cast<u32>(lhs));
+    case OoOpcode::FpMoveToIntD: return lhs;
+    case OoOpcode::FpMoveFromIntW: return FPU::box_single(static_cast<u32>(lhs));
+    case OoOpcode::FpMoveFromIntD: return lhs;
     case OoOpcode::FpAddS: case OoOpcode::FpSubS: case OoOpcode::FpMulS:
     case OoOpcode::FpDivS: case OoOpcode::FpMinS: case OoOpcode::FpMaxS:
     case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectNegateS:
