@@ -93,6 +93,8 @@ public:
 
     explicit OoOCore(std::vector<OoInstruction> program, OoOConfig config = {});
     OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoOConfig config = {});
+    OoOCore(std::vector<OoInstruction> program, memory::Memory& memory,
+            memory::CoherentMemory& coherent, std::size_t core_id, OoOConfig config = {});
 
     // Decode a raw 32-bit RV64 program into the supported OoO micro-op subset.
     [[nodiscard]] static std::vector<OoInstruction> decode_rv64(const std::vector<u32>& program);
