@@ -239,7 +239,7 @@ void PipelineCPU::tick() {
             if (!coherent_) throw DecodeError("RV64A pipeline execution requires coherent memory");
             const std::size_t width = ex_mem_.instruction.funct3 == 2 ? 4U : 8U;
             ensure_alignment(width);
-            const u8 operation = static_cast<u8>(ex_mem_.instruction.immediate);
+            const u8 operation = static_cast<u8>((ex_mem_.instruction.raw >> 27U) & 0x1FU);
             if (operation == 0b00010) {
                 next_mem_wb.result = coherent_->load_reserved(core_id_, address, width);
             } else if (operation == 0b00011) {

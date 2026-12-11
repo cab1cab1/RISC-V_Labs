@@ -213,7 +213,6 @@ Instruction Decoder::decode(u32 raw) const {
         case 0b00100: case 0b01000: case 0b01100:
         case 0b10000: case 0b10100: case 0b11000: case 0b11100:
             out.opcode = Opcode::Atomic;
-            out.immediate = funct5;
             break;
         default: break;
         }
@@ -429,7 +428,7 @@ void CPU::step() {
             if (!coherent_) throw DecodeError("RV64A requires a coherent-memory attachment");
             const std::size_t width = ins.funct3 == 2 ? 4U : 8U;
             const address_t address = data_address(width);
-            const u8 operation = static_cast<u8>(ins.immediate);
+            const u8 operation = static_cast<u8>((ins.raw >> 27U) & 0x1FU);
             if (operation == 0b00010) {
                 result = coherent_->load_reserved(core_id_, address, width);
             } else if (operation == 0b00011) {
