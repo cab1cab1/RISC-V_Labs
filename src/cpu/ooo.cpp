@@ -1,6 +1,7 @@
 #include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/cpu/rv64c.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
@@ -28,6 +29,9 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         const Instruction ins = decoder.decode(program[pc]);
         OoInstruction out{};
         out.raw = program[pc];
+        out.has_explicit_pc = true;
+        out.pc_bytes = static_cast<u64>(pc) * 4U;
+        out.instruction_length = 4;
         if (!ins.valid()) {
             out.opcode = OoOpcode::Illegal;
             decoded.push_back(out);
@@ -189,6 +193,98 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         default:
             out.opcode = OoOpcode::Illegal;
             break;
+        }
+        decoded.push_back(out);
+    }
+    return decoded;
+}
+
+std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u16>& halfwords) {
+    struct EncodedInstruction {
+        u32 decoded_raw = 0;
+        u32 original_raw = 0;
+        u64 pc = 0;
+        u8 length = 2;
+    };
+    std::vector<EncodedInstruction> encoded;
+    encoded.reserve(halfwords.size());
+    Decoder decoder;
+    for (std::size_t offset = 0; offset < halfwords.size();) {
+        const u16 first = halfwords[offset];
+        EncodedInstruction item{};
+        item.pc = static_cast<u64>(offset) * 2U;
+        item.original_raw = first;
+        if ((first & 3U) != 3U) {
+            item.decoded_raw = RV64CDecompressor::decompress(first).value_or(0xFFFFFFFFU);
+            item.length = 2;
+            ++offset;
+        } else if (RV64CDecompressor::is_32bit_prefix(first) && offset + 1U < halfwords.size()) {
+            item.decoded_raw = static_cast<u32>(first) |
+                (static_cast<u32>(halfwords[offset + 1U]) << 16U);
+            item.original_raw = item.decoded_raw;
+            item.length = 4;
+            offset += 2U;
+        } else {
+            // Reserved/unsupported longer prefixes and truncated 32-bit words
+            // become precise illegal-instruction entries rather than reads
+            // beyond the supplied instruction stream.
+            item.decoded_raw = 0xFFFFFFFFU;
+            item.length = 2;
+            ++offset;
+        }
+        encoded.push_back(item);
+    }
+
+    std::vector<OoInstruction> decoded;
+    decoded.reserve(encoded.size());
+    for (const auto& item : encoded) {
+        const Instruction ins = decoder.decode(item.decoded_raw);
+        OoInstruction out{};
+        out.raw = item.original_raw;
+        out.pc_bytes = item.pc;
+        out.instruction_length = item.length;
+        out.has_explicit_pc = true;
+        if (!ins.valid()) {
+            out.opcode = OoOpcode::Illegal;
+            decoded.push_back(out);
+            continue;
+        }
+
+        out.rd = ins.rd;
+        out.rs1 = ins.rs1;
+        out.rs2 = ins.rs2;
+        out.immediate = ins.immediate;
+        if (ins.opcode == Opcode::Jal || ins.opcode == Opcode::Beq ||
+            ins.opcode == Opcode::Bne || ins.opcode == Opcode::Blt ||
+            ins.opcode == Opcode::Bge || ins.opcode == Opcode::Bltu ||
+            ins.opcode == Opcode::Bgeu) {
+            const i64 target = static_cast<i64>(item.pc) + ins.immediate;
+            out.immediate = target;
+            out.target_is_byte_address = true;
+            out.link_value = item.pc + item.length;
+            if (ins.opcode == Opcode::Jal) {
+                out.opcode = ins.rd == 0 ? OoOpcode::Jump : OoOpcode::JumpAndLink;
+            } else {
+                switch (ins.opcode) {
+                case Opcode::Beq: out.opcode = OoOpcode::BranchEqual; break;
+                case Opcode::Bne: out.opcode = OoOpcode::BranchNotEqual; break;
+                case Opcode::Blt: out.opcode = OoOpcode::BranchLessThan; break;
+                case Opcode::Bge: out.opcode = OoOpcode::BranchGreaterEqual; break;
+                case Opcode::Bltu: out.opcode = OoOpcode::BranchLessThanUnsigned; break;
+                case Opcode::Bgeu: out.opcode = OoOpcode::BranchGreaterEqualUnsigned; break;
+                default: out.opcode = OoOpcode::Illegal; break;
+                }
+            }
+        } else {
+            out = decode_rv64({item.decoded_raw}).front();
+            out.raw = item.original_raw;
+            out.pc_bytes = item.pc;
+            out.instruction_length = item.length;
+            out.has_explicit_pc = true;
+            if (out.opcode == OoOpcode::AddUpperImmediate)
+                out.immediate = static_cast<i64>(item.pc) + ins.immediate;
+            if (out.opcode == OoOpcode::JumpRegisterAndLink)
+                out.link_value = item.pc + item.length;
         }
         decoded.push_back(out);
     }
