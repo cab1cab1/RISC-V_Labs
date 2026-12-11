@@ -203,7 +203,7 @@ private:
     std::size_t recovery_target_ = 0;
     Statistics stats_{};
     OoOTrap trap_{};
-    CSRFile csrs_{};\n    CSRFile csrs_{};
+    CSRFile csrs_{};
 
     [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
     [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
@@ -217,7 +217,9 @@ private:
     [[nodiscard]] u64 execute_atomic(const ReorderEntry& entry);
     void retire();
     void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);
-    void flush_speculation();\n    void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);\n    void flush_speculation();
+    void retire();
+    void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);
+    void flush_speculation();
     void reclaim_physical_registers();
     void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
