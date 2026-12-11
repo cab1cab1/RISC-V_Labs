@@ -36,7 +36,8 @@ is no multi-level hierarchy, write-back policy, or coherence model.
 ### CPU
 
 - 32 integer registers; x0 always reads as zero and ignores writes.
-- Decoder and functional single-step interpreter for an implemented RV64I integer subset.
+- Decoder and functional single-step interpreter for an implemented RV64I integer subset plus RV64M integer multiply/divide operations.
+- RV64M includes MUL/MULH/MULHSU/MULHU, DIV/DIVU, REM/REMU, and RV64 word variants. Defined divide-by-zero and signed-overflow cases are handled without invoking C++ undefined behavior.
 - Includes 32-bit word arithmetic and word shift instructions.
 - Loads and stores use the memory model above.
 - EBREAK currently terminates the simple interpreter run loop.
@@ -64,7 +65,7 @@ a delivered architectural breakpoint exception. The interrupt-entry state
 transition helper exists, but external interrupt pending/enabled arbitration
 and automatic interrupt delivery are not wired into the pipeline. The model
 does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
-point, compressed instructions, or vector extensions.
+point, compressed instructions, or vector extensions. RV64M is now implemented in both the interpreter and five-stage pipeline; RV64A atomics, RV64F/D, RV64C, and RVV remain future work.
 
 ### GPU
 
