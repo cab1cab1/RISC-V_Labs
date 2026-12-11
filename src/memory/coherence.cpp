@@ -17,7 +17,8 @@ CoherentMemory::CoherentMemory(Memory& backing, std::size_t core_count,
                                std::size_t cache_lines_per_core,
                                std::size_t line_size)
     : backing_(backing), capacity_(cache_lines_per_core), line_size_(line_size),
-      caches_(core_count), statistics_(core_count) {
+      caches_(core_count), statistics_(core_count),
+      reservation_valid_(core_count, false), reservation_line_(core_count, 0) {
     if (core_count == 0 || cache_lines_per_core == 0 ||
         !power_of_two(line_size_) || line_size_ > backing_.size()) {
         throw Error(ErrorCode::InvalidConfiguration,
@@ -150,11 +151,22 @@ u64 CoherentMemory::read_value(std::size_t core, address_t address, std::size_t 
     return result;
 }
 
+void CoherentMemory::invalidate_reservations(u64 line_number) noexcept {
+    for (std::size_t core = 0; core < reservation_valid_.size(); ++core) {
+        if (reservation_valid_[core] && reservation_line_[core] == line_number)
+            reservation_valid_[core] = false;
+    }
+}
+
 void CoherentMemory::write_value(std::size_t core, address_t address,
                                  u64 value, std::size_t width) {
     validate_core(core);
     validate_access(address, width);
     ++statistics_[core].writes;
+    const u64 first_line = address / line_size_;
+    const u64 last_line = (address + static_cast<address_t>(width - 1U)) / line_size_;
+    for (u64 line = first_line; line <= last_line; ++line)
+        invalidate_reservations(line);
     for (std::size_t i = 0; i < width; ++i)
         write_byte(core, address + static_cast<address_t>(i),
             static_cast<u8>(value >> (i * 8U)));
@@ -183,6 +195,41 @@ void CoherentMemory::write32(std::size_t core, address_t address, u32 value) {
 }
 void CoherentMemory::write64(std::size_t core, address_t address, u64 value) {
     write_value(core, address, value, 8);
+}
+
+u64 CoherentMemory::load_reserved64(std::size_t core, address_t address) {
+    validate_core(core);
+    if ((address & 7U) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned LR.D address");
+    const u64 value = read64(core, address);
+    reservation_valid_[core] = true;
+    reservation_line_[core] = address / line_size_;
+    ++statistics_[core].atomic_operations;
+    return value;
+}
+
+u64 CoherentMemory::store_conditional64(std::size_t core, address_t address, u64 value) {
+    validate_core(core);
+    if ((address & 7U) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned SC.D address");
+    validate_access(address, 8);
+    const bool success = reservation_valid_[core] &&
+        reservation_line_[core] == address / line_size_;
+    reservation_valid_[core] = false;
+    ++statistics_[core].atomic_operations;
+    if (!success) return 1;
+    write64(core, address, value);
+    return 0;
+}
+
+u64 CoherentMemory::atomic_fetch_add64(std::size_t core, address_t address, u64 value) {
+    validate_core(core);
+    if ((address & 7U) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned AMOADD.D address");
+    const u64 previous = read64(core, address);
+    write64(core, address, previous + value);
+    ++statistics_[core].atomic_operations;
+    return previous;
 }
 
 void CoherentMemory::flush() {
