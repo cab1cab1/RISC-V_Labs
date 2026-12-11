@@ -129,7 +129,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             break;
         case Opcode::Atomic:
             out.opcode = OoOpcode::Atomic;
-            out.immediate = static_cast<i64>((program[pc] >> 27U) & 0x1FU);
+            out.immediate = static_cast<i64>((ins.raw >> 27U) & 0x1FU);
             out.memory_width = ins.funct3 == 2 ? 4 : 8;
             break;
         case Opcode::Fence:
@@ -722,7 +722,8 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
     case OoOpcode::Jump: case OoOpcode::JumpAndLink:
     case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
-    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence: return 0;
+    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence:
+    case OoOpcode::Atomic: return 0;
     case OoOpcode::Halt: return 0;
     }
     return 0;
