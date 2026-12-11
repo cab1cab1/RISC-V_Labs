@@ -32,6 +32,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         out.has_explicit_pc = true;
         out.pc_bytes = static_cast<u64>(pc) * 4U;
         out.instruction_length = 4;
+        out.ialign_16 = false;
         if (!ins.valid()) {
             out.opcode = OoOpcode::Illegal;
             decoded.push_back(out);
@@ -244,6 +245,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u16>& halfwor
         out.pc_bytes = item.pc;
         out.instruction_length = item.length;
         out.has_explicit_pc = true;
+        out.ialign_16 = true;
         if (!ins.valid()) {
             out.opcode = OoOpcode::Illegal;
             decoded.push_back(out);
@@ -281,6 +283,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u16>& halfwor
             out.pc_bytes = item.pc;
             out.instruction_length = item.length;
             out.has_explicit_pc = true;
+            out.ialign_16 = true;
             if (out.opcode == OoOpcode::AddUpperImmediate)
                 out.immediate = static_cast<i64>(item.pc) + ins.immediate;
             if (out.opcode == OoOpcode::JumpRegisterAndLink)
@@ -366,6 +369,8 @@ void OoOCore::reset() {
     fp_rename_map_.fill(0);
     pc_ = 0;
     architectural_pc_ = 0;
+    ialign_16_ = std::any_of(program_.begin(), program_.end(),
+        [](const OoInstruction& instruction) { return instruction.ialign_16; });
     next_sequence_ = 0;
     halt_dispatched_ = false;
     halted_ = false;
@@ -1061,6 +1066,12 @@ void OoOCore::complete(const Executing& item) {
             item.operation.opcode == OoOpcode::JumpRegisterAndLink) {
             target_bytes = (item.operation.value1 +
                 static_cast<u64>(item.operation.immediate)) & ~u64{1};
+            if (!ialign_16_ && (target_bytes & 2U) != 0) {
+                entry->fault = true;
+                entry->fault_cause = OoOTrapCause::InstructionAddressMisaligned;
+                entry->fault_value = target_bytes;
+                return;
+            }
             target_index = instruction_index(target_bytes);
         } else if (item.operation.target_is_byte_address) {
             if (item.operation.immediate < 0) {
@@ -1169,7 +1180,8 @@ void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value
     }
     const address_t target = csrs_.enter_trap(architectural_cause, entry.pc, value);
     flush_speculation();
-    const auto target_index = (target & 1U) == 0 ? instruction_index(target) : std::nullopt;
+    const auto target_index = ((target & 1U) == 0 && (ialign_16_ || (target & 2U) == 0))
+        ? instruction_index(target) : std::nullopt;
     if (!target_index) {
         pc_ = program_.size();
         architectural_pc_ = target;
@@ -1206,7 +1218,8 @@ void OoOCore::retire() {
                     take_trap(entry, OoOTrapCause::InstructionAddressMisaligned, target);
                     return;
                 }
-                const auto return_index = instruction_index(target);
+                const auto return_index = ((target & 1U) == 0 && (ialign_16_ || (target & 2U) == 0))
+                    ? instruction_index(target) : std::nullopt;
                 (void)csrs_.return_from_trap();
                 rob_.pop_front();
                 ++stats_.retired;
@@ -1215,7 +1228,8 @@ void OoOCore::retire() {
                 if (!return_index) {
                     trap_ = {true, target, OoOTrapCause::InstructionAccessFault, target};
                     const address_t vector = csrs_.enter_trap(TrapCause::InstructionAccessFault, target, target);
-                    const auto vector_index = (vector & 1U) == 0 ? instruction_index(vector) : std::nullopt;
+                    const auto vector_index = ((vector & 1U) == 0 && (ialign_16_ || (vector & 2U) == 0))
+                        ? instruction_index(vector) : std::nullopt;
                     if (!vector_index) {
                         halted_ = true; pc_ = program_.size(); architectural_pc_ = vector;
                     } else {
