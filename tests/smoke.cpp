@@ -665,6 +665,19 @@ int main() {
     }
     CHECK(memory_gpu.statistics().memory_operations == 64);
     CHECK(memory_gpu.statistics().memory_transactions == 2);
+    CHECK(memory_gpu.statistics().memory_bank_conflicts == 0);
+
+    // Strided accesses mapping distinct words to one of 32 banks conflict.
+    memory::Memory bank_memory(4096);
+    gpu::GPU bank_gpu(1);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+        bank_gpu.warp(0).lane(lane).write_address_register(1, lane * 128U);
+        bank_gpu.warp(0).lane(lane).write_register(2, static_cast<u32>(lane + 1U));
+    }
+    bank_gpu.run({{gpu::Opcode::Store32, 0, 1, 2, 0},
+                  {gpu::Opcode::Halt, 0, 0, 0, 0}}, bank_memory, 4);
+    CHECK(bank_gpu.statistics().memory_bank_conflicts == 31);
+    CHECK(bank_gpu.statistics().memory_transactions == 32);
     check_error([&] {
         gpu::GPU no_memory_gpu(1);
         no_memory_gpu.run({{gpu::Opcode::Load32, 1, 2, 0, 0}}, 4);
