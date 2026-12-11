@@ -113,6 +113,21 @@ void CSRFile::set_privilege(PrivilegeLevel level) {
     privilege_ = level;
 }
 
+bool CSRFile::pending_interrupt(u64& cause) const noexcept {
+    const u64 pending = mie_ & mip_;
+    if (privilege_ == PrivilegeLevel::Machine && (mstatus_ & MSTATUS_MIE) == 0)
+        return false;
+    // The privileged architecture's machine-level priority is external,
+    // software, then timer. Only implemented pending/enabled bits participate.
+    constexpr u64 machine_external = u64{1} << 11U;
+    constexpr u64 machine_software = u64{1} << 3U;
+    constexpr u64 machine_timer = u64{1} << 7U;
+    if ((pending & machine_external) != 0) { cause = 11; return true; }
+    if ((pending & machine_software) != 0) { cause = 3; return true; }
+    if ((pending & machine_timer) != 0) { cause = 7; return true; }
+    return false;
+}
+
 void CSRFile::set_counters(u64 cycles, u64 retired) noexcept {
     cycles_ = cycles;
     retired_ = retired;
