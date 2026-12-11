@@ -406,38 +406,48 @@ void PipelineCPU::tick() {
     } else {
         bool trapped_in_decode = false;
         if (if_id_.valid) {
-            const Instruction ins = decoder_.decode(if_id_.instruction.raw);
-            if (!ins.valid()) {
+            if (if_id_.fault) {
                 fetch_pc_ = csrs_.enter_trap(
-                    TrapCause::IllegalInstruction, if_id_.pc, if_id_.instruction.raw);
+                    if_id_.fault_cause, if_id_.pc, if_id_.fault_value);
                 ++stats_.traps;
                 trapped_in_decode = true;
             } else {
-                next_id_ex.valid = true;
-                next_id_ex.instruction = ins;
-                next_id_ex.pc = if_id_.pc;
-                next_id_ex.predicted_next_pc = if_id_.predicted_next_pc;
-                next_id_ex.lhs = registers_.read(ins.rs1);
-                next_id_ex.rhs = registers_.read(ins.rs2);
-                next_id_ex.store_value = next_id_ex.rhs;
+                const Instruction ins = decoder_.decode(if_id_.instruction.raw);
+                if (!ins.valid()) {
+                    fetch_pc_ = csrs_.enter_trap(
+                        TrapCause::IllegalInstruction, if_id_.pc, if_id_.instruction.raw);
+                    ++stats_.traps;
+                    trapped_in_decode = true;
+                } else {
+                    next_id_ex.valid = true;
+                    next_id_ex.instruction = ins;
+                    next_id_ex.pc = if_id_.pc;
+                    next_id_ex.predicted_next_pc = if_id_.predicted_next_pc;
+                    next_id_ex.lhs = registers_.read(ins.rs1);
+                    next_id_ex.rhs = registers_.read(ins.rs2);
+                    next_id_ex.store_value = next_id_ex.rhs;
+                }
             }
         }
         if (!trapped_in_decode && !halted_ && !stop_fetch_) {
-            if ((fetch_pc_ & 3U) != 0)
-                throw MemoryError(ErrorCode::MemoryAlignmentError, "Instruction fetch address is not aligned");
             next_if_id.valid = true;
             next_if_id.pc = fetch_pc_;
-            try {
-                next_if_id.instruction.raw = memory_.read32(fetch_pc_);
-            } catch (const Error& error) {
-                if (error.code() != ErrorCode::OutOfBounds &&
-                    error.code() != ErrorCode::MemoryAccessViolation) throw;
-                fetch_pc_ = csrs_.enter_trap(
-                    TrapCause::InstructionAccessFault, fetch_pc_, fetch_pc_);
-                ++stats_.traps;
-                next_if_id = {};
+            if ((fetch_pc_ & 3U) != 0) {
+                next_if_id.fault = true;
+                next_if_id.fault_cause = TrapCause::InstructionAddressMisaligned;
+                next_if_id.fault_value = fetch_pc_;
+            } else {
+                try {
+                    next_if_id.instruction.raw = memory_.read32(fetch_pc_);
+                } catch (const Error& error) {
+                    if (error.code() != ErrorCode::OutOfBounds &&
+                        error.code() != ErrorCode::MemoryAccessViolation) throw;
+                    next_if_id.fault = true;
+                    next_if_id.fault_cause = TrapCause::InstructionAccessFault;
+                    next_if_id.fault_value = fetch_pc_;
+                }
             }
-            if (next_if_id.valid) {
+            if (!next_if_id.fault) {
                 next_if_id.predicted_next_pc = fetch_pc_ + 4U;
                 const Instruction fetched = decoder_.decode(next_if_id.instruction.raw);
                 const Opcode fetched_op = fetched.opcode;
