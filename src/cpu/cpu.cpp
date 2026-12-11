@@ -264,6 +264,7 @@ void CPU::step() {
         const u64 next_pc = pc_ + 4U;
         u64 result = 0;
         bool write_rd = false;
+        bool synchronous_trap = false;
         address_t target = next_pc;
 
         const auto data_address = [&](std::size_t width) {
@@ -348,6 +349,7 @@ void CPU::step() {
                     ? TrapCause::EnvironmentCallFromUser
                     : TrapCause::EnvironmentCallFromMachine,
                 pc_, 0);
+            synchronous_trap = true;
             break;
         case Opcode::Fence: break;
         case Opcode::Ebreak: halted_ = true; break;
@@ -361,7 +363,7 @@ void CPU::step() {
 
         if (write_rd) registers_.write(ins.rd, result);
         pc_ = target;
-        ++instructions_executed_;
+        if (!synchronous_trap) ++instructions_executed_;
         csrs_.set_counters(instructions_executed_, instructions_executed_);
     } catch (const Error& error) {
         TrapCause cause = TrapCause::IllegalInstruction;
