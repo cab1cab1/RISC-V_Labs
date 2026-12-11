@@ -789,7 +789,10 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::Jump: case OoOpcode::JumpAndLink:
     case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
     case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence:
-    case OoOpcode::Atomic: return 0;
+    case OoOpcode::Atomic: case OoOpcode::CsrReadWrite: case OoOpcode::CsrReadSet:
+    case OoOpcode::CsrReadClear: case OoOpcode::CsrReadWriteImmediate:
+    case OoOpcode::CsrReadSetImmediate: case OoOpcode::CsrReadClearImmediate:
+    case OoOpcode::Ecall: case OoOpcode::Mret: case OoOpcode::Illegal:
     case OoOpcode::Halt: return 0;
     }
     return 0;
@@ -989,7 +992,7 @@ void OoOCore::retire() {
                     }
                 }
             } catch (const Error&) {
-                const u32 raw = program_[static_cast<std::size_t>(entry.pc / 4U)];
+                const u32 raw = program_[static_cast<std::size_t>(entry.pc / 4U)].raw;
                 take_trap(entry, OoOTrapCause::IllegalInstruction, raw);
                 return;
             }
