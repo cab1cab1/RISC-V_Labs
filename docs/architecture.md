@@ -76,12 +76,16 @@ extensions are not implemented.
 - Warp-synchronous 32-bit integer ALU execution across active lanes.
 - Multiple resident warps issue the same program in lockstep.
 - Instruction and active-lane-operation counters; inactive lanes are masked.
+- Per-lane 64-bit address registers, shared-memory 32-bit loads/stores, and
+  128-byte transaction coalescing counters.
 - Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
-  shifts, signed/unsigned less-than, NOP, and HALT.
+  shifts, signed/unsigned less-than, load/store, NOP, and HALT.
 
 This is an experimental SIMT execution foundation, not a complete GPU. It does
-not yet implement per-lane control flow, divergence/reconvergence, GPU memory
-instructions, coalescing, independent warp scheduling, or compute-unit timing.
+not yet implement per-lane control flow, divergence/reconvergence, independent
+warp scheduling, cache integration, or compute-unit timing. Memory transactions
+are counted by unique 128-byte sectors per warp instruction; this is a simple
+coalescing model, not a detailed memory-controller or bank-conflict model.
 
 ### Simulation
 
