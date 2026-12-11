@@ -163,10 +163,10 @@ void CoherentMemory::write_value(std::size_t core, address_t address,
     validate_core(core);
     validate_access(address, width);
     ++statistics_[core].writes;
-    const u64 first_line = address / line_size_;
-    const u64 last_line = (address + static_cast<address_t>(width - 1U)) / line_size_;
-    for (u64 line = first_line; line <= last_line; ++line)
-        invalidate_reservations(line);
+    const u64 first_granule = address / 8U;
+    const u64 last_granule = (address + static_cast<address_t>(width - 1U)) / 8U;
+    for (u64 granule = first_granule; granule <= last_granule; ++granule)
+        invalidate_reservations(granule);
     for (std::size_t i = 0; i < width; ++i)
         write_byte(core, address + static_cast<address_t>(i),
             static_cast<u8>(value >> (i * 8U)));
@@ -203,7 +203,7 @@ u64 CoherentMemory::load_reserved64(std::size_t core, address_t address) {
         throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned LR.D address");
     const u64 value = read64(core, address);
     reservation_valid_[core] = true;
-    reservation_line_[core] = address / line_size_;
+    reservation_line_[core] = address / 8U;
     ++statistics_[core].atomic_operations;
     return value;
 }
@@ -214,7 +214,7 @@ u64 CoherentMemory::store_conditional64(std::size_t core, address_t address, u64
         throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned SC.D address");
     validate_access(address, 8);
     const bool success = reservation_valid_[core] &&
-        reservation_line_[core] == address / line_size_;
+        reservation_line_[core] == address / 8U;
     reservation_valid_[core] = false;
     ++statistics_[core].atomic_operations;
     if (!success) return 1;
