@@ -127,6 +127,11 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             out.memory_width = ins.opcode == Opcode::Sb ? 1 : ins.opcode == Opcode::Sh ? 2 :
                 ins.opcode == Opcode::Sw ? 4 : 8;
             break;
+        case Opcode::Atomic:
+            out.opcode = OoOpcode::Atomic;
+            out.immediate = static_cast<i64>((program[pc] >> 27U) & 0x1FU);
+            out.memory_width = ins.funct3 == 2 ? 4 : 8;
+            break;
         case Opcode::Fence:
             out.opcode = OoOpcode::Fence;
             out.rd = 0;
@@ -171,6 +176,29 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoO
             instruction.memory_width != 1 && instruction.memory_width != 2 &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+    reset();
+}
+
+OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory,
+                 memory::CoherentMemory& coherent, std::size_t core_id, OoOConfig config)
+    : program_(std::move(program)), config_(config), memory_(&memory),
+      coherent_(&coherent), core_id_(core_id) {
+    if (core_id_ >= coherent_->core_count())
+        throw Error(ErrorCode::InvalidConfiguration, "OoO coherent-memory core index is out of range");
+    if (config_.physical_registers <= architectural_registers ||
+        config_.reorder_buffer_entries == 0 || config_.reservation_station_entries == 0 ||
+        config_.dispatch_width == 0 || config_.issue_width == 0 || config_.commit_width == 0 ||
+        config_.multiply_latency == 0 || config_.divide_latency == 0)
+        throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
+    for (const auto& instruction : program_) {
+        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
+            instruction.memory_width != 1 && instruction.memory_width != 2 &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+        if (instruction.opcode == OoOpcode::Atomic &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO atomic access width");
+    }
     reset();
 }
 
@@ -260,6 +288,8 @@ void OoOCore::dispatch() {
         station.link_value = instruction.link_value;
         reorder.store = instruction.opcode == OoOpcode::Store;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
+        reorder.atomic = instruction.opcode == OoOpcode::Atomic;
+        reorder.atomic_operation = static_cast<u8>(instruction.immediate);
         reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
             instruction.opcode == OoOpcode::JumpRegister || instruction.opcode == OoOpcode::JumpRegisterAndLink ||
