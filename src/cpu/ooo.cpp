@@ -303,6 +303,10 @@ void OoOCore::dispatch() {
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.atomic = instruction.opcode == OoOpcode::Atomic;
         reorder.opcode = instruction.opcode;
+        if (instruction.opcode == OoOpcode::CsrReadWrite || instruction.opcode == OoOpcode::CsrReadSet ||
+            instruction.opcode == OoOpcode::CsrReadClear || instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
+            instruction.opcode == OoOpcode::CsrReadSetImmediate || instruction.opcode == OoOpcode::CsrReadClearImmediate)
+            reorder.csr_address = static_cast<u16>(instruction.immediate);
         reorder.atomic_operation = static_cast<u8>(instruction.immediate);
         reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
@@ -951,8 +955,7 @@ void OoOCore::retire() {
             entry.opcode == OoOpcode::CsrReadClear || entry.opcode == OoOpcode::CsrReadWriteImmediate ||
             entry.opcode == OoOpcode::CsrReadSetImmediate || entry.opcode == OoOpcode::CsrReadClearImmediate) {
             try {
-                const u16 address = static_cast<u16>(entry.result == 0 ?
-                    program_[static_cast<std::size_t>(entry.pc / 4U)].raw >> 20U : entry.result);
+                const u16 address = entry.csr_address;
                 const u64 old_value = csrs_.read(address);
                 const u64 source = entry.csr_source;
                 u64 new_value = source;
