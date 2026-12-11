@@ -44,6 +44,7 @@ add_library(rvlabs_core STATIC
     src/cpu/csr.cpp
     src/cpu/pipeline.cpp
     src/cpu/ooo.cpp
+    src/cpu/fpu.cpp
     src/gpu/gpu.cpp
     src/memory/memory.cpp
     src/memory/cache.cpp
