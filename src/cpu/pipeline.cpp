@@ -588,10 +588,10 @@ void PipelineCPU::tick() {
             result = id_ex_.fp_lhs;
             break;
         case Opcode::FmvWX:
-            result = FPU::box_single(static_cast<u32>(id_ex_.lhs));
+            result = FPU::box_single(static_cast<u32>(lhs));
             break;
         case Opcode::FmvDX:
-            result = id_ex_.lhs;
+            result = lhs;
             break;
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
