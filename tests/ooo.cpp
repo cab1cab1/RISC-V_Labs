@@ -79,6 +79,19 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | 0x13U;
     };
+    const auto encode_j_raw = [](int offset, int rd) {
+        const rvlabs::u32 value = static_cast<rvlabs::u32>(offset);
+        return ((value >> 20U) & 1U) << 31U |
+            ((value >> 1U) & 0x3FFU) << 21U |
+            ((value >> 11U) & 1U) << 20U |
+            ((value >> 12U) & 0xFFU) << 12U |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x6FU;
+    };
+    const auto encode_jalr_raw = [](int immediate, int rs1, int rd) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x67U;
+    };
     const auto encode_b_raw = [](int offset, int rs2, int rs1, int funct3) {
         const rvlabs::u32 value = static_cast<rvlabs::u32>(offset);
         return ((value >> 12U) & 1U) << 31U |
@@ -103,6 +116,39 @@ int main() {
     CHECK(decoded_core.read_register(3) == 7);
     CHECK(decoded_core.statistics().branch_mispredictions == 1);
     CHECK(decoded_core.statistics().squashed_instructions >= 1);
+
+    // Decoded JAL preserves its link-register rename while squashing younger work.
+    const std::vector<rvlabs::u32> jal_program{
+        encode_j_raw(8, 1),                       // JAL x1, +8
+        encode_i_raw(99, 0, 0, 2),               // wrong path
+        encode_i_raw(7, 0, 0, 3),
+        0x00100073U
+    };
+    OoOCore jal_core(OoOCore::decode_rv64(jal_program));
+    jal_core.run(200);
+    CHECK(jal_core.halted());
+    CHECK(jal_core.read_register(1) == 4);
+    CHECK(jal_core.read_register(2) == 0);
+    CHECK(jal_core.read_register(3) == 7);
+    CHECK(jal_core.statistics().branch_mispredictions == 1);
+
+    // Decoded JALR waits for its base register, redirects, and writes PC+4.
+    const std::vector<rvlabs::u32> jalr_program{
+        encode_i_raw(16, 0, 0, 5),               // target byte address
+        encode_jalr_raw(0, 5, 1),                // JALR x1, 0(x5)
+        encode_i_raw(99, 0, 0, 2),               // wrong path
+        encode_i_raw(88, 0, 0, 3),               // wrong path
+        encode_i_raw(7, 0, 0, 4),
+        0x00100073U
+    };
+    OoOCore jalr_core(OoOCore::decode_rv64(jalr_program));
+    jalr_core.run(300);
+    CHECK(jalr_core.halted());
+    CHECK(jalr_core.read_register(1) == 8);
+    CHECK(jalr_core.read_register(2) == 0);
+    CHECK(jalr_core.read_register(3) == 0);
+    CHECK(jalr_core.read_register(4) == 7);
+    CHECK(jalr_core.statistics().branch_mispredictions == 1);
 
     // If multiple branches resolve together, the oldest redirect wins.
     OoOCore competing_branches({
