@@ -21,6 +21,7 @@ enum class OoOpcode : u8 {
     ShiftLeftWord, ShiftRightLogicalWord, ShiftRightArithmeticWord,
     AddImmediateWord, ShiftLeftImmediateWord, ShiftRightLogicalImmediateWord,
     ShiftRightArithmeticImmediateWord,
+    LoadUpperImmediate, AddUpperImmediate,
     AddImmediate, AndImmediate, OrImmediate, XorImmediate,
     ShiftLeftImmediate, ShiftRightLogicalImmediate, ShiftRightArithmeticImmediate,
     SetLessThanImmediate, SetLessThanUnsignedImmediate,
