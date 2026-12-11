@@ -2,6 +2,7 @@
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/cpu/alu.hpp"
 #include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/cpu/rv64c.hpp"
 #include "rvlabs/memory/coherence.hpp"
 
 #include <bit>
@@ -436,7 +437,7 @@ void PipelineCPU::tick() {
         case Opcode::Lui: result = imm; break;
         case Opcode::Auipc: result = id_ex_.pc + imm; break;
         case Opcode::Jal:
-            result = id_ex_.pc + 4U;
+            result = id_ex_.pc + id_ex_.instruction_length;
             redirect_target = id_ex_.pc + imm;
             redirect = id_ex_.predicted_next_pc != redirect_target ||
                 (redirect_target & 3U) != 0;
@@ -458,7 +459,7 @@ void PipelineCPU::tick() {
             else if (op == Opcode::Bltu) taken = lhs < rhs_reg;
             else taken = lhs >= rhs_reg;
             const address_t target = id_ex_.pc + imm;
-            const address_t actual_next = taken ? target : id_ex_.pc + 4U;
+            const address_t actual_next = taken ? target : id_ex_.pc + id_ex_.instruction_length;
             predictor_.update(id_ex_.pc, taken, target, id_ex_.predicted_next_pc == actual_next);
             redirect = id_ex_.predicted_next_pc != actual_next ||
                 (taken && (target & 3U) != 0);
@@ -591,7 +592,7 @@ void PipelineCPU::tick() {
                     id_ex_.pc, redirect_target,
                     op == Opcode::Jal || op == Opcode::Jalr ? 1U : 0U});
             }
-            if ((redirect_target & 3U) != 0) {
+            if ((redirect_target & 1U) != 0) {
                 redirect_target = csrs_.enter_trap(
                     TrapCause::InstructionAddressMisaligned, id_ex_.pc, redirect_target);
                 next_ex_mem.valid = false;
@@ -655,6 +656,7 @@ void PipelineCPU::tick() {
                     next_id_ex.valid = true;
                     next_id_ex.instruction = ins;
                     next_id_ex.pc = if_id_.pc;
+                    next_id_ex.instruction_length = if_id_.instruction_length;
                     next_id_ex.predicted_next_pc = if_id_.predicted_next_pc;
                     next_id_ex.lhs = registers_.read(ins.rs1);
                     next_id_ex.rhs = registers_.read(ins.rs2);
@@ -667,13 +669,27 @@ void PipelineCPU::tick() {
         if (!trapped_in_decode && !halted_ && !stop_fetch_) {
             next_if_id.valid = true;
             next_if_id.pc = fetch_pc_;
-            if ((fetch_pc_ & 3U) != 0) {
+            if ((fetch_pc_ & 1U) != 0) {
                 next_if_id.fault = true;
                 next_if_id.fault_cause = TrapCause::InstructionAddressMisaligned;
                 next_if_id.fault_value = fetch_pc_;
             } else {
                 try {
-                    next_if_id.instruction.raw = memory_.read32(fetch_pc_);
+                    const u16 first_half = memory_.read16(fetch_pc_);
+                    if ((first_half & 3U) != 3U) {
+                        const auto expanded = RV64CDecompressor::decompress(first_half);
+                        if (!expanded) {
+                            next_if_id.fault = true;
+                            next_if_id.fault_cause = TrapCause::IllegalInstruction;
+                            next_if_id.fault_value = first_half;
+                        } else {
+                            next_if_id.instruction.raw = *expanded;
+                            next_if_id.instruction_length = 2;
+                        }
+                    } else {
+                        next_if_id.instruction.raw = memory_.read32(fetch_pc_);
+                        next_if_id.instruction_length = 4;
+                    }
                 } catch (const Error& error) {
                     if (error.code() != ErrorCode::OutOfBounds &&
                         error.code() != ErrorCode::MemoryAccessViolation) throw;
@@ -683,7 +699,7 @@ void PipelineCPU::tick() {
                 }
             }
             if (!next_if_id.fault) {
-                next_if_id.predicted_next_pc = fetch_pc_ + 4U;
+                next_if_id.predicted_next_pc = fetch_pc_ + next_if_id.instruction_length;
                 const Instruction fetched = decoder_.decode(next_if_id.instruction.raw);
                 const Opcode fetched_op = fetched.opcode;
                 const bool conditional = fetched_op == Opcode::Beq || fetched_op == Opcode::Bne ||
@@ -694,7 +710,7 @@ void PipelineCPU::tick() {
                     if (prediction.taken && prediction.target_valid) {
                         next_if_id.predicted_next_pc = prediction.target;
                         fetch_pc_ = prediction.target;
-                    } else fetch_pc_ += 4U;
+                    } else fetch_pc_ += next_if_id.instruction_length;
                 } else if (fetched_op == Opcode::Jal) {
                     next_if_id.predicted_next_pc = fetch_pc_ + immediate_bits(fetched.immediate);
                     fetch_pc_ = next_if_id.predicted_next_pc;
