@@ -85,10 +85,10 @@ int main() {
         flags_memory.write32(static_cast<address_t>(i * 4U), flags_program[i]);
     cpu::CPU interpreter(flags_memory);
     interpreter.run(100);
-    if (interpreter.csrs().read(CSRFile::FFLAGS) != 1U) return 5;
+    if (interpreter.csrs().read(CSRFile::FFLAGS) != 1U) { std::cerr << "interpreter FFLAGS mismatch: " << interpreter.csrs().read(CSRFile::FFLAGS) << '\\n'; return 5; }
     cpu::PipelineCPU flags_pipeline(flags_memory);
     flags_pipeline.run(100);
-    if (flags_pipeline.csrs().read(CSRFile::FFLAGS) != 1U) return 6;
+    if (flags_pipeline.csrs().read(CSRFile::FFLAGS) != 1U) { std::cerr << "pipeline FFLAGS mismatch: " << flags_pipeline.csrs().read(CSRFile::FFLAGS) << '\\n'; return 6; }
     // FCLASS and FMV.X/W/D are bit-preserving architectural operations.
     memory::Memory move_memory(512);
     move_memory.write32(256, 0x7FC00000U); // quiet NaN
@@ -112,20 +112,20 @@ int main() {
         move_memory.write32(static_cast<address_t>(i * 4U), move_program[i]);
     cpu::CPU move_interpreter(move_memory);
     move_interpreter.run(200);
-    if (move_interpreter.registers().read(5) != (1U << 9U)) return 7;
-    if (move_interpreter.registers().read(6) != 0x7FC00000U) return 8;
-    if (move_interpreter.registers().read(7) != (1U << 6U)) return 9;
-    if (move_interpreter.registers().read(8) != 0x3FF8000000000000ULL) return 10;
-    if (move_interpreter.read_fp_register(3) != 0x4002000000000000ULL) return 11;
-    if (move_interpreter.read_fp_register(2) != FPU::box_single(0x3F800000U)) return 12;
+    if (move_interpreter.registers().read(5) != (1U << 9U)) { std::cerr << "interpreter FCLASS.S mismatch: " << move_interpreter.registers().read(5) << '\\n'; return 7; }
+    if (move_interpreter.registers().read(6) != 0x7FC00000U) { std::cerr << "interpreter FMV.X.W mismatch\\n"; return 8; }
+    if (move_interpreter.registers().read(7) != (1U << 6U)) { std::cerr << "interpreter FCLASS.D mismatch\\n"; return 9; }
+    if (move_interpreter.registers().read(8) != 0x3FF8000000000000ULL) { std::cerr << "interpreter FMV.X.D mismatch\\n"; return 10; }
+    if (move_interpreter.read_fp_register(3) != 0x4002000000000000ULL) { std::cerr << "interpreter FMV.D.X mismatch\\n"; return 11; }
+    if (move_interpreter.read_fp_register(2) != FPU::box_single(0x3F800000U)) { std::cerr << "interpreter FMV.W.X mismatch\\n"; return 12; }
     cpu::PipelineCPU move_pipeline(move_memory);
     move_pipeline.run(200);
-    if (move_pipeline.read_register(5) != (1U << 9U)) return 13;
-    if (move_pipeline.read_register(6) != 0x7FC00000U) return 14;
-    if (move_pipeline.read_register(7) != (1U << 6U)) return 15;
-    if (move_pipeline.read_register(8) != 0x3FF8000000000000ULL) return 16;
-    if (move_pipeline.read_fp_register(3) != 0x4002000000000000ULL) return 17;
-    if (move_pipeline.read_fp_register(2) != FPU::box_single(0x3F800000U)) return 18;
+    if (move_pipeline.read_register(5) != (1U << 9U)) { std::cerr << "pipeline FCLASS.S mismatch: " << move_pipeline.read_register(5) << '\\n'; return 13; }
+    if (move_pipeline.read_register(6) != 0x7FC00000U) { std::cerr << "pipeline FMV.X.W mismatch\\n"; return 14; }
+    if (move_pipeline.read_register(7) != (1U << 6U)) { std::cerr << "pipeline FCLASS.D mismatch\\n"; return 15; }
+    if (move_pipeline.read_register(8) != 0x3FF8000000000000ULL) { std::cerr << "pipeline FMV.X.D mismatch\\n"; return 16; }
+    if (move_pipeline.read_fp_register(3) != 0x4002000000000000ULL) { std::cerr << "pipeline FMV.D.X mismatch\\n"; return 17; }
+    if (move_pipeline.read_fp_register(2) != FPU::box_single(0x3F800000U)) { std::cerr << "pipeline FMV.W.X mismatch\\n"; return 18; }
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
