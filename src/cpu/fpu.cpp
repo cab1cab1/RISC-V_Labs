@@ -222,13 +222,18 @@ FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, uns
     if (width != 32 && width != 64)
         throw Error(ErrorCode::InvalidConfiguration, "FP integer conversion width must be 32 or 64");
     long double source = 0;
+    u64 magnitude = 0;
     if (unsigned_source) {
-        source = width == 32 ? static_cast<long double>(static_cast<u32>(value))
-                             : static_cast<long double>(value);
+        const u64 integer = width == 32 ? static_cast<u64>(static_cast<u32>(value)) : value;
+        source = static_cast<long double>(integer);
+        magnitude = integer;
     } else {
-        source = width == 32
-            ? static_cast<long double>(std::bit_cast<std::int32_t>(static_cast<u32>(value)))
-            : static_cast<long double>(std::bit_cast<std::int64_t>(value));
+        const i64 integer = width == 32
+            ? static_cast<i64>(std::bit_cast<std::int32_t>(static_cast<u32>(value)))
+            : std::bit_cast<std::int64_t>(value);
+        source = static_cast<long double>(integer);
+        magnitude = integer < 0 ? (u64{0} - static_cast<u64>(integer))
+                                : static_cast<u64>(integer);
     }
     std::fenv_t environment{};
     (void)std::fegetenv(&environment);
@@ -244,12 +249,11 @@ FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, uns
     const int raised = std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT);
     (void)std::fesetenv(&environment);
     u8 flags = map_host_fp_flags(raised);
-    if (format == FpFormat::Binary32) {
-        const float converted = std::bit_cast<float>(unbox_single(result));
-        if (static_cast<long double>(converted) != source) flags |= 0x01U;
-    } else {
-        const double converted = std::bit_cast<double>(result);
-        if (static_cast<long double>(converted) != source) flags |= 0x01U;
+    const unsigned precision = format == FpFormat::Binary32 ? 24U : 53U;
+    if (magnitude != 0) {
+        const unsigned significant_bits = 64U - std::countl_zero(magnitude) -
+            std::countr_zero(magnitude);
+        if (significant_bits > precision) flags |= 0x01U;
     }
     return {result, flags};
 }
