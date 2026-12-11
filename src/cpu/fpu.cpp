@@ -222,17 +222,13 @@ FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsig
 FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, unsigned width) {
     if (width != 32 && width != 64)
         throw Error(ErrorCode::InvalidConfiguration, "FP integer conversion width must be 32 or 64");
-    long double source = 0;
     u64 magnitude = 0;
     if (unsigned_source) {
-        const u64 integer = width == 32 ? static_cast<u64>(static_cast<u32>(value)) : value;
-        source = static_cast<long double>(integer);
-        magnitude = integer;
+        magnitude = width == 32 ? static_cast<u64>(static_cast<u32>(value)) : value;
     } else {
         const i64 integer = width == 32
             ? static_cast<i64>(std::bit_cast<std::int32_t>(static_cast<u32>(value)))
             : std::bit_cast<std::int64_t>(value);
-        source = static_cast<long double>(integer);
         magnitude = integer < 0 ? (u64{0} - static_cast<u64>(integer))
                                 : static_cast<u64>(integer);
     }
@@ -242,10 +238,26 @@ FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, uns
     (void)std::feclearexcept(FE_ALL_EXCEPT);
     u64 result = 0;
     if (format == FpFormat::Binary32) {
-        volatile float converted = static_cast<float>(source);
+        volatile float converted = 0.0F;
+        if (unsigned_source) {
+            if (width == 32) converted = static_cast<float>(static_cast<u32>(value));
+            else converted = static_cast<float>(value);
+        } else {
+            if (width == 32)
+                converted = static_cast<float>(std::bit_cast<std::int32_t>(static_cast<u32>(value)));
+            else converted = static_cast<float>(std::bit_cast<std::int64_t>(value));
+        }
         result = box_single(std::bit_cast<u32>(static_cast<float>(converted)));
     } else {
-        volatile double converted = static_cast<double>(source);
+        volatile double converted = 0.0;
+        if (unsigned_source) {
+            if (width == 32) converted = static_cast<double>(static_cast<u32>(value));
+            else converted = static_cast<double>(value);
+        } else {
+            if (width == 32)
+                converted = static_cast<double>(std::bit_cast<std::int32_t>(static_cast<u32>(value)));
+            else converted = static_cast<double>(std::bit_cast<std::int64_t>(value));
+        }
         result = std::bit_cast<u64>(static_cast<double>(converted));
     }
     const int raised = std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT);
