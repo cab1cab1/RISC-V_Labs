@@ -13,3 +13,7 @@ add_test(NAME rvlabs_ooo COMMAND rvlabs_ooo_test)
 add_executable(rvlabs_coherence_test coherence.cpp)
 target_link_libraries(rvlabs_coherence_test PRIVATE RISCVLabs::Core)
 add_test(NAME rvlabs_coherence COMMAND rvlabs_coherence_test)
+
+add_executable(rvlabs_fpu_test fpu.cpp)
+target_link_libraries(rvlabs_fpu_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_fpu COMMAND rvlabs_fpu_test)
