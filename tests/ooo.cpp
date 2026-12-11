@@ -171,6 +171,20 @@ int main() {
     CHECK(decoded_m_core.read_register(16) == 0x7FFFFFFBU);
     CHECK(decoded_m_core.read_register(17) == static_cast<rvlabs::u64>(-5));
 
+    const auto encode_u_raw = [](int immediate, int rd, int opcode) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFFFU) << 12U |
+            (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
+    };
+    const std::vector<rvlabs::u32> upper_immediate_program{
+        encode_u_raw(0x12345, 1, 0x37), // LUI x1, 0x12345
+        encode_u_raw(0x10, 2, 0x17),    // AUIPC x2, 0x10 (PC=4)
+        0x00100073U
+    };
+    OoOCore upper_immediate_core(OoOCore::decode_rv64(upper_immediate_program));
+    upper_immediate_core.run(100);
+    CHECK(upper_immediate_core.read_register(1) == 0x12345000U);
+    CHECK(upper_immediate_core.read_register(2) == 0x10004U);
+
     // Decoded JAL preserves its link-register rename while squashing younger work.
     const std::vector<rvlabs::u32> jal_program{
         encode_j_raw(8, 1),                       // JAL x1, +8
