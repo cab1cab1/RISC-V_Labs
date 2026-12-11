@@ -113,6 +113,7 @@ private:
         address_t address = 0;
         u8 width = 0;
         u64 data = 0;
+        bool unsigned_load = false;
     };
     struct Executing {
         ReservationEntry operation;
