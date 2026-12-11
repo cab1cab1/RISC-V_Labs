@@ -74,18 +74,24 @@ extensions are not implemented.
 - Configurable number of 32-lane warps at construction.
 - Per-lane 32-entry 32-bit register files with immutable register zero.
 - Warp-synchronous 32-bit integer ALU execution across active lanes.
-- Multiple resident warps issue the same program in lockstep.
-- Instruction and active-lane-operation counters; inactive lanes are masked.
+- Per-warp program counters; each resident warp can issue independently once
+  per simulation cycle.
+- Structured per-lane conditional branches with explicit reconvergence points,
+  a nested divergence stack, and lane-mask restoration.
+- Instruction, warp-issue, active-lane-operation, and divergence counters;
+  inactive lanes are masked.
 - Per-lane 64-bit address registers, shared-memory 32-bit loads/stores, and
   128-byte transaction coalescing counters.
 - Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
   shifts, signed/unsigned less-than, load/store, NOP, and HALT.
 
 This is an experimental SIMT execution foundation, not a complete GPU. It does
-not yet implement per-lane control flow, divergence/reconvergence, independent
-warp scheduling, cache integration, or compute-unit timing. Memory transactions
-are counted by unique 128-byte sectors per warp instruction; this is a simple
-coalescing model, not a detailed memory-controller or bank-conflict model.
+not yet implement predicated instruction variants, a full SIMT stack ABI,
+cache integration, shared-memory bank conflicts, or compute-unit timing.
+Branches use explicit post-dominator/reconvergence instruction indices supplied
+by the program author. Memory transactions are counted by unique 128-byte
+sectors per warp instruction; this is a simple coalescing model, not a detailed
+memory-controller or bank-conflict model.
 
 ### Simulation
 
