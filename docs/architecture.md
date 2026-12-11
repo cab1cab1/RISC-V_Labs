@@ -116,9 +116,10 @@ make CPU or GPU execution cycle-accurate.
 
 1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
 2. Add interrupt pending/enabled arbitration and automatic interrupt delivery.
-3. Expand the GPU with divergence/reconvergence, memory instructions, and coalescing.
+3. Expand GPU correctness coverage and add cache integration, bank-conflict modeling,
+   and more explicit execution-resource timing.
 4. Add multi-level cache hierarchy, memory ordering, and coherence.
-5. Add profiling, benchmarks, and trace output.
+5. Add profiling, trace output, and more representative benchmark workloads.
 6. Consider speculative/out-of-order and multicore models after the in-order
    timing model is well-tested.
 
