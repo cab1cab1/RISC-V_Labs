@@ -18,9 +18,13 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
     decoded.reserve(program.size());
     for (std::size_t pc = 0; pc < program.size(); ++pc) {
         const Instruction ins = decoder.decode(program[pc]);
-        if (!ins.valid())
-            throw Error(ErrorCode::InvalidInstruction, "Unsupported or illegal instruction in OoO input program");
         OoInstruction out{};
+        out.raw = program[pc];
+        if (!ins.valid()) {
+            out.opcode = OoOpcode::Illegal;
+            decoded.push_back(out);
+            continue;
+        }
         out.rd = ins.rd;
         out.rs1 = ins.rs1;
         out.rs2 = ins.rs2;
@@ -111,6 +115,14 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             out.immediate = target_bytes / 4;
             break;
         }
+        case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
+        case Opcode::Csrrs: out.opcode = OoOpcode::CsrReadSet; break;
+        case Opcode::Csrrc: out.opcode = OoOpcode::CsrReadClear; break;
+        case Opcode::Csrrwi: out.opcode = OoOpcode::CsrReadWriteImmediate; out.csr_immediate = true; break;
+        case Opcode::Csrrsi: out.opcode = OoOpcode::CsrReadSetImmediate; out.csr_immediate = true; break;
+        case Opcode::Csrrci: out.opcode = OoOpcode::CsrReadClearImmediate; out.csr_immediate = true; break;
+        case Opcode::Ecall: out.opcode = OoOpcode::Ecall; break;
+        case Opcode::Mret: out.opcode = OoOpcode::Mret; break;
         case Opcode::Ebreak:
             out.opcode = OoOpcode::Halt;
             break;
@@ -138,10 +150,9 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             out.rs1 = 0;
             out.rs2 = 0;
             break;
-        case Opcode::Ecall: case Opcode::Mret:
-            throw Error(ErrorCode::InvalidInstruction, "System instruction is not supported by the OoO core");
         default:
-            throw Error(ErrorCode::InvalidInstruction, "Instruction is not implemented by the OoO decoder adapter");
+            out.opcode = OoOpcode::Illegal;
+            break;
         }
         decoded.push_back(out);
     }
