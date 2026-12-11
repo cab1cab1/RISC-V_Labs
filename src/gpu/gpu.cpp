@@ -63,7 +63,116 @@ void Warp::set_active(std::size_t index, bool active) {
 }
 
 bool Warp::complete() const noexcept {
-    return active_mask_.none();
+    return active_mask_.none() && divergence_stack_.empty();
+}
+
+void Warp::begin_program() noexcept {
+    program_counter_ = 0;
+    divergence_stack_.clear();
+}
+
+void Warp::retire_lanes(const ActiveMask& mask) noexcept {
+    const ActiveMask survivors = ~mask;
+    for (auto& frame : divergence_stack_) {
+        frame.original_mask &= survivors;
+        frame.alternate_mask &= survivors;
+    }
+}
+
+bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
+                StepStatistics& statistics) {
+    statistics = {};
+    if (complete()) return false;
+
+    if (active_mask_.none() && !divergence_stack_.empty())
+        program_counter_ = divergence_stack_.back().reconverge_pc;
+
+    while (!divergence_stack_.empty() &&
+           program_counter_ == divergence_stack_.back().reconverge_pc) {
+        DivergenceFrame& frame = divergence_stack_.back();
+        if (!frame.executing_alternate) {
+            frame.executing_alternate = true;
+            active_mask_ = frame.alternate_mask;
+            program_counter_ = frame.alternate_pc;
+            if (active_mask_.any()) break;
+            active_mask_ = frame.original_mask;
+            divergence_stack_.pop_back();
+        } else {
+            active_mask_ = frame.original_mask;
+            divergence_stack_.pop_back();
+            if (active_mask_.none() && !divergence_stack_.empty())
+                program_counter_ = divergence_stack_.back().reconverge_pc;
+        }
+    }
+
+    if (active_mask_.none()) return false;
+    if (program_counter_ >= program.size()) {
+        const ActiveMask completed = active_mask_;
+        active_mask_.reset();
+        retire_lanes(completed);
+        if (!divergence_stack_.empty())
+            program_counter_ = divergence_stack_.back().reconverge_pc;
+        return false;
+    }
+
+    const Instruction& instruction = program[program_counter_];
+    if (instruction.opcode == Opcode::BranchIfZero ||
+        instruction.opcode == Opcode::BranchIfNonZero) {
+        if (instruction.rs1 >= Lane::REGISTER_COUNT)
+            throw DecodeError("Invalid source register in GPU branch");
+        const i64 target_signed = instruction.immediate;
+        if (target_signed < 0 || static_cast<u64>(target_signed) >= program.size() ||
+            instruction.reconverge_pc <= program_counter_ ||
+            instruction.reconverge_pc > program.size())
+            throw DecodeError("Invalid GPU branch target or reconvergence point");
+
+        ActiveMask taken_mask;
+        for (std::size_t index = 0; index < SIZE; ++index) {
+            if (!active_mask_.test(index)) continue;
+            const bool is_zero = lanes_[index].read_register(instruction.rs1) == 0;
+            const bool take = instruction.opcode == Opcode::BranchIfZero ? is_zero : !is_zero;
+            taken_mask.set(index, take);
+        }
+        const ActiveMask fallthrough_mask = active_mask_ & ~taken_mask;
+        statistics.active_lane_operations = static_cast<u64>(active_mask_.count());
+        if (taken_mask.any() && fallthrough_mask.any()) {
+            divergence_stack_.push_back({
+                instruction.reconverge_pc,
+                static_cast<u32>(target_signed),
+                active_mask_,
+                taken_mask,
+                false
+            });
+            active_mask_ = fallthrough_mask;
+            ++statistics.divergent_branches;
+            ++program_counter_;
+        } else if (taken_mask.any()) {
+            program_counter_ = static_cast<u32>(target_signed);
+        } else {
+            ++program_counter_;
+        }
+        return true;
+    }
+
+    if (instruction.opcode == Opcode::Jump) {
+        const i64 target_signed = instruction.immediate;
+        if (target_signed < 0 || static_cast<u64>(target_signed) > program.size())
+            throw DecodeError("Invalid GPU jump target");
+        program_counter_ = static_cast<u32>(target_signed);
+        return true;
+    }
+
+    const ActiveMask executing_mask = active_mask_;
+    statistics.active_lane_operations = execute(
+        instruction, memory, statistics.memory_operations,
+        statistics.memory_transactions);
+    ++program_counter_;
+    if (instruction.opcode == Opcode::Halt) {
+        retire_lanes(executing_mask);
+        if (active_mask_.none() && !divergence_stack_.empty())
+            program_counter_ = divergence_stack_.back().reconverge_pc;
+    }
+    return true;
 }
 
 u64 Warp::execute(const Instruction& instruction) {
@@ -105,6 +214,8 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
         if (memory == nullptr)
             throw Error(ErrorCode::IllegalOperation, "GPU store requires shared memory");
         break;
+    case Opcode::BranchIfZero: case Opcode::BranchIfNonZero: case Opcode::Jump:
+        throw DecodeError("GPU control flow must execute through the warp scheduler");
     case Opcode::Nop: case Opcode::Halt: break;
     default: throw DecodeError("Unknown GPU opcode");
     }
@@ -179,6 +290,9 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             writes_result = false;
             ++memory_operations;
             break;
+        case Opcode::BranchIfZero: case Opcode::BranchIfNonZero: case Opcode::Jump:
+            writes_result = false;
+            break;
         case Opcode::Halt:
             writes_result = false;
             set_active(index, false);
@@ -212,24 +326,28 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
                    cycle_t max_cycles) {
     cycles_ = 0;
     stats_ = {};
-    for (const Instruction& instruction : program) {
+    for (auto& current_warp : warps_) current_warp.begin_program();
+
+    while (!warps_.empty() && !std::all_of(warps_.begin(), warps_.end(),
+        [](const Warp& current) { return current.complete(); })) {
         if (max_cycles != 0 && cycles_ >= max_cycles)
             throw Error(ErrorCode::SimulationError, "GPU cycle limit reached before program completion");
+
+        bool issued_this_cycle = false;
         for (auto& current_warp : warps_) {
-            if (!current_warp.complete()) {
-                u64 memory_operations = 0;
-                u64 memory_transactions = 0;
-                stats_.active_lane_operations += current_warp.execute(
-                    instruction, memory, memory_operations, memory_transactions);
-                stats_.memory_operations += memory_operations;
-                stats_.memory_transactions += memory_transactions;
-            }
+            if (current_warp.complete()) continue;
+            Warp::StepStatistics step_stats{};
+            const bool issued = current_warp.step(program, memory, step_stats);
+            if (!issued) continue;
+            issued_this_cycle = true;
+            ++stats_.warp_instructions;
+            stats_.active_lane_operations += step_stats.active_lane_operations;
+            stats_.memory_operations += step_stats.memory_operations;
+            stats_.memory_transactions += step_stats.memory_transactions;
+            stats_.divergent_branches += step_stats.divergent_branches;
         }
-        ++stats_.instructions;
+        if (issued_this_cycle) ++stats_.instructions;
         tick();
-        if (!warps_.empty() && std::all_of(warps_.begin(), warps_.end(),
-            [](const Warp& current) { return current.complete(); }))
-            break;
     }
 }
 
