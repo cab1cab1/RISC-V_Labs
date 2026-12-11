@@ -43,6 +43,10 @@ int main() {
         FpFormat::Binary32) == 0);
     CHECK(FPU::execute(FpOperation::LessThan, nan, one_point_five,
         FpFormat::Binary32) == 0);
+    CHECK(FPU::execute(FpOperation::Minimum, nan, one_point_five,
+        FpFormat::Binary32) == one_point_five);
+    CHECK(FPU::execute(FpOperation::Divide, 0, 0, FpFormat::Binary64) ==
+        FPU::canonical_nan(FpFormat::Binary64));
 
     const u64 signed = FPU::execute(FpOperation::SignInjectNegate,
         one_point_five, two_point_two_five, FpFormat::Binary32);
