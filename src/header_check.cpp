@@ -12,6 +12,7 @@
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/instruction.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
+#include "rvlabs/cpu/rv64c.hpp"
 #include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/gpu/gpu.hpp"
