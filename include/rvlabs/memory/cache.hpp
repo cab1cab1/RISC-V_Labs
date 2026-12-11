@@ -112,6 +112,7 @@ public:
     [[nodiscard]] std::size_t core_count() const noexcept { return l1_.size(); }
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
     [[nodiscard]] cycle_t memory_latency() const noexcept { return memory_latency_; }
+    void validate(std::size_t core, address_t address, std::size_t width) const;
 
     [[nodiscard]] CacheRead<u8> read8(std::size_t core, address_t address);
     [[nodiscard]] CacheRead<u16> read16(std::size_t core, address_t address);
