@@ -19,6 +19,8 @@ void CSRFile::reset() noexcept {
 }
 
 u64 CSRFile::read(u16 address) const {
+    if (privilege_ != PrivilegeLevel::Machine && address != CYCLE && address != INSTRET)
+        throw Error(ErrorCode::IllegalOperation, "Machine CSR read outside machine mode");
     switch (address) {
     case MSTATUS: return mstatus_;
     case MISA: return MISA_RV64_I;
@@ -99,6 +101,12 @@ address_t CSRFile::return_from_trap() {
     mstatus_ |= MSTATUS_MPIE;
     mstatus_ &= ~MSTATUS_MPP_MASK;
     return mepc_;
+}
+
+void CSRFile::set_privilege(PrivilegeLevel level) {
+    if (level != PrivilegeLevel::User && level != PrivilegeLevel::Machine)
+        throw Error(ErrorCode::IllegalOperation, "Unsupported privilege level");
+    privilege_ = level;
 }
 
 void CSRFile::set_counters(u64 cycles, u64 retired) noexcept {
