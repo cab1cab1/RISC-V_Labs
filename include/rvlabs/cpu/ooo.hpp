@@ -12,7 +12,7 @@ namespace rvlabs::cpu {
 
 // A deliberately small decoded-integer interface for the out-of-order
 // microarchitecture model. It is not an RV64 instruction decoder.
-enum class OoOpcode : u8 { Add, Sub, Mul, Div, AddImmediate, Halt };
+enum class OoOpcode : u8 { Add, Sub, Mul, Div, DivUnsigned, AddImmediate, Halt };
 
 struct OoInstruction {
     OoOpcode opcode = OoOpcode::Halt;
@@ -96,6 +96,7 @@ private:
     std::array<std::size_t, architectural_registers> rename_map_{};
     std::vector<PhysicalRegister> physical_;
     std::deque<std::size_t> free_physical_;
+    std::deque<std::size_t> retired_physical_;
     std::deque<ReorderEntry> rob_;
     std::vector<ReservationEntry> stations_;
     std::vector<Executing> executing_;
@@ -113,6 +114,7 @@ private:
     void execute();
     void complete(const Executing& item);
     void retire();
+    void reclaim_physical_registers();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
 };
 
