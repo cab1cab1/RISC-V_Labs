@@ -1,5 +1,6 @@
 #include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
@@ -122,6 +123,34 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             out.immediate = target_bytes / 4;
             break;
         }
+        case Opcode::Flw: out.opcode = OoOpcode::Load; out.memory_width = 4; out.fp_destination = true; break;
+        case Opcode::Fld: out.opcode = OoOpcode::Load; out.memory_width = 8; out.fp_destination = true; break;
+        case Opcode::Fsw: out.opcode = OoOpcode::Store; out.memory_width = 4; out.fp_source2 = true; break;
+        case Opcode::Fsd: out.opcode = OoOpcode::Store; out.memory_width = 8; out.fp_source2 = true; break;
+        case Opcode::FaddS: out.opcode = OoOpcode::FpAddS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsubS: out.opcode = OoOpcode::FpSubS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FmulS: out.opcode = OoOpcode::FpMulS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FdivS: out.opcode = OoOpcode::FpDivS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FminS: out.opcode = OoOpcode::FpMinS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FmaxS: out.opcode = OoOpcode::FpMaxS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsgnjS: out.opcode = OoOpcode::FpSignInjectS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsgnjnS: out.opcode = OoOpcode::FpSignInjectNegateS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsgnjxS: out.opcode = OoOpcode::FpSignInjectXorS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FeqS: out.opcode = OoOpcode::FpEqualS; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FltS: out.opcode = OoOpcode::FpLessS; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FleS: out.opcode = OoOpcode::FpLessEqualS; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FaddD: out.opcode = OoOpcode::FpAddD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsubD: out.opcode = OoOpcode::FpSubD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FmulD: out.opcode = OoOpcode::FpMulD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FdivD: out.opcode = OoOpcode::FpDivD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FminD: out.opcode = OoOpcode::FpMinD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FmaxD: out.opcode = OoOpcode::FpMaxD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsgnjD: out.opcode = OoOpcode::FpSignInjectD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsgnjnD: out.opcode = OoOpcode::FpSignInjectNegateD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FsgnjxD: out.opcode = OoOpcode::FpSignInjectXorD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FeqD: out.opcode = OoOpcode::FpEqualD; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FltD: out.opcode = OoOpcode::FpLessD; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FleD: out.opcode = OoOpcode::FpLessEqualD; out.fp_source1 = out.fp_source2 = true; break;
         case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
         case Opcode::Csrrs: out.opcode = OoOpcode::CsrReadSet; break;
         case Opcode::Csrrc: out.opcode = OoOpcode::CsrReadClear; break;
