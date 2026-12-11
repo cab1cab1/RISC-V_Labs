@@ -670,6 +670,8 @@ int main() {
     // Strided accesses mapping distinct words to one of 32 banks conflict.
     memory::Memory bank_memory(4096);
     gpu::GPU bank_gpu(1);
+    simulation::TraceRecorder gpu_trace;
+    bank_gpu.set_trace_recorder(&gpu_trace);
     for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
         bank_gpu.warp(0).lane(lane).write_address_register(1, lane * 128U);
         bank_gpu.warp(0).lane(lane).write_register(2, static_cast<u32>(lane + 1U));
@@ -679,6 +681,10 @@ int main() {
     CHECK(bank_gpu.statistics().memory_bank_conflicts == 31);
     CHECK(bank_gpu.statistics().memory_transactions == 32);
     CHECK(bank_gpu.statistics().memory_stall_cycles == 31);
+    CHECK(gpu_trace.size() == 3);
+    CHECK(gpu_trace.events()[0].event == "warp_issue");
+    CHECK(gpu_trace.events()[1].event == "bank_conflict");
+    CHECK(gpu_trace.events()[1].value == 31);
     CHECK(bank_gpu.cycles() == 33);
     check_error([&] {
         gpu::GPU no_memory_gpu(1);
