@@ -129,7 +129,7 @@ with the generated platform packages attached.
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
 - [x] SIMT 32-bit global-memory loads/stores with 64-bit per-lane addresses and 128-byte transaction coalescing
-- [ ] SIMT branch divergence/reconvergence and independent warp scheduling
+- [x] SIMT structured branch divergence/reconvergence with nested masks and per-warp program counters
 - [ ] Out-of-order and speculative execution
 - [ ] Multicore and cache-coherence models
 - [ ] Performance visualization
