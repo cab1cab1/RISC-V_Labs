@@ -266,6 +266,28 @@ void PipelineCPU::tick() {
             if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
             else next_mem_wb.result = memory_.read64(address);
             break;
+        case Opcode::Flw:
+            ensure_alignment(4);
+            if (data_cache_) { const auto r = data_cache_->read32(address); next_mem_wb.result = FPU::box_single(r.value); access_latency = r.latency; }
+            else next_mem_wb.result = FPU::box_single(coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address));
+            break;
+        case Opcode::Fld:
+            ensure_alignment(8);
+            if (data_cache_) { const auto r = data_cache_->read64(address); next_mem_wb.result = r.value; access_latency = r.latency; }
+            else next_mem_wb.result = coherent_ ? coherent_->read64(core_id_, address) : memory_.read64(address);
+            break;
+        case Opcode::Fsw:
+            ensure_alignment(4);
+            if (data_cache_) access_latency = data_cache_->write32(address, static_cast<u32>(ex_mem_.store_value));
+            else if (coherent_) coherent_->write32(core_id_, address, static_cast<u32>(ex_mem_.store_value));
+            else memory_.write32(address, static_cast<u32>(ex_mem_.store_value));
+            break;
+        case Opcode::Fsd:
+            ensure_alignment(8);
+            if (data_cache_) access_latency = data_cache_->write64(address, ex_mem_.store_value);
+            else if (coherent_) coherent_->write64(core_id_, address, ex_mem_.store_value);
+            else memory_.write64(address, ex_mem_.store_value);
+            break;
         case Opcode::Lbu:
             if (data_cache_) { const auto r = data_cache_->read8(address); next_mem_wb.result = r.value; access_latency = r.latency; }
             else next_mem_wb.result = memory_.read8(address);
@@ -496,13 +518,39 @@ void PipelineCPU::tick() {
             }
             break;
         case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
+            next_ex_mem.address = lhs + imm;
+            next_ex_mem.store_value = id_ex_.fp_rhs;
+            break;
         case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
         case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
         case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
         case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
         case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
-        case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
-            throw DecodeError("Floating-point instructions are not implemented in the in-order pipeline");
+        case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD: {
+            FpOperation fp_op = FpOperation::Add;
+            switch (op) {
+            case Opcode::FaddS: case Opcode::FaddD: fp_op = FpOperation::Add; break;
+            case Opcode::FsubS: case Opcode::FsubD: fp_op = FpOperation::Subtract; break;
+            case Opcode::FmulS: case Opcode::FmulD: fp_op = FpOperation::Multiply; break;
+            case Opcode::FdivS: case Opcode::FdivD: fp_op = FpOperation::Divide; break;
+            case Opcode::FminS: case Opcode::FminD: fp_op = FpOperation::Minimum; break;
+            case Opcode::FmaxS: case Opcode::FmaxD: fp_op = FpOperation::Maximum; break;
+            case Opcode::FsgnjS: case Opcode::FsgnjD: fp_op = FpOperation::SignInject; break;
+            case Opcode::FsgnjnS: case Opcode::FsgnjnD: fp_op = FpOperation::SignInjectNegate; break;
+            case Opcode::FsgnjxS: case Opcode::FsgnjxD: fp_op = FpOperation::SignInjectXor; break;
+            case Opcode::FeqS: case Opcode::FeqD: fp_op = FpOperation::Equal; break;
+            case Opcode::FltS: case Opcode::FltD: fp_op = FpOperation::LessThan; break;
+            case Opcode::FleS: case Opcode::FleD: fp_op = FpOperation::LessEqual; break;
+            default: break;
+            }
+            const bool single = op == Opcode::FaddS || op == Opcode::FsubS ||
+                op == Opcode::FmulS || op == Opcode::FdivS || op == Opcode::FminS ||
+                op == Opcode::FmaxS || op == Opcode::FsgnjS || op == Opcode::FsgnjnS ||
+                op == Opcode::FsgnjxS || op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS;
+            result = FPU::execute(fp_op, id_ex_.fp_lhs, id_ex_.fp_rhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64);
+            break;
+        }
         case Opcode::Fence: break;
         case Opcode::Ebreak: next_ex_mem.halt = true; stop_fetch_ = true; squash_younger = true; break;
         case Opcode::Ecall:
@@ -518,7 +566,10 @@ void PipelineCPU::tick() {
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
         next_ex_mem.result = result;
-        next_ex_mem.writes_rd = writes_register(op);
+        next_ex_mem.writes_rd = writes_register(op) ||
+            op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS ||
+            op == Opcode::FeqD || op == Opcode::FltD || op == Opcode::FleD;
+        next_ex_mem.writes_fp = writes_fp_register(op);
         next_ex_mem.is_load = is_load(op);
         next_ex_mem.is_store = is_store(op);
         if (redirect) {
