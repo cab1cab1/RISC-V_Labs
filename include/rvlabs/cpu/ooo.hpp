@@ -136,6 +136,7 @@ private:
     struct ReorderEntry {
         std::size_t sequence = 0;
         u64 pc = 0;
+        u64 next_pc = 0;
         u8 architectural_destination = 0;
         std::size_t new_physical = no_register;
         std::size_t old_physical = no_register;
@@ -200,6 +201,7 @@ private:
     std::deque<LoadStoreEntry> load_store_queue_;
     std::array<u64, architectural_registers> architectural_{};
     std::size_t pc_ = 0;
+    u64 architectural_pc_ = 0;
     std::size_t next_sequence_ = 0;
     bool halt_dispatched_ = false;
     bool halted_ = false;
