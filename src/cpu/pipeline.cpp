@@ -52,6 +52,7 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
     case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
     case Opcode::Or: case Opcode::And:
+    case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
