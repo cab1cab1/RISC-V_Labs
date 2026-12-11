@@ -112,6 +112,8 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
     if (program_counter_ >= program.size()) {
         const ActiveMask completed = active_mask_;
         active_mask_.reset();
+        for (std::size_t index = 0; index < SIZE; ++index)
+            if (completed.test(index)) lanes_[index].active = false;
         retire_lanes(completed);
         if (!divergence_stack_.empty())
             program_counter_ = divergence_stack_.back().reconverge_pc;
