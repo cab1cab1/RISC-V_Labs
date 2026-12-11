@@ -93,8 +93,9 @@ cases and full architectural conformance coverage remain outstanding.
 The functional interpreter and five-stage pipeline each maintain a separate
 32-entry, 64-bit floating-point register file. The implemented RV64F/D subset
 includes FLW/FLD/FSW/FSD; binary32/binary64 add, subtract, multiply, divide,
-minimum/maximum, sign injection, and equality/ordering comparisons. Single-
-precision values use RISC-V NaN boxing. The pipeline interlocks dependent
+minimum/maximum, sign injection, equality/ordering comparisons, FCLASS.S/D,
+and FMV.X.W/X.D/W.X/D.X register transfers. Single-precision values use
+RISC-V NaN boxing. The pipeline interlocks dependent
 floating-point operations and stores until older FP results reach writeback.
 The FPU helper canonicalizes NaN results and implements signed-zero behavior
 for minimum/maximum. The CSR file exposes user-accessible `fflags`, `frm`, and
