@@ -548,6 +548,12 @@ void CPU::step() {
             else fp_registers_[ins.rd] = result;
             break;
         }
+        case Opcode::FclassS: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary32); write_rd = true; break;
+        case Opcode::FclassD: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary64); write_rd = true; break;
+        case Opcode::FmvXW: result = sext32(static_cast<u32>(fp_registers_[ins.rs1])); write_rd = true; break;
+        case Opcode::FmvXD: result = fp_registers_[ins.rs1]; write_rd = true; break;
+        case Opcode::FmvWX: fp_registers_[ins.rd] = FPU::box_single(static_cast<u32>(a)); break;
+        case Opcode::FmvDX: fp_registers_[ins.rd] = a; break;
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
             const u16 csr = static_cast<u16>(ins.raw >> 20U);
