@@ -583,6 +583,19 @@ int main() {
     CHECK(atomic_coherence.read32(0, 512) == 4);
     CHECK((atomic_cpu.csrs().read(cpu::CSRFile::MISA) & 1U) != 0);
 
+    memory::Memory atomic_pipeline_memory(1024);
+    atomic_pipeline_memory.write32(512, 5);
+    for (std::size_t i = 0; i < atomic_program.size(); ++i)
+        atomic_pipeline_memory.write32(static_cast<address_t>(i * 4U), atomic_program[i]);
+    memory::CoherentMemory atomic_pipeline_coherence(atomic_pipeline_memory, 1);
+    cpu::PipelineCPU atomic_pipeline(atomic_pipeline_memory, atomic_pipeline_coherence, 0);
+    atomic_pipeline.run(100);
+    CHECK(atomic_pipeline.halted() && atomic_pipeline.drained());
+    CHECK(atomic_pipeline.read_register(3) == 5);
+    CHECK(atomic_pipeline.read_register(4) == 0);
+    CHECK(atomic_pipeline.read_register(5) == 2);
+    CHECK(atomic_pipeline_coherence.read32(0, 512) == 4);
+
     // Deterministic scheduler callback order and reset behavior.
     simulation::Scheduler scheduler;
     std::vector<cycle_t> seen;
