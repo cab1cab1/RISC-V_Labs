@@ -76,6 +76,9 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
     case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
+    case Opcode::FcvtSD: case Opcode::FcvtDS:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
@@ -239,7 +242,10 @@ bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
     case Opcode::FsgnjxS:
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
-    case Opcode::FsgnjxD: case Opcode::FmvWX: case Opcode::FmvDX: return true;
+    case Opcode::FsgnjxD: case Opcode::FmvWX: case Opcode::FmvDX:
+    case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+    case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU:
+    case Opcode::FcvtSD: case Opcode::FcvtDS: return true;
     default: return false;
     }
 }
@@ -252,6 +258,8 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
     case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
         return true;
     default: return false;
     }
@@ -574,6 +582,54 @@ void PipelineCPU::tick() {
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = store_value;
             break;
+        case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+        case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD: {
+            const bool single = id_ex_.instruction.opcode == Opcode::FcvtWS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtLS ||
+                id_ex_.instruction.opcode == Opcode::FcvtLUS;
+            const bool unsigned_result = id_ex_.instruction.opcode == Opcode::FcvtWUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtLUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUD ||
+                id_ex_.instruction.opcode == Opcode::FcvtLUD;
+            const unsigned width = (id_ex_.instruction.opcode == Opcode::FcvtWS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUS ||
+                id_ex_.instruction.opcode == Opcode::FcvtWD ||
+                id_ex_.instruction.opcode == Opcode::FcvtWUD) ? 32U : 64U;
+            const FpResult converted = FPU::to_integer(id_ex_.fp_lhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+        case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU: {
+            const bool single = id_ex_.instruction.opcode == Opcode::FcvtSW ||
+                id_ex_.instruction.opcode == Opcode::FcvtSWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtSL ||
+                id_ex_.instruction.opcode == Opcode::FcvtSLU;
+            const bool unsigned_source = id_ex_.instruction.opcode == Opcode::FcvtSWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtSLU ||
+                id_ex_.instruction.opcode == Opcode::FcvtDWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtDLU;
+            const unsigned width = (id_ex_.instruction.opcode == Opcode::FcvtSW ||
+                id_ex_.instruction.opcode == Opcode::FcvtSWU ||
+                id_ex_.instruction.opcode == Opcode::FcvtDW ||
+                id_ex_.instruction.opcode == Opcode::FcvtDWU) ? 32U : 64U;
+            const FpResult converted = FPU::from_integer(id_ex_.lhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FcvtSD: case Opcode::FcvtDS: {
+            const FpResult converted = FPU::convert_format(id_ex_.fp_lhs,
+                id_ex_.instruction.opcode == Opcode::FcvtSD ? FpFormat::Binary64 : FpFormat::Binary32,
+                id_ex_.instruction.opcode == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
         case Opcode::FclassS:
             result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary32);
             break;
