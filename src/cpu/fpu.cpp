@@ -296,6 +296,44 @@ FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination) {
     return {result, flags};
 }
 
+FpResult FPU::fused(FpFusedOperation operation, u64 lhs, u64 rhs,
+                          u64 addend, FpFormat format) {
+    std::fenv_t environment{};
+    (void)std::fegetenv(&environment);
+    (void)std::fesetround(FE_TONEAREST);
+    (void)std::feclearexcept(FE_ALL_EXCEPT);
+    u64 value = 0;
+    if (format == FpFormat::Binary32) {
+        const float a = std::bit_cast<float>(unbox_single(lhs));
+        const float b = std::bit_cast<float>(unbox_single(rhs));
+        const float c = std::bit_cast<float>(unbox_single(addend));
+        float result = 0;
+        switch (operation) {
+        case FpFusedOperation::MultiplyAdd: result = std::fma(a, b, c); break;
+        case FpFusedOperation::MultiplySubtract: result = std::fma(a, b, -c); break;
+        case FpFusedOperation::NegativeMultiplySubtract: result = std::fma(-a, b, c); break;
+        case FpFusedOperation::NegativeMultiplyAdd: result = std::fma(-a, b, -c); break;
+        }
+        value = single_result(result);
+    } else {
+        const double a = std::bit_cast<double>(lhs);
+        const double b = std::bit_cast<double>(rhs);
+        const double c = std::bit_cast<double>(addend);
+        double result = 0;
+        switch (operation) {
+        case FpFusedOperation::MultiplyAdd: result = std::fma(a, b, c); break;
+        case FpFusedOperation::MultiplySubtract: result = std::fma(a, b, -c); break;
+        case FpFusedOperation::NegativeMultiplySubtract: result = std::fma(-a, b, c); break;
+        case FpFusedOperation::NegativeMultiplyAdd: result = std::fma(-a, b, -c); break;
+        }
+        value = double_result(result);
+    }
+    const int raised = std::fetestexcept(FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW |
+        FE_UNDERFLOW | FE_INEXACT);
+    (void)std::fesetenv(&environment);
+    return {value, map_host_fp_flags(raised)};
+}
+
 u64 FPU::execute(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
     return execute_with_flags(operation, lhs, rhs, format).value;
 }
