@@ -313,6 +313,16 @@ u64 OoOCore::read_fp_register(u8 index) const {
     return architectural_fp_[index];
 }
 
+void OoOCore::write_fp_register(u8 index, u64 value) {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Floating-point register index out of range");
+    if (stats_.cycles != 0 || !rob_.empty() || !stations_.empty() || !executing_.empty())
+        throw Error(ErrorCode::InvalidOperation, "FP registers can only be initialized before OoO execution");
+    architectural_fp_[index] = value;
+    const auto physical = fp_rename_map_[index];
+    physical_fp_[physical] = {value, true};
+}
+
 cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
     if (opcode == OoOpcode::Mul || opcode == OoOpcode::MulHigh ||
         opcode == OoOpcode::MulHighSignedUnsigned || opcode == OoOpcode::MulHighUnsigned ||
