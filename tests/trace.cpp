@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "FAILED: " #expr << '\n'; ++failures; } } while (false)
@@ -29,6 +30,9 @@ int main() {
     CHECK(profiler.get("cycles") == 9);
     CHECK(profiler.get("missing") == 0);
     CHECK(profiler.snapshot().size() == 2);
+    profiler.set("saturating", std::numeric_limits<u64>::max());
+    profiler.add("saturating", 1);
+    CHECK(profiler.get("saturating") == std::numeric_limits<u64>::max());
     profiler.reset();
     CHECK(profiler.snapshot().empty());
 
