@@ -174,7 +174,7 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | 0x53U;
     };
-    const auto encode_s_raw = [](int immediate, int rs2, int rs1, int funct3, int opcode = 0x23) {
+    const auto encode_fp_store_raw = [](int immediate, int rs2, int rs1, int funct3, int opcode = 0x23) {
         const auto value = static_cast<rvlabs::u32>(immediate);
         return ((value >> 5U) & 0x7FU) << 25U |
             (static_cast<rvlabs::u32>(rs2) << 20U) |
@@ -262,9 +262,9 @@ int main() {
         encode_i_raw(256, 0, 0, 1),
         encode_i_opcode(0, 1, 2, 1, 0x07),    // FLW f1,0(x1)
         encode_fp_raw(0x00, 1, 1, 0, 2),      // FADD.S f2,f1,f1
-        encode_s_raw(4, 2, 1, 2, 0x27),       // FSW f2,4(x1)
+        encode_fp_store_raw(4, 2, 1, 2, 0x27),       // FSW f2,4(x1)
         encode_i_opcode(8, 1, 3, 3, 0x07),    // FLD f3,8(x1)
-        encode_s_raw(16, 3, 1, 3, 0x27),      // FSD f3,16(x1)
+        encode_fp_store_raw(16, 3, 1, 3, 0x27),      // FSD f3,16(x1)
         0x00100073U
     };
     OoOCore fp_memory_core(OoOCore::decode_rv64(fp_memory_program), fp_memory);
