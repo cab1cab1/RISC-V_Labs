@@ -70,13 +70,13 @@ int main() {
     CHECK(csrs.read(CSRFile::FCSR) == 0xA5U);
     csrs.write(CSRFile::FFLAGS, 0x12U);
     CHECK(csrs.read(CSRFile::FCSR) == 0xB2U);
+    const u64 misa = csrs.read(CSRFile::MISA);
+    CHECK((misa & (1ULL << 5U)) != 0); // F
+    CHECK((misa & (1ULL << 3U)) != 0); // D
     csrs.set_privilege(PrivilegeLevel::User);
     CHECK(csrs.read(CSRFile::FCSR) == 0xB2U);
     csrs.write(CSRFile::FFLAGS, 3U);
     CHECK(csrs.read(CSRFile::FFLAGS) == 3U);
-    const u64 misa = csrs.read(CSRFile::MISA);
-    CHECK((misa & (1ULL << 5U)) != 0); // F
-    CHECK((misa & (1ULL << 3U)) != 0); // D
 
     const u64 signed_result = FPU::execute(FpOperation::SignInjectNegate,
         one_point_five, two_point_two_five, FpFormat::Binary32);
