@@ -52,6 +52,15 @@ int main() {
     CHECK(shared.read64(0, 128) == 50);
     CHECK(shared.statistics(0).atomic_operations >= 3);
 
+    // An 8-byte LR.D may span two smaller cache lines; either half-store
+    // must invalidate its reservation granule.
+    memory::Memory narrow_backing(64);
+    memory::CoherentMemory narrow_lines(narrow_backing, 2, 4, 4);
+    narrow_lines.write64(0, 0, 5);
+    CHECK(narrow_lines.load_reserved64(0, 0) == 5);
+    narrow_lines.write32(1, 4, 123);
+    CHECK(narrow_lines.store_conditional64(0, 0, 6) == 1);
+
     bool rejected = false;
     try { memory::CoherentMemory invalid(backing, 0); (void)invalid; }
     catch (const Error& error) { rejected = error.code() == ErrorCode::InvalidConfiguration; }
