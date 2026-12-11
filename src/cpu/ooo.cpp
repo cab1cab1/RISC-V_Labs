@@ -18,7 +18,7 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
         config_.dispatch_width == 0 || config_.issue_width == 0 ||
         config_.commit_width == 0 || config_.multiply_latency == 0 ||
         config_.divide_latency == 0) {
-        throw Error("Invalid out-of-order core configuration");
+        throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
     }
     reset();
 }
@@ -27,6 +27,7 @@ void OoOCore::reset() {
     rename_map_.fill(0);
     physical_.assign(config_.physical_registers, {});
     free_physical_.clear();
+    retired_physical_.clear();
     rob_.clear();
     stations_.clear();
     executing_.clear();
@@ -60,7 +61,7 @@ u64 OoOCore::read_register(u8 index) const {
 
 cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
     if (opcode == OoOpcode::Mul) return config_.multiply_latency;
-    if (opcode == OoOpcode::Div) return config_.divide_latency;
+    if (opcode == OoOpcode::Div || opcode == OoOpcode::DivUnsigned) return config_.divide_latency;
     return 1;
 }
 
@@ -98,7 +99,7 @@ void OoOCore::dispatch() {
             if (instruction.rs1 >= architectural_registers ||
                 instruction.rs2 >= architectural_registers ||
                 instruction.rd >= architectural_registers)
-                throw Error("Out-of-range architectural register in OoO instruction");
+                throw Error(ErrorCode::InvalidInstruction, "Out-of-range architectural register in OoO instruction");
 
             station.source1 = rename_map_[instruction.rs1];
             station.source1_ready = physical_[station.source1].ready;
@@ -147,6 +148,8 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::Add: return lhs + rhs;
     case OoOpcode::Sub: return lhs - rhs;
     case OoOpcode::Mul: return lhs * rhs;
+    case OoOpcode::DivUnsigned:
+        return rhs == 0 ? std::numeric_limits<u64>::max() : lhs / rhs;
     case OoOpcode::Div: {
         const auto signed_lhs = std::bit_cast<std::int64_t>(lhs);
         const auto signed_rhs = std::bit_cast<std::int64_t>(rhs);
@@ -173,7 +176,7 @@ void OoOCore::complete(const Executing& item) {
     auto entry = std::find_if(rob_.begin(), rob_.end(), [&](const ReorderEntry& e) {
         return e.sequence == item.operation.rob_index;
     });
-    if (entry == rob_.end()) throw Error("OoO completion lost its ROB entry");
+    if (entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO completion lost its ROB entry");
     entry->result = result;
     entry->complete = true;
     ++stats_.completed;
@@ -221,10 +224,26 @@ void OoOCore::retire() {
         if (entry.new_physical != no_register) {
             architectural_[entry.architectural_destination] =
                 physical_[entry.new_physical].value;
-            if (entry.old_physical != 0) free_physical_.push_back(entry.old_physical);
+            if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
         }
         ++stats_.retired;
         ++count;
+    }
+}
+
+void OoOCore::reclaim_physical_registers() {
+    for (auto it = retired_physical_.begin(); it != retired_physical_.end();) {
+        const auto physical = *it;
+        const bool referenced = std::any_of(stations_.begin(), stations_.end(),
+            [physical](const ReservationEntry& station) {
+                return station.source1 == physical || station.source2 == physical;
+            });
+        if (!referenced) {
+            free_physical_.push_back(physical);
+            it = retired_physical_.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 
@@ -234,6 +253,7 @@ void OoOCore::tick() {
     retire();
     execute();
     issue();
+    reclaim_physical_registers();
     dispatch();
     if (halted_) return;
     if (drained()) halted_ = true;
@@ -243,7 +263,7 @@ void OoOCore::run(cycle_t max_cycles) {
     cycle_t elapsed = 0;
     while (!halted_) {
         if (max_cycles != 0 && elapsed >= max_cycles)
-            throw Error("Out-of-order core cycle limit exceeded");
+            throw Error(ErrorCode::SimulationError, "Out-of-order core cycle limit exceeded");
         tick();
         ++elapsed;
     }
