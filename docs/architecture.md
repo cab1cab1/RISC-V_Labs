@@ -151,7 +151,7 @@ the same environment; they are not cross-machine hardware performance claims.
 - Cycle count and basic statistics container.
 - Deterministic in-memory `TraceRecorder` events with JSON Lines export.
 - A small named-counter `Profiler` with stable, sorted snapshots.
-- GPU warp-issue and bank-conflict events can be written to a caller-owned trace recorder.
+- Pipeline retirement, memory access, cache-wait, trap, and control-redirect events, plus GPU warp-issue and bank-conflict events, can be written to a caller-owned trace recorder.
 
 The scheduler is a host-side coordination primitive; it does not by itself
 make CPU or GPU execution cycle-accurate.
