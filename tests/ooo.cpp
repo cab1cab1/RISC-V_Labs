@@ -117,6 +117,60 @@ int main() {
     CHECK(decoded_core.statistics().branch_mispredictions == 1);
     CHECK(decoded_core.statistics().squashed_instructions >= 1);
 
+    // Decoded RV64M and RV64I word operations cover the complete integer
+    // multiply/divide/remainder families, including sign-extension rules.
+    const auto encode_r_raw = [](int funct7, int rs2, int rs1, int funct3, int rd, int opcode = 0x33) {
+        return (static_cast<rvlabs::u32>(funct7) << 25U) |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
+    };
+    const auto encode_i_opcode = [](int immediate, int rs1, int funct3, int rd, int opcode) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
+    };
+    const std::vector<rvlabs::u32> decoded_m_program{
+        encode_i_raw(-9, 0, 0, 1),
+        encode_i_raw(4, 0, 0, 2),
+        encode_r_raw(1, 2, 1, 1, 3),              // MULH
+        encode_r_raw(1, 2, 1, 2, 4),              // MULHSU
+        encode_r_raw(1, 2, 1, 3, 5),              // MULHU
+        encode_r_raw(1, 2, 1, 6, 6),              // REM
+        encode_r_raw(1, 2, 1, 7, 7),              // REMU
+        encode_r_raw(1, 2, 1, 4, 8, 0x3B),        // DIVW
+        encode_r_raw(1, 2, 1, 6, 9, 0x3B),        // REMW
+        encode_r_raw(1, 2, 1, 5, 10, 0x3B),       // DIVUW
+        encode_r_raw(1, 2, 1, 7, 11, 0x3B),       // REMUW
+        encode_r_raw(1, 2, 1, 0, 12, 0x3B),       // MULW
+        encode_i_opcode(5, 1, 0, 13, 0x1B),       // ADDIW
+        encode_i_opcode(0x401, 1, 5, 14, 0x1B),   // SRAIW
+        encode_i_opcode(3, 2, 1, 15, 0x1B),       // SLLIW
+        encode_i_opcode(0x001, 1, 5, 16, 0x1B),   // SRLIW
+        encode_r_raw(0, 2, 1, 0, 17, 0x3B),       // ADDW
+        0x00100073U
+    };
+    OoOCore decoded_m_core(OoOCore::decode_rv64(decoded_m_program));
+    decoded_m_core.run(500);
+    CHECK(decoded_m_core.halted());
+    CHECK(decoded_m_core.read_register(3) == ~rvlabs::u64{0});
+    CHECK(decoded_m_core.read_register(4) == ~rvlabs::u64{0});
+    CHECK(decoded_m_core.read_register(5) == 3);
+    CHECK(decoded_m_core.read_register(6) == static_cast<rvlabs::u64>(-1));
+    CHECK(decoded_m_core.read_register(7) == 3);
+    CHECK(decoded_m_core.read_register(8) == static_cast<rvlabs::u64>(-2));
+    CHECK(decoded_m_core.read_register(9) == static_cast<rvlabs::u64>(-1));
+    CHECK(decoded_m_core.read_register(10) == 1073741821U);
+    CHECK(decoded_m_core.read_register(11) == 3);
+    CHECK(decoded_m_core.read_register(12) == static_cast<rvlabs::u64>(-36));
+    CHECK(decoded_m_core.read_register(13) == static_cast<rvlabs::u64>(-4));
+    CHECK(decoded_m_core.read_register(14) == static_cast<rvlabs::u64>(-5));
+    CHECK(decoded_m_core.read_register(15) == 32);
+    CHECK(decoded_m_core.read_register(16) == 0x7FFFFFFBU);
+    CHECK(decoded_m_core.read_register(17) == static_cast<rvlabs::u64>(-5));
+
     // Decoded JAL preserves its link-register rename while squashing younger work.
     const std::vector<rvlabs::u32> jal_program{
         encode_j_raw(8, 1),                       // JAL x1, +8
