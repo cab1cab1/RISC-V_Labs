@@ -283,6 +283,8 @@ void PipelineCPU::tick() {
         }
         if (mem_wb_.writes_fp) fp_registers_[mem_wb_.instruction.rd] = mem_wb_.result;
         else if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
+        if (mem_wb_.fp_flags != 0)
+            csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | mem_wb_.fp_flags);
         if (mem_wb_.halt) halted_ = true;
         ++stats_.retired;
     }
@@ -637,8 +639,11 @@ void PipelineCPU::tick() {
                 op == Opcode::FmulS || op == Opcode::FdivS || op == Opcode::FminS ||
                 op == Opcode::FmaxS || op == Opcode::FsgnjS || op == Opcode::FsgnjnS ||
                 op == Opcode::FsgnjxS || op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS;
-            result = FPU::execute(fp_op, id_ex_.fp_lhs, id_ex_.fp_rhs,
+            const FpResult fp_result = FPU::execute_with_flags(fp_op,
+                id_ex_.fp_lhs, id_ex_.fp_rhs,
                 single ? FpFormat::Binary32 : FpFormat::Binary64);
+            result = fp_result.value;
+            next_ex_mem.fp_flags = fp_result.flags;
             break;
         }
         case Opcode::Fence: break;
