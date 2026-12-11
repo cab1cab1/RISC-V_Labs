@@ -69,24 +69,24 @@ point, compressed instructions, or vector extensions. RV64M is now implemented i
 
 ### Experimental out-of-order integer core
 
-A separate `OoOCore` execution model now provides a first microarchitectural
-implementation of out-of-order scheduling. It has configurable dispatch,
-issue, and retirement widths; a physical integer register file and rename map;
-reservation-station operand readiness and wakeup; variable multiply/divide
-latencies; a reorder buffer; and in-order architectural retirement. Independent
-younger operations may complete before older long-latency operations, while
-architectural register state is only updated in program order. WAW and WAR
-name dependencies are removed by physical-register renaming, and RAW
-dependencies are preserved through renamed source tags.
+A separate `OoOCore` execution model provides configurable dispatch, issue,
+and retirement widths; physical integer registers and register renaming;
+reservation stations with operand wakeup; variable multiply/divide latency;
+a reorder buffer; and in-order architectural retirement. Independent younger
+operations may complete before older long-latency operations. The micro-op
+interface includes ADD, SUB, MUL, signed/unsigned DIV, ADDI, conditional
+branches, direct jumps, and HALT.
 
-This first OoO core consumes a small explicit integer micro-op program. It is
-not yet connected to the RV64 decoder or the existing `PipelineCPU`, and it
-does not yet model loads/stores, a load/store queue, branch prediction,
-speculative execution, misprediction recovery, precise exceptions, or
-interrupts. Its execution resources are abstract (the issue width limits
-dispatch to execution each cycle; functional-unit contention is not yet
-modeled independently). It is therefore an experimental OoO scheduling model,
-not a complete out-of-order RV64 processor.
+Control flow uses a simple not-taken predictor. Taken branches restore a
+rename-map checkpoint and squash younger ROB, reservation-station, and
+executing entries before fetching from the target micro-op index. Physical
+registers are deferred from reuse while waiting reservation-station operands
+still reference them.
+
+The OoO core consumes an explicit micro-op program. It is not connected to
+the RV64 decoder or `PipelineCPU`; it does not yet model loads/stores, a
+load/store queue, precise exceptions, interrupts, or independent functional-
+unit contention. It is an experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
