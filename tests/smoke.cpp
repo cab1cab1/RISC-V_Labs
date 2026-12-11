@@ -342,6 +342,38 @@ int main() {
         static_cast<u64>(cpu::TrapCause::LoadAccessFault));
     CHECK(faulting_pipeline.csrs().last_trap().value == 256);
 
+    memory::Memory pipeline_misaligned_load_memory(128);
+    pipeline_misaligned_load_memory.write32(0, encode_i(1, 0, 3, 1, 0x03)); // Misaligned LD
+    pipeline_misaligned_load_memory.write32(4, 0x00100073U);
+    pipeline_misaligned_load_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
+    pipeline_misaligned_load_memory.write32(36, encode_i(4, 5, 0, 5));
+    pipeline_misaligned_load_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
+    pipeline_misaligned_load_memory.write32(44, 0x30200073U);
+    cpu::PipelineCPU misaligned_load_pipeline(pipeline_misaligned_load_memory);
+    misaligned_load_pipeline.csrs().write(cpu::CSRFile::MTVEC, 32);
+    misaligned_load_pipeline.run(100);
+    CHECK(misaligned_load_pipeline.halted() && misaligned_load_pipeline.drained());
+    CHECK(misaligned_load_pipeline.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::LoadAddressMisaligned));
+    CHECK(misaligned_load_pipeline.csrs().last_trap().value == 1);
+
+    // Misaligned JAL targets trap at the branch instruction, not at speculative fetch.
+    memory::Memory pipeline_misaligned_jump_memory(128);
+    pipeline_misaligned_jump_memory.write32(0, encode_j(2, 0));
+    pipeline_misaligned_jump_memory.write32(32, encode_csr(cpu::CSRFile::MEPC, 0, 2, 5));
+    pipeline_misaligned_jump_memory.write32(36, encode_i(4, 5, 0, 5));
+    pipeline_misaligned_jump_memory.write32(40, encode_csr(cpu::CSRFile::MEPC, 5, 1, 0));
+    pipeline_misaligned_jump_memory.write32(44, 0x30200073U);
+    pipeline_misaligned_jump_memory.write32(4, 0x00100073U);
+    cpu::PipelineCPU misaligned_jump_pipeline(pipeline_misaligned_jump_memory);
+    misaligned_jump_pipeline.csrs().write(cpu::CSRFile::MTVEC, 32);
+    misaligned_jump_pipeline.run(100);
+    CHECK(misaligned_jump_pipeline.halted() && misaligned_jump_pipeline.drained());
+    CHECK(misaligned_jump_pipeline.csrs().last_trap().cause ==
+        static_cast<u64>(cpu::TrapCause::InstructionAddressMisaligned));
+    CHECK(misaligned_jump_pipeline.csrs().last_trap().pc == 0);
+    CHECK(misaligned_jump_pipeline.csrs().last_trap().value == 2);
+
     // A taken direct jump to unmapped memory becomes an instruction access trap.
     memory::Memory pipeline_fetch_fault_memory(16);
     pipeline_fetch_fault_memory.write32(0, encode_j(64, 0));
