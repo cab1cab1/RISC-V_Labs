@@ -64,6 +64,7 @@ boundary and timing-model policy.
 RISC-V_Labs/
 ├── .github/workflows/   # CI and release packaging
 ├── benchmarks/         # Performance benchmark targets
+├── cmake/              # CMake package configuration template
 ├── docs/               # Architecture notes
 ├── include/rvlabs/     # Public C++ interfaces
 ├── src/                # Implementations
@@ -153,7 +154,7 @@ with the generated platform packages attached.
 - [x] Functional execution for the implemented integer subset (single-step interpreter)
 - [x] Initial five-stage in-order CPU pipeline (ALU, branch, load/store subset)
 - [x] EX/MEM and MEM/WB forwarding, load-use interlock, and taken-branch flushing
-- [x] Pipeline execution for the implemented RV64I integer instruction set (differential coverage)
+- [x] Pipeline execution for the implemented RV64I integer subset (differential coverage)
 - [x] Machine CSR file, privilege checks, trap entry/return, and vectored interrupt address calculation (standalone subsystem)
 - [x] Integrate machine CSR instructions, ECALL, MRET, illegal-instruction, instruction/data access, and alignment traps into interpreter and pipeline
 - [ ] Cycle-accurate component timing
