@@ -44,6 +44,12 @@ public:
                                      FpFormat format);
     [[nodiscard]] static FpResult execute_with_flags(FpOperation operation, u64 lhs,
         u64 rhs, FpFormat format);
+    [[nodiscard]] static FpResult to_integer(u64 value, FpFormat format,
+        bool unsigned_result, unsigned width);
+    [[nodiscard]] static FpResult from_integer(u64 value, FpFormat format,
+        bool unsigned_source, unsigned width);
+    [[nodiscard]] static FpResult convert_format(u64 value, FpFormat source,
+        FpFormat destination);
 };
 
 } // namespace rvlabs::cpu
