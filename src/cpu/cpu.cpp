@@ -578,6 +578,46 @@ void CPU::step() {
             else fp_registers_[ins.rd] = result;
             break;
         }
+        case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+        case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD: {
+            const bool single = ins.opcode == Opcode::FcvtWS || ins.opcode == Opcode::FcvtWUS ||
+                ins.opcode == Opcode::FcvtLS || ins.opcode == Opcode::FcvtLUS;
+            const bool unsigned_result = ins.opcode == Opcode::FcvtWUS || ins.opcode == Opcode::FcvtLUS ||
+                ins.opcode == Opcode::FcvtWUD || ins.opcode == Opcode::FcvtLUD;
+            const unsigned width = (ins.opcode == Opcode::FcvtWS || ins.opcode == Opcode::FcvtWUS ||
+                ins.opcode == Opcode::FcvtWD || ins.opcode == Opcode::FcvtWUD) ? 32U : 64U;
+            const FpResult converted = FPU::to_integer(fp_registers_[ins.rs1],
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+            result = converted.value;
+            write_rd = true;
+            if (converted.flags != 0)
+                csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | converted.flags);
+            break;
+        }
+        case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+        case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU: {
+            const bool single = ins.opcode == Opcode::FcvtSW || ins.opcode == Opcode::FcvtSWU ||
+                ins.opcode == Opcode::FcvtSL || ins.opcode == Opcode::FcvtSLU;
+            const bool unsigned_source = ins.opcode == Opcode::FcvtSWU || ins.opcode == Opcode::FcvtSLU ||
+                ins.opcode == Opcode::FcvtDWU || ins.opcode == Opcode::FcvtDLU;
+            const unsigned width = (ins.opcode == Opcode::FcvtSW || ins.opcode == Opcode::FcvtSWU ||
+                ins.opcode == Opcode::FcvtDW || ins.opcode == Opcode::FcvtDWU) ? 32U : 64U;
+            const FpResult converted = FPU::from_integer(a,
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+            fp_registers_[ins.rd] = converted.value;
+            if (converted.flags != 0)
+                csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | converted.flags);
+            break;
+        }
+        case Opcode::FcvtSD: case Opcode::FcvtDS: {
+            const FpResult converted = FPU::convert_format(fp_registers_[ins.rs1],
+                ins.opcode == Opcode::FcvtSD ? FpFormat::Binary64 : FpFormat::Binary32,
+                ins.opcode == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64);
+            fp_registers_[ins.rd] = converted.value;
+            if (converted.flags != 0)
+                csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | converted.flags);
+            break;
+        }
         case Opcode::FclassS: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary32); write_rd = true; break;
         case Opcode::FclassD: result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary64); write_rd = true; break;
         case Opcode::FmvXW: result = sext32(static_cast<u32>(fp_registers_[ins.rs1])); write_rd = true; break;
