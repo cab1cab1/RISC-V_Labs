@@ -17,3 +17,7 @@ add_test(NAME rvlabs_coherence COMMAND rvlabs_coherence_test)
 add_executable(rvlabs_fpu_test fpu.cpp)
 target_link_libraries(rvlabs_fpu_test PRIVATE RISCVLabs::Core)
 add_test(NAME rvlabs_fpu COMMAND rvlabs_fpu_test)
+
+add_executable(rvlabs_trace_test trace.cpp)
+target_link_libraries(rvlabs_trace_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_trace COMMAND rvlabs_trace_test)
