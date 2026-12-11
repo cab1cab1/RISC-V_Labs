@@ -2,6 +2,9 @@
 
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/registers.hpp"
+#include "rvlabs/cpu/fpu.hpp"
+
+#include <array>
 #include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/memory/memory.hpp"
@@ -45,6 +48,7 @@ private:
     std::size_t core_id_ = 0;
 
     Registers registers_{};
+    std::array<u64, 32> fp_registers_{};
     CSRFile csrs_{};
     Decoder decoder_{};
 

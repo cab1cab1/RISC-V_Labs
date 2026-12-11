@@ -56,6 +56,9 @@ enum class Opcode : u8 {
     Mul, Mulh, Mulhsu, Mulhu, Div, Divu, Rem, Remu,
     Mulw, Divw, Divuw, Remw, Remuw,
     Atomic,
+    Flw, Fld, Fsw, Fsd,
+    FaddS, FsubS, FmulS, FdivS, FminS, FmaxS, FsgnjS, FsgnjnS, FsgnjxS, FeqS, FltS, FleS,
+    FaddD, FsubD, FmulD, FdivD, FminD, FmaxD, FsgnjD, FsgnjnD, FsgnjxD, FeqD, FltD, FleD,
 
     Addiw,
     Slliw,

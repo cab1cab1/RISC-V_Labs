@@ -804,6 +804,47 @@ int main() {
         no_memory_gpu.run({{gpu::Opcode::Load32, 1, 2, 0, 0}}, 4);
     });
 
+    // RV64F arithmetic, comparisons, NaN-boxed loads, and stores in the
+    // functional interpreter. This is the implemented arithmetic subset;
+    // conversions, rounding-mode control, and accrued fflags remain future work.
+    const auto encode_fp = [](u8 funct7, u8 rs2, u8 rs1, u8 funct3, u8 rd) {
+        return (static_cast<u32>(funct7) << 25U) |
+            (static_cast<u32>(rs2) << 20U) |
+            (static_cast<u32>(rs1) << 15U) |
+            (static_cast<u32>(funct3) << 12U) |
+            (static_cast<u32>(rd) << 7U) | 0x53U;
+    };
+    const auto encode_fp_store = [](int immediate, int rs2, int rs1, int funct3) {
+        const u32 value = static_cast<u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<u32>(rs2) << 20U) |
+            (static_cast<u32>(rs1) << 15U) |
+            (static_cast<u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | 0x27U;
+    };
+    memory::Memory fp_memory(1024);
+    const std::array<u32, 7> fp_program{
+        encode_i(256, 0, 0, 1),
+        encode_fp(0x00, 2, 1, 0, 3),              // FADD.S f3, f1, f2
+        encode_fp(0x14, 2, 1, 0, 4),              // FMIN.S f4, f1, f2
+        encode_fp(0x50, 2, 1, 2, 5),              // FEQ.S x5, f1, f2
+        encode_fp_store(0, 3, 1, 2),              // FSW f3, 0(x1)
+        (0U << 20U) | (1U << 15U) | (2U << 12U) | (6U << 7U) | 0x07U, // FLW f6, 0(x1)
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < fp_program.size(); ++i)
+        fp_memory.write32(static_cast<address_t>(i * 4U), fp_program[i]);
+    cpu::CPU fp_cpu(fp_memory);
+    fp_cpu.write_fp_register(1, cpu::FPU::box_single(std::bit_cast<u32>(1.5F)));
+    fp_cpu.write_fp_register(2, cpu::FPU::box_single(std::bit_cast<u32>(2.25F)));
+    fp_cpu.run(20);
+    CHECK(fp_cpu.halted());
+    CHECK(std::bit_cast<float>(cpu::FPU::unbox_single(fp_cpu.read_fp_register(3))) == 3.75F);
+    CHECK(std::bit_cast<float>(cpu::FPU::unbox_single(fp_cpu.read_fp_register(4))) == 1.5F);
+    CHECK(fp_cpu.registers().read(5) == 0);
+    CHECK(fp_memory.read32(256) == std::bit_cast<u32>(3.75F));
+    CHECK(fp_cpu.read_fp_register(6) == fp_cpu.read_fp_register(3));
+
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

@@ -1,5 +1,6 @@
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/alu.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <bit>
@@ -63,6 +64,16 @@ void Registers::reset() noexcept {
     registers_.fill(0);
 }
 
+u64 CPU::read_fp_register(u8 index) const {
+    if (index >= fp_registers_.size()) throw std::out_of_range("Floating-point register index out of range");
+    return fp_registers_[index];
+}
+
+void CPU::write_fp_register(u8 index, u64 value) {
+    if (index >= fp_registers_.size()) throw std::out_of_range("Floating-point register index out of range");
+    fp_registers_[index] = value;
+}
+
 Instruction Decoder::decode(u32 raw) const {
     Instruction out{};
     out.raw = raw;
@@ -92,6 +103,66 @@ Instruction Decoder::decode(u32 raw) const {
         default: break;
         }
         break;
+    case 0x07:
+        out.immediate = imm_i(raw);
+        if (out.funct3 == 2) out.opcode = Opcode::Flw;
+        else if (out.funct3 == 3) out.opcode = Opcode::Fld;
+        break;
+    case 0x27:
+        out.immediate = imm_s(raw);
+        if (out.funct3 == 2) out.opcode = Opcode::Fsw;
+        else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
+        break;
+    case 0x53: {
+        const bool is_single = out.funct7 == 0x00 || out.funct7 == 0x04 ||
+            out.funct7 == 0x08 || out.funct7 == 0x0C || out.funct7 == 0x10 ||
+            out.funct7 == 0x14 || out.funct7 == 0x50;
+        const bool is_double = out.funct7 == 0x01 || out.funct7 == 0x05 ||
+            out.funct7 == 0x09 || out.funct7 == 0x0D || out.funct7 == 0x11 ||
+            out.funct7 == 0x15 || out.funct7 == 0x51;
+        if (!is_single && !is_double) break;
+        Opcode selected = Opcode::Invalid;
+        switch (out.funct7 & 0x7EU) {
+        case 0x00: selected = Opcode::FaddS; break;
+        case 0x04: selected = Opcode::FsubS; break;
+        case 0x08: selected = Opcode::FmulS; break;
+        case 0x0C: selected = Opcode::FdivS; break;
+        case 0x10:
+            selected = out.funct3 == 0 ? Opcode::FsgnjS :
+                out.funct3 == 1 ? Opcode::FsgnjnS :
+                out.funct3 == 2 ? Opcode::FsgnjxS : Opcode::Invalid;
+            break;
+        case 0x14:
+            selected = out.funct3 == 0 ? Opcode::FminS :
+                out.funct3 == 1 ? Opcode::FmaxS : Opcode::Invalid;
+            break;
+        case 0x50:
+            selected = out.funct3 == 2 ? Opcode::FeqS :
+                out.funct3 == 1 ? Opcode::FltS :
+                out.funct3 == 0 ? Opcode::FleS : Opcode::Invalid;
+            break;
+        default: break;
+        }
+        if (is_double && selected != Opcode::Invalid) {
+            switch (selected) {
+            case Opcode::FaddS: selected = Opcode::FaddD; break;
+            case Opcode::FsubS: selected = Opcode::FsubD; break;
+            case Opcode::FmulS: selected = Opcode::FmulD; break;
+            case Opcode::FdivS: selected = Opcode::FdivD; break;
+            case Opcode::FsgnjS: selected = Opcode::FsgnjD; break;
+            case Opcode::FsgnjnS: selected = Opcode::FsgnjnD; break;
+            case Opcode::FsgnjxS: selected = Opcode::FsgnjxD; break;
+            case Opcode::FminS: selected = Opcode::FminD; break;
+            case Opcode::FmaxS: selected = Opcode::FmaxD; break;
+            case Opcode::FeqS: selected = Opcode::FeqD; break;
+            case Opcode::FltS: selected = Opcode::FltD; break;
+            case Opcode::FleS: selected = Opcode::FleD; break;
+            default: break;
+            }
+        }
+        out.opcode = selected;
+        break;
+    }
     case 0x03:
         out.immediate = imm_i(raw);
         switch (out.funct3) {
@@ -296,6 +367,7 @@ CPU::CPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t c
 
 void CPU::reset() {
     registers_.reset();
+    fp_registers_.fill(0);
     csrs_.reset();
     pc_ = 0;
     halted_ = false;
@@ -367,13 +439,17 @@ void CPU::step() {
         case Opcode::Lh: result = std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int16_t>(load16(data_address(2))))); write_rd = true; break;
         case Opcode::Lw: result = sext32(load32(data_address(4))); write_rd = true; break;
         case Opcode::Ld: result = load64(data_address(8)); write_rd = true; break;
-        case Opcode::Lbu: result = memory_.read8(data_address(1)); write_rd = true; break;
-        case Opcode::Lhu: result = memory_.read16(data_address(2)); write_rd = true; break;
-        case Opcode::Lwu: result = memory_.read32(data_address(4)); write_rd = true; break;
+        case Opcode::Lbu: result = load8(data_address(1)); write_rd = true; break;
+        case Opcode::Lhu: result = load16(data_address(2)); write_rd = true; break;
+        case Opcode::Lwu: result = load32(data_address(4)); write_rd = true; break;
         case Opcode::Sb: store8(data_address(1), static_cast<u8>(b)); break;
         case Opcode::Sh: store16(data_address(2), static_cast<u16>(b)); break;
         case Opcode::Sw: store32(data_address(4), static_cast<u32>(b)); break;
         case Opcode::Sd: store64(data_address(8), b); break;
+        case Opcode::Flw: fp_registers_[ins.rd] = FPU::box_single(load32(data_address(4))); break;
+        case Opcode::Fld: fp_registers_[ins.rd] = load64(data_address(8)); break;
+        case Opcode::Fsw: store32(data_address(4), FPU::unbox_single(fp_registers_[ins.rs2])); break;
+        case Opcode::Fsd: store64(data_address(8), fp_registers_[ins.rs2]); break;
         case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
         case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli:
         case Opcode::Srai:
@@ -394,6 +470,41 @@ void CPU::step() {
         case Opcode::Sllw: result = sext32(static_cast<u32>(a) << (b & 31U)); write_rd = true; break;
         case Opcode::Srlw: result = sext32(static_cast<u32>(a) >> (b & 31U)); write_rd = true; break;
         case Opcode::Sraw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (b & 31U))); write_rd = true; break;
+        case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+        case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+        case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+        case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
+        case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
+        case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD: {
+            const bool single = ins.opcode == Opcode::FaddS || ins.opcode == Opcode::FsubS ||
+                ins.opcode == Opcode::FmulS || ins.opcode == Opcode::FdivS ||
+                ins.opcode == Opcode::FminS || ins.opcode == Opcode::FmaxS ||
+                ins.opcode == Opcode::FsgnjS || ins.opcode == Opcode::FsgnjnS ||
+                ins.opcode == Opcode::FsgnjxS || ins.opcode == Opcode::FeqS ||
+                ins.opcode == Opcode::FltS || ins.opcode == Opcode::FleS;
+            FpOperation operation = FpOperation::Add;
+            switch (ins.opcode) {
+            case Opcode::FsubS: case Opcode::FsubD: operation = FpOperation::Subtract; break;
+            case Opcode::FmulS: case Opcode::FmulD: operation = FpOperation::Multiply; break;
+            case Opcode::FdivS: case Opcode::FdivD: operation = FpOperation::Divide; break;
+            case Opcode::FminS: case Opcode::FminD: operation = FpOperation::Minimum; break;
+            case Opcode::FmaxS: case Opcode::FmaxD: operation = FpOperation::Maximum; break;
+            case Opcode::FsgnjS: case Opcode::FsgnjD: operation = FpOperation::SignInject; break;
+            case Opcode::FsgnjnS: case Opcode::FsgnjnD: operation = FpOperation::SignInjectNegate; break;
+            case Opcode::FsgnjxS: case Opcode::FsgnjxD: operation = FpOperation::SignInjectXor; break;
+            case Opcode::FeqS: case Opcode::FeqD: operation = FpOperation::Equal; break;
+            case Opcode::FltS: case Opcode::FltD: operation = FpOperation::LessThan; break;
+            case Opcode::FleS: case Opcode::FleD: operation = FpOperation::LessEqual; break;
+            default: break;
+            }
+            result = FPU::execute(operation, fp_registers_[ins.rs1], fp_registers_[ins.rs2],
+                single ? FpFormat::Binary32 : FpFormat::Binary64);
+            const bool compare = operation == FpOperation::Equal ||
+                operation == FpOperation::LessThan || operation == FpOperation::LessEqual;
+            if (compare) write_rd = true;
+            else fp_registers_[ins.rd] = result;
+            break;
+        }
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
             const u16 csr = static_cast<u16>(ins.raw >> 20U);
@@ -479,10 +590,10 @@ void CPU::step() {
             if (active_opcode == Opcode::Lb || active_opcode == Opcode::Lh ||
                 active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
                 active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
-                active_opcode == Opcode::Lwu)
+                active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld)
                 cause = TrapCause::LoadAddressMisaligned;
             else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
-                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd)
+                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw || active_opcode == Opcode::Fsd)
                 cause = TrapCause::StoreAddressMisaligned;
             else
                 cause = TrapCause::InstructionAddressMisaligned;
@@ -493,10 +604,10 @@ void CPU::step() {
             if (active_opcode == Opcode::Lb || active_opcode == Opcode::Lh ||
                 active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
                 active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
-                active_opcode == Opcode::Lwu)
+                active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld)
                 cause = TrapCause::LoadAccessFault;
             else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
-                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd)
+                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw || active_opcode == Opcode::Fsd)
                 cause = TrapCause::StoreAccessFault;
             else
                 cause = TrapCause::InstructionAccessFault;
