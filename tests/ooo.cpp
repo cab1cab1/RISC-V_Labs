@@ -349,6 +349,65 @@ int main() {
     CHECK(fence_core.read_register(3) == 77);
     CHECK(fence_core.statistics().memory_operations_retired == 2);
 
+    // Precise OoO traps are reported only when the faulting instruction
+    // reaches the ROB head. Older writes retire; younger writes are squashed.
+    rvlabs::memory::Memory trap_memory(1024);
+    OoOCore misaligned_load({
+        {OoOpcode::AddImmediate, 1, 0, 0, 301},
+        {OoOpcode::Load, 2, 1, 0, 0, 4, true},
+        {OoOpcode::AddImmediate, 3, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, trap_memory);
+    misaligned_load.run(200);
+    CHECK(misaligned_load.halted());
+    CHECK(misaligned_load.last_trap().valid);
+    CHECK(misaligned_load.last_trap().cause == OoOTrapCause::LoadAddressMisaligned);
+    CHECK(misaligned_load.last_trap().pc == 4);
+    CHECK(misaligned_load.last_trap().value == 301);
+    CHECK(misaligned_load.read_register(1) == 301);
+    CHECK(misaligned_load.read_register(3) == 0);
+
+    OoOCore out_of_bounds_load({
+        {OoOpcode::AddImmediate, 1, 0, 0, 1023},
+        {OoOpcode::Load, 2, 1, 0, 0, 4, true},
+        {OoOpcode::AddImmediate, 3, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, trap_memory);
+    out_of_bounds_load.run(200);
+    CHECK(out_of_bounds_load.last_trap().valid);
+    CHECK(out_of_bounds_load.last_trap().cause == OoOTrapCause::LoadAccessFault);
+    CHECK(out_of_bounds_load.last_trap().pc == 4);
+    CHECK(out_of_bounds_load.last_trap().value == 1023);
+    CHECK(out_of_bounds_load.read_register(3) == 0);
+
+    OoOCore out_of_bounds_store({
+        {OoOpcode::AddImmediate, 1, 0, 0, 1024},
+        {OoOpcode::AddImmediate, 2, 0, 0, 55},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::AddImmediate, 3, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, trap_memory);
+    out_of_bounds_store.run(200);
+    CHECK(out_of_bounds_store.last_trap().valid);
+    CHECK(out_of_bounds_store.last_trap().cause == OoOTrapCause::StoreAccessFault);
+    CHECK(out_of_bounds_store.last_trap().pc == 8);
+    CHECK(out_of_bounds_store.last_trap().value == 1024);
+    CHECK(out_of_bounds_store.read_register(3) == 0);
+
+    OoOCore misaligned_jalr({
+        {OoOpcode::AddImmediate, 5, 0, 0, 2},
+        {OoOpcode::JumpRegisterAndLink, 1, 5, 0, 0, 0, false, 8},
+        {OoOpcode::AddImmediate, 2, 0, 0, 77},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    misaligned_jalr.run(200);
+    CHECK(misaligned_jalr.last_trap().valid);
+    CHECK(misaligned_jalr.last_trap().cause == OoOTrapCause::InstructionAddressMisaligned);
+    CHECK(misaligned_jalr.last_trap().pc == 4);
+    CHECK(misaligned_jalr.last_trap().value == 2);
+    CHECK(misaligned_jalr.read_register(1) == 0);
+    CHECK(misaligned_jalr.read_register(2) == 0);
+
     // Expanded decoded integer ALU and signed/unsigned branch predicates.
     OoOCore integer_alu({
         {OoOpcode::AddImmediate, 1, 0, 0, -9},
