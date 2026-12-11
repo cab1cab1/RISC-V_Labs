@@ -10,6 +10,8 @@ struct FpResult {
     u8 flags = 0; // NV, DZ, OF, UF, NX in bits 4..0.
 };
 
+enum class FpFusedOperation { MultiplyAdd, MultiplySubtract, NegativeMultiplySubtract, NegativeMultiplyAdd };
+
 enum class FpOperation {
     Add, Subtract, Multiply, Divide,
     Minimum, Maximum,
@@ -50,6 +52,8 @@ public:
         bool unsigned_source, unsigned width);
     [[nodiscard]] static FpResult convert_format(u64 value, FpFormat source,
         FpFormat destination);
+    [[nodiscard]] static FpResult fused(FpFusedOperation operation, u64 lhs,
+        u64 rhs, u64 addend, FpFormat format);
 };
 
 } // namespace rvlabs::cpu
