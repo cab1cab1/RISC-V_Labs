@@ -17,6 +17,13 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
     std::vector<OoInstruction> decoded;
     decoded.reserve(program.size());
     for (std::size_t pc = 0; pc < program.size(); ++pc) {
+        if (program[pc] == 0x0000100FU) {
+            OoInstruction fence_i{};
+            fence_i.opcode = OoOpcode::Fence;
+            fence_i.raw = program[pc];
+            decoded.push_back(fence_i); // No modeled I-cache: serializing no-op.
+            continue;
+        }
         const Instruction ins = decoder.decode(program[pc]);
         OoInstruction out{};
         out.raw = program[pc];
@@ -1089,11 +1096,38 @@ void OoOCore::recover_branch() {
     recovery_pending_ = false;
 }
 
+void OoOCore::take_interrupt(u64 cause) {
+    const address_t fault_pc = static_cast<address_t>(pc_) * 4U;
+    const address_t target = csrs_.enter_interrupt(cause, fault_pc);
+    OoOTrapCause trap_cause = OoOTrapCause::MachineExternalInterrupt;
+    if (cause == 3) trap_cause = OoOTrapCause::MachineSoftwareInterrupt;
+    else if (cause == 7) trap_cause = OoOTrapCause::MachineTimerInterrupt;
+    trap_ = {true, fault_pc, trap_cause, 0, true, cause};
+    flush_speculation();
+    if ((target & 3U) != 0 || target / 4U >= program_.size()) {
+        pc_ = program_.size();
+        halted_ = true;
+    } else {
+        pc_ = static_cast<std::size_t>(target / 4U);
+    }
+}
+
 void OoOCore::tick() {
     if (halted_) return;
     ++stats_.cycles;
     csrs_.set_counters(stats_.cycles, stats_.retired);
     retire();
+    if (halted_) return;
+    // Interrupts are sampled only at an architectural boundary: no younger
+    // instruction may remain in the ROB or have uncommitted side effects.
+    if (rob_.empty()) {
+        u64 cause = 0;
+        if (csrs_.pending_interrupt(cause)) {
+            take_interrupt(cause);
+            csrs_.set_counters(stats_.cycles, stats_.retired);
+            return;
+        }
+    }
     execute();
     recover_branch();
     issue();
