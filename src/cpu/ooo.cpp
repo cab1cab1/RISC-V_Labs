@@ -225,6 +225,7 @@ void OoOCore::reset() {
     recovery_target_ = 0;
     stats_ = {};
     trap_ = {};
+    csrs_.reset();
 
     // Physical register zero is the immutable architectural x0.
     physical_[0] = {0, true};
@@ -263,8 +264,16 @@ bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
     if (rob_.size() >= config_.reorder_buffer_entries ||
         stations_.size() >= config_.reservation_station_entries)
         return false;
-    return instruction.opcode == OoOpcode::Halt || instruction.opcode == OoOpcode::Store ||
-        instruction.opcode == OoOpcode::Fence || instruction.rd == 0 || !free_physical_.empty();
+    const bool writes_rd = instruction.opcode == OoOpcode::CsrReadWrite ||
+        instruction.opcode == OoOpcode::CsrReadSet || instruction.opcode == OoOpcode::CsrReadClear ||
+        instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
+        instruction.opcode == OoOpcode::CsrReadSetImmediate ||
+        instruction.opcode == OoOpcode::CsrReadClearImmediate ||
+        (instruction.opcode != OoOpcode::Halt && instruction.opcode != OoOpcode::Store &&
+         instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
+         instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal &&
+         instruction.rd != 0);
+    return !writes_rd || !free_physical_.empty();
 }
 
 void OoOCore::dispatch() {
@@ -293,6 +302,7 @@ void OoOCore::dispatch() {
         reorder.store = instruction.opcode == OoOpcode::Store;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.atomic = instruction.opcode == OoOpcode::Atomic;
+        reorder.opcode = instruction.opcode;
         reorder.atomic_operation = static_cast<u8>(instruction.immediate);
         reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
@@ -314,10 +324,18 @@ void OoOCore::dispatch() {
                 instruction.rd >= architectural_registers)
                 throw Error(ErrorCode::InvalidInstruction, "Out-of-range architectural register in OoO instruction");
 
-            if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
+            const bool csr_operation = instruction.opcode == OoOpcode::CsrReadWrite ||
+                instruction.opcode == OoOpcode::CsrReadSet || instruction.opcode == OoOpcode::CsrReadClear ||
+                instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
+                instruction.opcode == OoOpcode::CsrReadSetImmediate ||
+                instruction.opcode == OoOpcode::CsrReadClearImmediate;
+            if (csr_operation && instruction.csr_immediate) {
+                station.value1 = instruction.rs1; // zimm is encoded in the rs1 field.
+            } else if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
                 instruction.opcode != OoOpcode::AddUpperImmediate &&
-                instruction.opcode != OoOpcode::Fence) {
+                instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
+                instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal) {
                 station.source1 = rename_map_[instruction.rs1];
                 station.source1_ready = physical_[station.source1].ready;
                 station.value1 = physical_[station.source1].value;
@@ -337,7 +355,9 @@ void OoOCore::dispatch() {
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
                 instruction.opcode != OoOpcode::AddUpperImmediate &&
                 instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
-                instruction.opcode != OoOpcode::JumpRegisterAndLink && instruction.opcode != OoOpcode::Fence) {
+                instruction.opcode != OoOpcode::JumpRegisterAndLink && instruction.opcode != OoOpcode::Fence &&
+                !csr_operation && instruction.opcode != OoOpcode::Ecall &&
+                instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal) {
                 station.source2 = rename_map_[instruction.rs2];
                 station.source2_ready = physical_[station.source2].ready;
                 station.value2 = physical_[station.source2].value;
@@ -349,7 +369,10 @@ void OoOCore::dispatch() {
                     false, 0, instruction.memory_width, 0, instruction.unsigned_load});
                 if (instruction.opcode == OoOpcode::Store) ++stats_.store_queue_entries;
             }
-            if (instruction.rd != 0) {
+            const bool writes_rd = instruction.rd != 0 && instruction.opcode != OoOpcode::Store &&
+                instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
+                instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal;
+            if (writes_rd) {
                 reorder.architectural_destination = instruction.rd;
                 reorder.old_physical = rename_map_[instruction.rd];
                 reorder.new_physical = free_physical_.front();
