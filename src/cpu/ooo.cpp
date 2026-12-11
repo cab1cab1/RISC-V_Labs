@@ -256,13 +256,18 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory,
 void OoOCore::reset() {
     rename_map_.fill(0);
     physical_.assign(config_.physical_registers, {});
+    physical_fp_.assign(config_.physical_registers, {});
     free_physical_.clear();
     retired_physical_.clear();
+    free_fp_physical_.clear();
+    retired_fp_physical_.clear();
     rob_.clear();
     stations_.clear();
     executing_.clear();
     load_store_queue_.clear();
     architectural_.fill(0);
+    architectural_fp_.fill(0);
+    fp_rename_map_.fill(0);
     pc_ = 0;
     architectural_pc_ = 0;
     next_sequence_ = 0;
@@ -281,8 +286,14 @@ void OoOCore::reset() {
         rename_map_[i] = i;
         physical_[i] = {0, true};
     }
-    for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
+    for (std::size_t i = architectural_registers; i < physical_.size(); ++i) {
         free_physical_.push_back(i);
+        free_fp_physical_.push_back(i);
+    }
+    for (std::size_t i = 0; i < architectural_registers; ++i) {
+        fp_rename_map_[i] = i;
+        physical_fp_[i] = {0, true};
+    }
 }
 
 bool OoOCore::drained() const noexcept {
@@ -296,14 +307,22 @@ u64 OoOCore::read_register(u8 index) const {
     return index == 0 ? 0 : architectural_[index];
 }
 
+u64 OoOCore::read_fp_register(u8 index) const {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Floating-point register index out of range");
+    return architectural_fp_[index];
+}
+
 cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
     if (opcode == OoOpcode::Mul || opcode == OoOpcode::MulHigh ||
         opcode == OoOpcode::MulHighSignedUnsigned || opcode == OoOpcode::MulHighUnsigned ||
-        opcode == OoOpcode::MultiplyWord) return config_.multiply_latency;
+        opcode == OoOpcode::MultiplyWord || opcode == OoOpcode::FpMulS ||
+        opcode == OoOpcode::FpMulD) return config_.multiply_latency;
     if (opcode == OoOpcode::Div || opcode == OoOpcode::DivUnsigned ||
         opcode == OoOpcode::Remainder || opcode == OoOpcode::RemainderUnsigned ||
         opcode == OoOpcode::DivideWord || opcode == OoOpcode::DivideWordUnsigned ||
-        opcode == OoOpcode::RemainderWord || opcode == OoOpcode::RemainderWordUnsigned)
+        opcode == OoOpcode::RemainderWord || opcode == OoOpcode::RemainderWordUnsigned ||
+        opcode == OoOpcode::FpDivS || opcode == OoOpcode::FpDivD)
         return config_.divide_latency;
     return 1;
 }
