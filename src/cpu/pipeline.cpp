@@ -122,6 +122,11 @@ void PipelineCPU::tick() {
 
     // WB: architectural register updates happen only at the end of the pipeline.
     if (mem_wb_.valid) {
+        if (trace_ != nullptr) {
+            trace_->record({stats_.cycles, "cpu", "retire",
+                std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                mem_wb_.pc, 0, mem_wb_.instruction.raw});
+        }
         if (mem_wb_.writes_rd) registers_.write(mem_wb_.instruction.rd, writeback_value(mem_wb_));
         if (mem_wb_.halt) halted_ = true;
         ++stats_.retired;
@@ -130,6 +135,11 @@ void PipelineCPU::tick() {
 
     // A variable-latency data access freezes the pipeline behind MEM.
     if (memory_wait_cycles_ != 0) {
+        if (trace_ != nullptr) {
+            trace_->record({stats_.cycles, "cpu", "memory_stall",
+                std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                pending_mem_wb_.pc, pending_mem_wb_.address, memory_wait_cycles_});
+        }
         --memory_wait_cycles_;
         ++stats_.memory_stall_cycles;
         if (memory_wait_cycles_ == 0) {
@@ -235,7 +245,20 @@ void PipelineCPU::tick() {
             redirect = true;
             trap_in_mem = true;
             ++stats_.traps;
+            if (trace_ != nullptr) {
+                trace_->record({stats_.cycles, "cpu", "trap",
+                    std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                    ex_mem_.pc, address, static_cast<u64>(cause)});
+            }
             next_mem_wb = {};
+        }
+        if (!trap_in_mem && trace_ != nullptr &&
+            (is_load(ex_mem_.instruction.opcode) || is_store(ex_mem_.instruction.opcode))) {
+            trace_->record({stats_.cycles, "cpu",
+                is_load(ex_mem_.instruction.opcode) ? "memory_read" : "memory_write",
+                std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                ex_mem_.pc, address,
+                is_load(ex_mem_.instruction.opcode) ? next_mem_wb.result : ex_mem_.store_value});
         }
         if (!trap_in_mem && data_cache_ && access_latency > 1) {
             pending_mem_wb_ = next_mem_wb;
@@ -387,6 +410,12 @@ void PipelineCPU::tick() {
         next_ex_mem.is_load = is_load(op);
         next_ex_mem.is_store = is_store(op);
         if (redirect) {
+            if (trace_ != nullptr) {
+                trace_->record({stats_.cycles, "cpu", "control_redirect",
+                    std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                    id_ex_.pc, redirect_target,
+                    op == Opcode::Jal || op == Opcode::Jalr ? 1U : 0U});
+            }
             if ((redirect_target & 3U) != 0) {
                 redirect_target = csrs_.enter_trap(
                     TrapCause::InstructionAddressMisaligned, id_ex_.pc, redirect_target);
