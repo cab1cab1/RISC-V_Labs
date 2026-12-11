@@ -7,6 +7,7 @@
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/memory/cache.hpp"
+#include "rvlabs/simulation/trace.hpp"
 
 namespace rvlabs::cpu {
 
@@ -29,6 +30,7 @@ public:
 
     void reset();
     void tick();
+    void set_trace_recorder(simulation::TraceRecorder* recorder) noexcept { trace_ = recorder; }
     void run(cycle_t max_cycles = 0);
 
     [[nodiscard]] u64 read_register(u8 index) const { return registers_.read(index); }
@@ -75,6 +77,7 @@ private:
     bool halted_ = false;
     bool stop_fetch_ = false;
     Statistics stats_{};
+    simulation::TraceRecorder* trace_ = nullptr;
     Latch if_id_{};
     Latch id_ex_{};
     Latch ex_mem_{};
