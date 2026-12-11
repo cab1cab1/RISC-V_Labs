@@ -26,6 +26,10 @@ namespace {
         static_cast<rvlabs::u32>(funct3) << 12U |
         static_cast<rvlabs::u32>(rd) << 7U | 0x53U;
 }
+[[nodiscard]] constexpr rvlabs::u32 encode_u(int immediate, int rd) {
+    return (static_cast<rvlabs::u32>(immediate) & 0xFFFFFU) << 12U |
+        static_cast<rvlabs::u32>(rd) << 7U | 0x37U;
+}
 [[nodiscard]] constexpr rvlabs::u32 encode_fp_load(int immediate, int rs1, int funct3, int rd) {
     return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
         static_cast<rvlabs::u32>(rs1) << 15U |
@@ -85,6 +89,43 @@ int main() {
     cpu::PipelineCPU flags_pipeline(flags_memory);
     flags_pipeline.run(100);
     if (flags_pipeline.csrs().read(CSRFile::FFLAGS) != 1U) return 6;
+    // FCLASS and FMV.X/W/D are bit-preserving architectural operations.
+    memory::Memory move_memory(512);
+    move_memory.write32(256, 0x7FC00000U); // quiet NaN
+    move_memory.write64(264, 0x3FF8000000000000ULL); // 1.5 double
+    move_memory.write64(272, 0x4002000000000000ULL); // 2.25 double
+    const std::array<u32, 12> move_program{
+        encode_i(256, 0, 0, 1),
+        encode_fp_load(0, 1, 2, 1),
+        encode_fp(0x70, 0, 1, 1, 5), // FCLASS.S x5,f1
+        encode_fp(0x70, 0, 1, 0, 6), // FMV.X.W x6,f1
+        encode_fp_load(8, 1, 3, 4),
+        encode_fp(0x71, 0, 4, 1, 7), // FCLASS.D x7,f4
+        encode_fp(0x71, 0, 4, 0, 8), // FMV.X.D x8,f4
+        (16U << 20U) | (1U << 15U) | (3U << 12U) | (3U << 7U) | 0x03U, // LD x3,16(x1)
+        encode_fp(0x79, 0, 3, 0, 3), // FMV.D.X f3,x3
+        encode_u(0x3F800, 2), // LUI x2,0x3f800
+        encode_fp(0x78, 0, 2, 0, 2), // FMV.W.X f2,x2
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < move_program.size(); ++i)
+        move_memory.write32(static_cast<address_t>(i * 4U), move_program[i]);
+    cpu::CPU move_interpreter(move_memory);
+    move_interpreter.run(200);
+    if (move_interpreter.registers().read(5) != (1U << 9U)) return 7;
+    if (move_interpreter.registers().read(6) != 0x7FC00000U) return 8;
+    if (move_interpreter.registers().read(7) != (1U << 6U)) return 9;
+    if (move_interpreter.registers().read(8) != 0x3FF8000000000000ULL) return 10;
+    if (move_interpreter.read_fp_register(3) != 0x4002000000000000ULL) return 11;
+    if (move_interpreter.read_fp_register(2) != FPU::box_single(0x3F800000U)) return 12;
+    cpu::PipelineCPU move_pipeline(move_memory);
+    move_pipeline.run(200);
+    if (move_pipeline.read_register(5) != (1U << 9U)) return 13;
+    if (move_pipeline.read_register(6) != 0x7FC00000U) return 14;
+    if (move_pipeline.read_register(7) != (1U << 6U)) return 15;
+    if (move_pipeline.read_register(8) != 0x3FF8000000000000ULL) return 16;
+    if (move_pipeline.read_fp_register(3) != 0x4002000000000000ULL) return 17;
+    if (move_pipeline.read_fp_register(2) != FPU::box_single(0x3F800000U)) return 18;
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
