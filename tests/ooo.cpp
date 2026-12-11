@@ -442,6 +442,57 @@ int main() {
     CHECK(integer_alu.read_register(6) == 7);
     CHECK(integer_alu.read_register(7) == 11);
 
+    // Decoded RV64A operations use the coherent memory's serialized
+    // reservation/conditional-store and AMO paths. Effects occur at ROB commit.
+    const auto encode_atomic_raw = [](int funct5, int rs2, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(funct5) << 27U) |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x2FU;
+    };
+    rvlabs::memory::Memory atomic_memory(1024);
+    atomic_memory.write64(256, 10);
+    rvlabs::memory::CoherentMemory atomic_coherence(atomic_memory, 1);
+    const std::vector<rvlabs::u32> atomic_program{
+        encode_i_raw(256, 0, 0, 1),                  // address
+        encode_i_raw(5, 0, 0, 2),                    // operand
+        encode_atomic_raw(0b00000, 2, 1, 2, 3),      // AMOADD.W x3,x2,(x1)
+        encode_atomic_raw(0b00010, 0, 1, 3, 4),      // LR.D x4,(x1)
+        encode_i_raw(7, 0, 0, 5),                    // replacement
+        encode_atomic_raw(0b00011, 5, 1, 3, 6),      // SC.D x6,x5,(x1)
+        0x00100073U
+    };
+    OoOCore atomic_core(OoOCore::decode_rv64(atomic_program),
+        atomic_memory, atomic_coherence, 0);
+    atomic_core.run(300);
+    atomic_coherence.flush();
+    CHECK(atomic_core.halted());
+    CHECK(atomic_core.read_register(3) == 10);
+    CHECK(atomic_core.read_register(4) == 15);
+    CHECK(atomic_core.read_register(6) == 0);
+    CHECK(atomic_memory.read64(256) == 7);
+    CHECK(atomic_coherence.statistics(0).atomic_operations == 3);
+
+    // An atomic operation on a mispredicted path must never reach the
+    // coherent-memory subsystem or change backing memory.
+    rvlabs::memory::Memory squash_atomic_memory(1024);
+    squash_atomic_memory.write32(256, 13);
+    rvlabs::memory::CoherentMemory squash_atomic_coherence(squash_atomic_memory, 1);
+    const std::vector<rvlabs::u32> squash_atomic_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_raw(99, 0, 0, 2),
+        encode_b_raw(8, 0, 0, 0),                    // BEQ x0,x0,+8
+        encode_atomic_raw(0b00000, 2, 1, 2, 3),      // wrong-path AMOADD.W
+        0x00100073U
+    };
+    OoOCore squash_atomic_core(OoOCore::decode_rv64(squash_atomic_program),
+        squash_atomic_memory, squash_atomic_coherence, 0);
+    squash_atomic_core.run(200);
+    squash_atomic_coherence.flush();
+    CHECK(squash_atomic_memory.read32(256) == 13);
+    CHECK(squash_atomic_coherence.statistics(0).atomic_operations == 0);
+
     bool rejected_configuration = false;
     try {
         OoOCore invalid({}, OoOConfig{32});
