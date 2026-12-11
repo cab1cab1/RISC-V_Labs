@@ -10,6 +10,8 @@
 
 int main() {
     using namespace rvlabs::cpu;
+    using rvlabs::u32;
+    using rvlabs::u64;
     int failures = 0;
     const u64 one_point_five = FPU::box_single(std::bit_cast<u32>(1.5F));
     const u64 two_point_two_five = FPU::box_single(std::bit_cast<u32>(2.25F));
@@ -48,9 +50,9 @@ int main() {
     CHECK(FPU::execute(FpOperation::Divide, 0, 0, FpFormat::Binary64) ==
         FPU::canonical_nan(FpFormat::Binary64));
 
-    const u64 signed = FPU::execute(FpOperation::SignInjectNegate,
+    const u64 signed_result = FPU::execute(FpOperation::SignInjectNegate,
         one_point_five, two_point_two_five, FpFormat::Binary32);
-    CHECK(FPU::unbox_single(signed) == (std::bit_cast<u32>(-1.5F)));
+    CHECK(FPU::unbox_single(signed_result) == (std::bit_cast<u32>(-1.5F)));
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
