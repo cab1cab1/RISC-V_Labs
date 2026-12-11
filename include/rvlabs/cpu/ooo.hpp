@@ -38,7 +38,12 @@ enum class OoOpcode : u8 {
     FpSignInjectNegateS, FpSignInjectXorS, FpEqualS, FpLessS, FpLessEqualS,
     FpAddD, FpSubD, FpMulD, FpDivD, FpMinD, FpMaxD, FpSignInjectD,
     FpSignInjectNegateD, FpSignInjectXorD, FpEqualD, FpLessD, FpLessEqualD,
-    FpClassS, FpClassD, FpMoveToIntW, FpMoveToIntD, FpMoveFromIntW, FpMoveFromIntD
+    FpClassS, FpClassD, FpMoveToIntW, FpMoveToIntD, FpMoveFromIntW, FpMoveFromIntD,
+    FpConvertToIntWS, FpConvertToIntWUS, FpConvertToIntLS, FpConvertToIntLUS,
+    FpConvertToIntWD, FpConvertToIntWUD, FpConvertToIntLD, FpConvertToIntLUD,
+    FpConvertFromIntSW, FpConvertFromIntSWU, FpConvertFromIntSL, FpConvertFromIntSLU,
+    FpConvertFromIntDW, FpConvertFromIntDWU, FpConvertFromIntDL, FpConvertFromIntDLU,
+    FpConvertSD, FpConvertDS
 };
 
 struct OoInstruction {
