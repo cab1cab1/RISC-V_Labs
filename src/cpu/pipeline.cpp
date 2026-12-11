@@ -686,6 +686,10 @@ void PipelineCPU::tick() {
                             next_if_id.instruction.raw = *expanded;
                             next_if_id.instruction_length = 2;
                         }
+                    } else if (!RV64CDecompressor::is_32bit_prefix(first_half)) {
+                        next_if_id.fault = true;
+                        next_if_id.fault_cause = TrapCause::IllegalInstruction;
+                        next_if_id.fault_value = first_half;
                     } else {
                         next_if_id.instruction.raw = memory_.read32(fetch_pc_);
                         next_if_id.instruction_length = 4;
