@@ -42,14 +42,14 @@ template <typename T>
 template <typename T>
 [[nodiscard]] u64 execute_value(FpOperation operation, T lhs, T rhs, FpFormat format) {
     switch (operation) {
-    case FpOperation::Add: return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(lhs + rhs)) : double_result(lhs + rhs);
-    case FpOperation::Subtract: return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(lhs - rhs)) : double_result(lhs - rhs);
-    case FpOperation::Multiply: return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(lhs * rhs)) : double_result(lhs * rhs);
-    case FpOperation::Divide: return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(lhs / rhs)) : double_result(lhs / rhs);
+    case FpOperation::Add: { volatile T value = lhs + rhs; return format == FpFormat::Binary32
+        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
+    case FpOperation::Subtract: { volatile T value = lhs - rhs; return format == FpFormat::Binary32
+        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
+    case FpOperation::Multiply: { volatile T value = lhs * rhs; return format == FpFormat::Binary32
+        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
+    case FpOperation::Divide: { volatile T value = lhs / rhs; return format == FpFormat::Binary32
+        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
     case FpOperation::Minimum: return format == FpFormat::Binary32
         ? single_result(static_cast<float>(minimum(lhs, rhs))) : double_result(minimum(lhs, rhs));
     case FpOperation::Maximum: return format == FpFormat::Binary32
