@@ -128,6 +128,7 @@ public:
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] u64 read_register(u8 index) const;
     [[nodiscard]] u64 read_fp_register(u8 index) const;
+    void write_fp_register(u8 index, u64 value);
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
     [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
