@@ -2,6 +2,7 @@
 
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/memory/memory.hpp"
+#include "rvlabs/memory/coherence.hpp"
 
 #include <array>
 #include <cstddef>
