@@ -56,7 +56,7 @@ void CSRFile::write(u16 address, u64 value) {
         break;
     }
     case MSCRATCH: mscratch_ = value; break;
-    case MEPC: mepc_ = value & ~u64{3}; break;
+    case MEPC: mepc_ = value & ~u64{1}; break;
     case MCAUSE: mcause_ = value; break;
     case MTVAL: mtval_ = value; break;
     case MIP: mip_ = value; break;
@@ -79,7 +79,7 @@ address_t CSRFile::take_trap(u64 cause, address_t pc, u64 value, bool interrupt)
     mstatus_ &= ~(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP_MASK);
     if (old_mie != 0) mstatus_ |= MSTATUS_MPIE;
     mstatus_ |= static_cast<u64>(privilege_) << 11U;
-    mepc_ = pc & ~address_t{3};
+    mepc_ = pc & ~address_t{1};
     mcause_ = (interrupt ? INTERRUPT_FLAG : 0) | cause;
     mtval_ = value;
     privilege_ = PrivilegeLevel::Machine;
