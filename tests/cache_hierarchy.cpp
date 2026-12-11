@@ -1,5 +1,7 @@
 #include "rvlabs/memory/cache.hpp"
+#include "rvlabs/cpu/pipeline.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -65,6 +67,40 @@ int main() {
     try { (void)hierarchy.read64(0, 252); }
     catch (const MemoryError&) { out_of_bounds = true; }
     CHECK(out_of_bounds);
+
+    // Two in-order pipeline cores use private L1s and a shared L2. A store
+    // from core 0 invalidates core 1's cached copy before its next load.
+    memory::Memory pipeline_memory(1024);
+    pipeline_memory.write32(256, 10);
+    const std::array<u32, 4> writer_program{
+        (256U << 20U) | (1U << 7U) | 0x13U, // ADDI x1,x0,256
+        (20U << 20U) | (2U << 7U) | 0x13U, // ADDI x2,x0,20
+        (2U << 20U) | (1U << 15U) | (2U << 12U) | (0U << 7U) | 0x23U,
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < writer_program.size(); ++i)
+        pipeline_memory.write32(static_cast<address_t>(i * 4U), writer_program[i]);
+    const std::array<u32, 3> reader_program{
+        (256U << 20U) | (1U << 7U) | 0x13U, // ADDI x1,x0,256
+        (1U << 15U) | (2U << 12U) | (3U << 7U) | 0x03U, // LW x3,0(x1)
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < reader_program.size(); ++i)
+        pipeline_memory.write32(64U + static_cast<address_t>(i * 4U), reader_program[i]);
+    memory::CacheHierarchy pipeline_hierarchy(pipeline_memory, 2, l1, l2, 20);
+    cpu::PipelineCPU reader(pipeline_memory, pipeline_hierarchy, 1);
+    reader.set_entry_point(64);
+    reader.run(100);
+    CHECK(reader.read_register(3) == 10);
+    cpu::PipelineCPU writer(pipeline_memory, pipeline_hierarchy, 0);
+    writer.run(100);
+    CHECK(pipeline_memory.read32(256) == 20);
+    CHECK(writer.statistics().memory_stall_cycles > 0);
+    reader.reset();
+    reader.set_entry_point(64);
+    reader.run(100);
+    CHECK(reader.read_register(3) == 20);
+    CHECK(pipeline_hierarchy.statistics().l1_invalidations >= 1);
 
     hierarchy.reset();
     CHECK(hierarchy.statistics().reads == 0);
