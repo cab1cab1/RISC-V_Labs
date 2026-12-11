@@ -236,6 +236,7 @@ int main() {
     CHECK(trap_interpreter.csrs().last_trap().cause ==
         static_cast<u64>(cpu::TrapCause::EnvironmentCallFromMachine));
     CHECK(trap_interpreter.csrs().read(cpu::CSRFile::MEPC) == 4);
+    CHECK(trap_interpreter.csrs().read(cpu::CSRFile::INSTRET) == 6);
 
     // Interpreter faults are architectural traps, not leaked host exceptions.
     memory::Memory trap_fault_memory(128);
