@@ -173,6 +173,10 @@ with the generated platform packages attached.
 - Prefer reproducible measurements over unsupported performance claims.
 - Keep experimental architectural choices configurable.
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the initial release scope and future compatibility notes.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
