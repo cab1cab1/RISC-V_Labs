@@ -237,9 +237,7 @@ void OoOCore::dispatch() {
             instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
             instruction.opcode == OoOpcode::BranchLessThan || instruction.opcode == OoOpcode::BranchGreaterEqual ||
             instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
-            instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned || instruction.opcode == OoOpcode::Jump ||
-            instruction.opcode == OoOpcode::JumpAndLink || instruction.opcode == OoOpcode::JumpRegister ||
-            instruction.opcode == OoOpcode::JumpRegisterAndLink;
+            instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned;
         if (reorder.branch) {
             if (instruction.opcode != OoOpcode::JumpRegister && instruction.opcode != OoOpcode::JumpRegisterAndLink &&
                 (instruction.immediate < 0 || static_cast<u64>(instruction.immediate) >= program_.size()))
@@ -611,6 +609,10 @@ void OoOCore::recover_branch() {
     if (branch == rob_.end())
         throw Error(ErrorCode::SimulationError, "OoO branch recovery lost its ROB entry");
     rename_map_ = branch->rename_checkpoint;
+    // A link-register write belongs to the branch itself, not the squashed
+    // younger path, so preserve its renamed destination across recovery.
+    if (branch->new_physical != no_register)
+        rename_map_[branch->architectural_destination] = branch->new_physical;
     const auto first_younger = std::next(branch);
     for (auto it = first_younger; it != rob_.end(); ++it) {
         if (it->new_physical != no_register)
