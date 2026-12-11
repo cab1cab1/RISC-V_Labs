@@ -317,7 +317,7 @@ void OoOCore::write_fp_register(u8 index, u64 value) {
     if (index >= architectural_registers)
         throw std::out_of_range("Floating-point register index out of range");
     if (stats_.cycles != 0 || !rob_.empty() || !stations_.empty() || !executing_.empty())
-        throw Error(ErrorCode::InvalidOperation, "FP registers can only be initialized before OoO execution");
+        throw Error(ErrorCode::IllegalOperation, "FP registers can only be initialized before OoO execution");
     architectural_fp_[index] = value;
     const auto physical = fp_rename_map_[index];
     physical_fp_[physical] = {value, true};
