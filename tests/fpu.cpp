@@ -57,6 +57,23 @@ int main() {
     CHECK(FPU::classify(FPU::box_single(0x7FC00000U), FpFormat::Binary32) == (1U << 9U));
     CHECK(FPU::classify(FPU::box_single(0x7F800001U), FpFormat::Binary32) == (1U << 8U));
     CHECK(FPU::classify(0x3FF8000000000000ULL, FpFormat::Binary64) == (1U << 6U));
+    const auto cvt_signed = FPU::to_integer(FPU::box_single(0x3FE00000U), FpFormat::Binary32, false, 32);
+    CHECK(cvt_signed.value == 2U);
+    CHECK((cvt_signed.flags & 0x01U) != 0);
+    const auto cvt_unsigned_negative = FPU::to_integer(FPU::box_single(0xBF800000U), FpFormat::Binary32, true, 32);
+    CHECK(cvt_unsigned_negative.value == 0U);
+    CHECK((cvt_unsigned_negative.flags & 0x10U) != 0);
+    const auto cvt_nan = FPU::to_integer(FPU::box_single(0x7FC00000U), FpFormat::Binary32, false, 64);
+    CHECK(cvt_nan.value == static_cast<u64>(INT64_MAX));
+    CHECK((cvt_nan.flags & 0x10U) != 0);
+    const auto cvt_inexact = FPU::from_integer(16777217U, FpFormat::Binary32, true, 32);
+    CHECK(FPU::unbox_single(cvt_inexact.value) == 0x4B800000U);
+    CHECK((cvt_inexact.flags & 0x01U) != 0);
+    const auto format_exact = FPU::convert_format(FPU::box_single(0x3FE00000U), FpFormat::Binary32, FpFormat::Binary64);
+    CHECK(format_exact.value == 0x3FFC000000000000ULL);
+    const auto format_round = FPU::convert_format(0x3FF199999999999AULL, FpFormat::Binary64, FpFormat::Binary32);
+    CHECK((format_round.flags & 0x01U) != 0);
+
     const auto divide_by_zero = FPU::execute_with_flags(FpOperation::Divide,
         std::bit_cast<u64>(1.0), std::bit_cast<u64>(0.0), FpFormat::Binary64);
     CHECK((divide_by_zero.flags & 0x08U) != 0); // DZ
