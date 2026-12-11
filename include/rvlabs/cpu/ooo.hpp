@@ -59,7 +59,10 @@ enum class OoOTrapCause : u64 {
     StoreAddressMisaligned = 6,
     StoreAccessFault = 7,
     EnvironmentCallFromUser = 8,
-    EnvironmentCallFromMachine = 11
+    EnvironmentCallFromMachine = 11,
+    MachineSoftwareInterrupt = 3,
+    MachineTimerInterrupt = 7,
+    MachineExternalInterrupt = 11
 };
 
 struct OoOTrap {
