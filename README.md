@@ -88,6 +88,20 @@ Run tests:
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+Run the built-in demonstrations:
+
+```bash
+./build/rvlabs --help
+./build/rvlabs info
+./build/rvlabs cpu-demo
+./build/rvlabs gpu-demo
+./build/rvlabs demo
+```
+
+The CPU demo compares the functional interpreter with the five-stage pipeline.
+The GPU demo runs a warp-wide store/load/add sequence and reports coalesced
+memory transactions.
+
 Create a local package:
 
 ```bash
