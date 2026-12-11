@@ -286,9 +286,57 @@ void PipelineCPU::tick() {
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = store_value;
             break;
+        case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
+        case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
+            const u16 csr = static_cast<u16>(id_ex_.instruction.raw >> 20U);
+            const bool immediate = op == Opcode::Csrrwi || op == Opcode::Csrrsi || op == Opcode::Csrrci;
+            const u64 source = immediate ? id_ex_.instruction.rs1 : lhs;
+            try {
+                const u64 old_value = csrs_.read(csr);
+                bool write_csr = true;
+                u64 new_value = source;
+                if (op == Opcode::Csrrs || op == Opcode::Csrrsi) {
+                    new_value = old_value | source;
+                    write_csr = source != 0;
+                } else if (op == Opcode::Csrrc || op == Opcode::Csrrci) {
+                    new_value = old_value & ~source;
+                    write_csr = source != 0;
+                }
+                if (write_csr) csrs_.write(csr, new_value);
+                result = old_value;
+            } catch (const Error&) {
+                redirect_target = csrs_.enter_trap(TrapCause::IllegalInstruction,
+                    id_ex_.pc, id_ex_.instruction.raw);
+                redirect = true;
+                next_ex_mem.valid = false;
+                ++stats_.traps;
+            }
+            break;
+        }
+        case Opcode::Mret:
+            try {
+                redirect_target = csrs_.return_from_trap();
+                redirect = true;
+            } catch (const Error&) {
+                redirect_target = csrs_.enter_trap(TrapCause::IllegalInstruction,
+                    id_ex_.pc, id_ex_.instruction.raw);
+                redirect = true;
+                next_ex_mem.valid = false;
+                ++stats_.traps;
+            }
+            break;
         case Opcode::Fence: break;
         case Opcode::Ebreak: next_ex_mem.halt = true; stop_fetch_ = true; squash_younger = true; break;
-        case Opcode::Ecall: throw Error(ErrorCode::IllegalOperation, "ECALL requires an execution environment");
+        case Opcode::Ecall:
+            redirect_target = csrs_.enter_trap(
+                csrs_.privilege() == PrivilegeLevel::User
+                    ? TrapCause::EnvironmentCallFromUser
+                    : TrapCause::EnvironmentCallFromMachine,
+                id_ex_.pc, 0);
+            redirect = true;
+            next_ex_mem.valid = false;
+            ++stats_.traps;
+            break;
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
         next_ex_mem.result = result;
