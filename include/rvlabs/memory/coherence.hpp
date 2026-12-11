@@ -50,7 +50,11 @@ public:
     // Write back modified lines and leave all resident lines clean.
     void flush();
 
-    // Serialized RV64A-style 64-bit LR/SC and AMOADD operations.
+    enum class AtomicOp : u8 { Swap, Add, Xor, And, Or, Min, Max, MinUnsigned, MaxUnsigned };
+    // Serialized LR/SC and AMO operations. Width is exactly 4 or 8 bytes.
+    [[nodiscard]] u64 load_reserved(std::size_t core, address_t address, std::size_t width);
+    [[nodiscard]] u64 store_conditional(std::size_t core, address_t address, u64 value, std::size_t width);
+    [[nodiscard]] u64 atomic_rmw(std::size_t core, address_t address, u64 value, std::size_t width, AtomicOp operation);
     [[nodiscard]] u64 load_reserved64(std::size_t core, address_t address);
     [[nodiscard]] u64 store_conditional64(std::size_t core, address_t address, u64 value);
     [[nodiscard]] u64 atomic_fetch_add64(std::size_t core, address_t address, u64 value);

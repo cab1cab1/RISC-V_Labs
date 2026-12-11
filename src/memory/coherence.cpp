@@ -197,39 +197,73 @@ void CoherentMemory::write64(std::size_t core, address_t address, u64 value) {
     write_value(core, address, value, 8);
 }
 
-u64 CoherentMemory::load_reserved64(std::size_t core, address_t address) {
+u64 CoherentMemory::load_reserved(std::size_t core, address_t address, std::size_t width) {
     validate_core(core);
-    if ((address & 7U) != 0)
-        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned LR.D address");
-    const u64 value = read64(core, address);
+    if ((width != 4U && width != 8U) || (address & static_cast<address_t>(width - 1U)) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned or unsupported LR width");
+    const u64 value = read_value(core, address, width);
     reservation_valid_[core] = true;
     reservation_line_[core] = address / 8U;
     ++statistics_[core].atomic_operations;
-    return value;
+    return width == 4U ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value;
 }
 
-u64 CoherentMemory::store_conditional64(std::size_t core, address_t address, u64 value) {
+u64 CoherentMemory::store_conditional(std::size_t core, address_t address, u64 value, std::size_t width) {
     validate_core(core);
-    if ((address & 7U) != 0)
-        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned SC.D address");
-    validate_access(address, 8);
-    const bool success = reservation_valid_[core] &&
-        reservation_line_[core] == address / 8U;
+    if ((width != 4U && width != 8U) || (address & static_cast<address_t>(width - 1U)) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned or unsupported SC width");
+    validate_access(address, width);
+    const bool success = reservation_valid_[core] && reservation_line_[core] == address / 8U;
     reservation_valid_[core] = false;
     ++statistics_[core].atomic_operations;
     if (!success) return 1;
-    write64(core, address, value);
+    write_value(core, address, value, width);
     return 0;
 }
 
-u64 CoherentMemory::atomic_fetch_add64(std::size_t core, address_t address, u64 value) {
+u64 CoherentMemory::atomic_rmw(std::size_t core, address_t address, u64 value,
+                               std::size_t width, AtomicOp operation) {
     validate_core(core);
-    if ((address & 7U) != 0)
-        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned AMOADD.D address");
-    const u64 previous = read64(core, address);
-    write64(core, address, previous + value);
+    if ((width != 4U && width != 8U) || (address & static_cast<address_t>(width - 1U)) != 0)
+        throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned or unsupported AMO width");
+    const u64 mask = width == 4U ? 0xFFFF'FFFFULL : ~u64{0};
+    const u64 old_value = read_value(core, address, width) & mask;
+    const u64 operand = value & mask;
+    u64 replacement = old_value;
+    switch (operation) {
+    case AtomicOp::Swap: replacement = operand; break;
+    case AtomicOp::Add: replacement = old_value + operand; break;
+    case AtomicOp::Xor: replacement = old_value ^ operand; break;
+    case AtomicOp::And: replacement = old_value & operand; break;
+    case AtomicOp::Or: replacement = old_value | operand; break;
+    case AtomicOp::Min:
+        replacement = width == 4U
+            ? (static_cast<i32>(static_cast<u32>(old_value)) < static_cast<i32>(static_cast<u32>(operand)) ? old_value : operand)
+            : (std::bit_cast<i64>(old_value) < std::bit_cast<i64>(operand) ? old_value : operand);
+        break;
+    case AtomicOp::Max:
+        replacement = width == 4U
+            ? (static_cast<i32>(static_cast<u32>(old_value)) > static_cast<i32>(static_cast<u32>(operand)) ? old_value : operand)
+            : (std::bit_cast<i64>(old_value) > std::bit_cast<i64>(operand) ? old_value : operand);
+        break;
+    case AtomicOp::MinUnsigned: replacement = old_value < operand ? old_value : operand; break;
+    case AtomicOp::MaxUnsigned: replacement = old_value > operand ? old_value : operand; break;
+    }
+    write_value(core, address, replacement & mask, width);
     ++statistics_[core].atomic_operations;
-    return previous;
+    return width == 4U
+        ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(old_value))))
+        : old_value;
+}
+
+u64 CoherentMemory::load_reserved64(std::size_t core, address_t address) {
+    return load_reserved(core, address, 8);
+}
+u64 CoherentMemory::store_conditional64(std::size_t core, address_t address, u64 value) {
+    return store_conditional(core, address, value, 8);
+}
+u64 CoherentMemory::atomic_fetch_add64(std::size_t core, address_t address, u64 value) {
+    return atomic_rmw(core, address, value, 8, AtomicOp::Add);
 }
 
 void CoherentMemory::flush() {
