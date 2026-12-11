@@ -144,7 +144,6 @@ public:
 
         if (quadrant == 2U) {
             if (funct3 == 0U) {
-                if (rd == 0U) return std::nullopt;
                 const u32 shamt = (bit12 << 5U) | ((c >> 2U) & 31U);
                 return I(static_cast<i64>(shamt), rd, 1, rd);
             }
@@ -161,13 +160,11 @@ public:
                         if (rd == 0U) return std::nullopt;
                         return I(0, rd, 0, 0, 0x67U); // C.JR
                     }
-                    if (rd == 0U) return std::nullopt;
-                    return R(0, rs2, 0, 0, rd); // C.MV
+                    return R(0, rs2, 0, 0, rd); // C.MV (rd=x0 is a HINT)
                 }
                 if (rd == 0U && rs2 == 0U) return 0x00100073U; // C.EBREAK
                 if (rs2 == 0U) return I(0, rd, 0, 1, 0x67U); // C.JALR
-                if (rd == 0U) return std::nullopt;
-                return R(0, rs2, rd, 0, rd); // C.ADD
+                return R(0, rs2, rd, 0, rd); // C.ADD (rd=x0 is a HINT)
             }
             if (funct3 == 6U || funct3 == 7U) {
                 const u32 imm = funct3 == 6U
