@@ -67,6 +67,8 @@ struct OoOTrap {
     u64 pc = 0;
     OoOTrapCause cause = OoOTrapCause::InstructionAccessFault;
     u64 value = 0;
+    bool interrupt = false;
+    u64 cause_code = 0;
 };
 
 struct OoOConfig {
@@ -217,6 +219,7 @@ private:
     [[nodiscard]] u64 execute_atomic(const ReorderEntry& entry);
     void retire();
     void take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value);
+    void take_interrupt(u64 cause);
     void flush_speculation();
     void reclaim_physical_registers();
     void recover_branch();
