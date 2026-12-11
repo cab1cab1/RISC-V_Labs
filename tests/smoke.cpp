@@ -577,6 +577,32 @@ int main() {
 
 
 
+    // Divergent lanes execute serialized paths, then reconverge with the original mask.
+    gpu::GPU divergent_gpu(1);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        divergent_gpu.warp(0).lane(lane).write_register(1, static_cast<u32>(lane));
+    const std::vector<gpu::Instruction> divergent_program{
+        {gpu::Opcode::BranchIfZero, 0, 1, 0, 3, 4},
+        {gpu::Opcode::AddImmediate, 2, 1, 0, 10},
+        {gpu::Opcode::Jump, 0, 0, 0, 4},
+        {gpu::Opcode::AddImmediate, 2, 1, 0, 20},
+        {gpu::Opcode::AddImmediate, 3, 2, 0, 1},
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    divergent_gpu.run(divergent_program, 16);
+    CHECK(divergent_gpu.cycles() == 6);
+    CHECK(divergent_gpu.statistics().instructions == 6);
+    CHECK(divergent_gpu.statistics().warp_instructions == 6);
+    CHECK(divergent_gpu.statistics().divergent_branches == 1);
+    CHECK(divergent_gpu.statistics().active_lane_operations == 128);
+    CHECK(divergent_gpu.warp(0).lane(0).read_register(2) == 20);
+    CHECK(divergent_gpu.warp(0).lane(0).read_register(3) == 21);
+    CHECK(divergent_gpu.warp(0).lane(1).read_register(2) == 11);
+    CHECK(divergent_gpu.warp(0).lane(1).read_register(3) == 12);
+    CHECK(divergent_gpu.warp(0).lane(31).read_register(2) == 41);
+    CHECK(divergent_gpu.warp(0).lane(31).read_register(3) == 42);
+    CHECK(divergent_gpu.warp(0).complete());
+
     // Shared GPU memory uses per-lane 64-bit addresses and 128-byte coalescing sectors.
     memory::Memory gpu_shared_memory(1024);
     gpu::GPU memory_gpu(1);
