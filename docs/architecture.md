@@ -68,6 +68,21 @@ and automatic interrupt delivery are not wired into the pipeline. The model
 does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
 point, compressed instructions, or vector extensions. RV64M is now implemented in both the interpreter and five-stage pipeline; RV64A atomics, RV64F/D, RV64C, and RVV remain future work.
 
+### Compressed instructions
+
+A standalone RV64C decompressor translates the implemented compressed integer
+encodings into their canonical 32-bit instruction forms and rejects reserved
+encodings. The five-stage pipeline examines the first halfword during fetch,
+distinguishes 16-bit compressed instructions from 32-bit instructions, and
+tracks the original instruction length through the pipeline. Sequential PC
+updates and JAL/JALR link values use that length, and control-flow alignment
+follows IALIGN=16. Tests cover compressed arithmetic, loads/stores, jumps,
+reserved encodings, halfword-aligned targets, and C.JALR link behavior.
+
+This is not yet a complete RV64C implementation: floating-point compressed
+load/store encodings, all hint/reserved corner cases, and variable-length fetch
+in the functional interpreter remain outside the current scope.
+
 ### Floating-point execution
 
 The functional interpreter and five-stage pipeline each maintain a separate
@@ -184,7 +199,7 @@ experimental foundations:
 5. RV64F/D register files, loads/stores, arithmetic, min/max, sign injection, and
    comparisons are integrated into the functional interpreter and in-order pipeline.
    Conversions, non-RNE rounding modes, accrued exception flags, and remaining F/D
-   instruction families are outstanding; RV64C decompression remains.
+   instruction families are outstanding; RV64C decompression and variable-length fetch are now integrated in the five-stage pipeline for the compressed integer subset; functional-interpreter fetch and the remaining C encodings are outstanding.
 6. A deterministic round-robin multicore functional executor runs interpreter
    cores against shared coherent memory. It is not a cycle-accurate multicore
    pipeline or a complete RVWMO concurrency simulator.
