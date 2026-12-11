@@ -246,6 +246,53 @@ int main() {
     CHECK(user_ecall.csrs().last_trap().cause == 8);
     CHECK(user_ecall.csrs().privilege() == PrivilegeLevel::User);
 
+    // FENCE.I is a serializing no-op because this model has no I-cache.
+    OoOCore fence_i_core(OoOCore::decode_rv64({
+        encode_i_raw(1, 0, 0, 1), 0x0000100FU,
+        encode_i_raw(2, 0, 0, 2), 0x00100073U
+    }));
+    fence_i_core.run(100);
+    CHECK(fence_i_core.read_register(1) == 1);
+    CHECK(fence_i_core.read_register(2) == 2);
+
+    // Machine external interrupts are sampled at retirement boundaries.
+    // The older instruction completes first; the pending interrupt then
+    // redirects to mtvec without allowing younger fall-through to retire.
+    const std::vector<rvlabs::u32> interrupt_program{
+        encode_i_raw(1, 0, 0, 1),
+        encode_i_raw(99, 0, 0, 3),
+        0x00100073U,
+        0x00100073U,
+        encode_i_raw(9, 0, 0, 2),
+        0x00100073U
+    };
+    OoOCore interrupt_core(OoOCore::decode_rv64(interrupt_program));
+    interrupt_core.csrs().write(CSRFile::MTVEC, 16);
+    interrupt_core.csrs().write(CSRFile::MSTATUS, 1U << 3U);
+    interrupt_core.csrs().write(CSRFile::MIE, (1U << 11U) | (1U << 3U));
+    interrupt_core.tick();
+    interrupt_core.csrs().write(CSRFile::MIP, (1U << 11U) | (1U << 3U));
+    interrupt_core.run(200);
+    CHECK(interrupt_core.read_register(1) == 1);
+    CHECK(interrupt_core.read_register(2) == 9);
+    CHECK(interrupt_core.read_register(3) == 0);
+    CHECK(interrupt_core.csrs().read(CSRFile::MCAUSE) == ((1ULL << 63U) | 11U));
+    CHECK(interrupt_core.csrs().last_trap().valid);
+    CHECK(interrupt_core.csrs().last_trap().interrupt);
+    CHECK(interrupt_core.last_trap().interrupt);
+    CHECK(interrupt_core.last_trap().cause_code == 11);
+
+    // Global machine interrupt disable prevents delivery while executing in M mode.
+    OoOCore masked_interrupt(OoOCore::decode_rv64({
+        encode_i_raw(5, 0, 0, 1), 0x00100073U
+    }));
+    masked_interrupt.csrs().write(CSRFile::MTVEC, 0);
+    masked_interrupt.csrs().write(CSRFile::MIE, 1U << 11U);
+    masked_interrupt.csrs().write(CSRFile::MIP, 1U << 11U);
+    masked_interrupt.run(100);
+    CHECK(masked_interrupt.read_register(1) == 5);
+    CHECK(!masked_interrupt.last_trap().interrupt);
+
     // Unsupported encodings become precise illegal-instruction traps.
     OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
     illegal_core.csrs().write(CSRFile::MTVEC, 0x1000);
