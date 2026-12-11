@@ -203,6 +203,19 @@ int main() {
     CHECK(decoded_memory.read32(320) == 55);
     CHECK(decoded_memory_core.statistics().load_forwardings == 1);
 
+    // Speculative stores on a mispredicted path never become architecturally visible.
+    rvlabs::memory::Memory squash_memory(1024);
+    OoOCore squash_store({
+        {OoOpcode::AddImmediate, 1, 0, 0, 400},
+        {OoOpcode::AddImmediate, 2, 0, 0, 99},
+        {OoOpcode::BranchEqual, 0, 0, 0, 4},
+        {OoOpcode::Store, 0, 1, 2, 0, 4},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    }, squash_memory);
+    squash_store.run(200);
+    CHECK(squash_memory.read32(400) == 0);
+    CHECK(squash_store.statistics().squashed_instructions >= 1);
+
     // A fence cannot issue until older memory operations have retired.
     rvlabs::memory::Memory fence_memory(1024);
     std::vector<OoInstruction> fence_program{

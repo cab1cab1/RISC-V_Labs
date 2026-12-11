@@ -305,6 +305,9 @@ void OoOCore::issue() {
                 [&](const LoadStoreEntry& entry) { return entry.sequence == it->rob_index; });
             if (queue == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO LSQ entry missing");
             queue->address = static_cast<address_t>(it->value1 + static_cast<u64>(it->immediate));
+            if (queue->width > 1U &&
+                (queue->address & static_cast<address_t>(queue->width - 1U)) != 0)
+                throw Error(ErrorCode::MemoryAlignmentError, "Misaligned OoO memory operation");
             queue->address_ready = true;
             queue->data = it->value2;
             auto rob_entry = std::find_if(rob_.begin(), rob_.end(),
