@@ -7,7 +7,7 @@ constexpr u64 MSTATUS_MIE = u64{1} << 3U;
 constexpr u64 MSTATUS_MPIE = u64{1} << 7U;
 constexpr u64 MSTATUS_MPP_MASK = u64{3} << 11U;
 constexpr u64 INTERRUPT_FLAG = u64{1} << 63U;
-constexpr u64 MISA_RV64_I = (u64{2} << 62U) | (u64{1} << 8U);
+constexpr u64 MISA_RV64_IM = (u64{2} << 62U) | (u64{1} << 8U) | (u64{1} << 12U);
 }
 
 void CSRFile::reset() noexcept {
@@ -22,7 +22,7 @@ u64 CSRFile::read(u16 address) const {
         throw Error(ErrorCode::IllegalOperation, "Machine CSR read outside machine mode");
     switch (address) {
     case MSTATUS: return mstatus_;
-    case MISA: return MISA_RV64_I;
+    case MISA: return MISA_RV64_IM;
     case MIE: return mie_;
     case MTVEC: return mtvec_;
     case MSCRATCH: return mscratch_;
