@@ -199,7 +199,7 @@ FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsig
     std::fenv_t environment{};
     (void)std::fegetenv(&environment);
     (void)std::fesetround(FE_TONEAREST);
-    const long double rounded = std::nearbyintl(input);
+    const long double rounded = std::nearbyint(input);
     (void)std::fesetenv(&environment);
     const long double upper = std::ldexp(1.0L, static_cast<int>(width) -
         (unsigned_result ? 0 : 1));
