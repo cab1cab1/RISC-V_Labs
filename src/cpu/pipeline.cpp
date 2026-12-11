@@ -370,21 +370,25 @@ void PipelineCPU::tick() {
         next_id_ex = {};
         next_if_id = if_id_;
     } else {
+        bool trapped_in_decode = false;
         if (if_id_.valid) {
             const Instruction ins = decoder_.decode(if_id_.instruction.raw);
             if (!ins.valid()) {
-                throw DecodeError("Illegal instruction at PC " + std::to_string(if_id_.pc) +
-                    " (raw=0x" + std::to_string(if_id_.instruction.raw) + ")");
+                fetch_pc_ = csrs_.enter_trap(
+                    TrapCause::IllegalInstruction, if_id_.pc, if_id_.instruction.raw);
+                ++stats_.traps;
+                trapped_in_decode = true;
+            } else {
+                next_id_ex.valid = true;
+                next_id_ex.instruction = ins;
+                next_id_ex.pc = if_id_.pc;
+                next_id_ex.predicted_next_pc = if_id_.predicted_next_pc;
+                next_id_ex.lhs = registers_.read(ins.rs1);
+                next_id_ex.rhs = registers_.read(ins.rs2);
+                next_id_ex.store_value = next_id_ex.rhs;
             }
-            next_id_ex.valid = true;
-            next_id_ex.instruction = ins;
-            next_id_ex.pc = if_id_.pc;
-            next_id_ex.predicted_next_pc = if_id_.predicted_next_pc;
-            next_id_ex.lhs = registers_.read(ins.rs1);
-            next_id_ex.rhs = registers_.read(ins.rs2);
-            next_id_ex.store_value = next_id_ex.rhs;
         }
-        if (!halted_ && !stop_fetch_) {
+        if (!trapped_in_decode && !halted_ && !stop_fetch_) {
             if ((fetch_pc_ & 3U) != 0)
                 throw MemoryError(ErrorCode::MemoryAlignmentError, "Instruction fetch address is not aligned");
             next_if_id.valid = true;
