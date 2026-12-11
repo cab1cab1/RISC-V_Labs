@@ -33,7 +33,11 @@ enum class OoOpcode : u8 {
     BranchLessThanUnsigned, BranchGreaterEqualUnsigned,
     Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence, Atomic,
     CsrReadWrite, CsrReadSet, CsrReadClear, CsrReadWriteImmediate,
-    CsrReadSetImmediate, CsrReadClearImmediate, Ecall, Mret, Illegal
+    CsrReadSetImmediate, CsrReadClearImmediate, Ecall, Mret, Illegal,
+    FpAddS, FpSubS, FpMulS, FpDivS, FpMinS, FpMaxS, FpSignInjectS,
+    FpSignInjectNegateS, FpSignInjectXorS, FpEqualS, FpLessS, FpLessEqualS,
+    FpAddD, FpSubD, FpMulD, FpDivD, FpMinD, FpMaxD, FpSignInjectD,
+    FpSignInjectNegateD, FpSignInjectXorD, FpEqualD, FpLessD, FpLessEqualD
 };
 
 struct OoInstruction {
@@ -46,6 +50,9 @@ struct OoInstruction {
     bool unsigned_load = false;
     u64 link_value = 0;
     bool csr_immediate = false;
+    bool fp_destination = false;
+    bool fp_source1 = false;
+    bool fp_source2 = false;
     u32 raw = 0;
 };
 
@@ -120,6 +127,7 @@ public:
     [[nodiscard]] bool halted() const noexcept { return halted_; }
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] u64 read_register(u8 index) const;
+    [[nodiscard]] u64 read_fp_register(u8 index) const;
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
     [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
@@ -146,6 +154,7 @@ private:
         bool store = false;
         bool fence = false;
         bool atomic = false;
+        bool destination_fp = false;
         u8 atomic_operation = 0;
         OoOpcode opcode = OoOpcode::Halt;
         u64 csr_source = 0;
@@ -157,6 +166,7 @@ private:
         u64 store_value = 0;
         u8 memory_width = 0;
         std::array<std::size_t, architectural_registers> rename_checkpoint{};
+        std::array<std::size_t, architectural_registers> fp_rename_checkpoint{};
         u64 result = 0;
     };
     struct ReservationEntry {
@@ -171,6 +181,9 @@ private:
         u64 link_value = 0;
         bool source1_ready = true;
         bool source2_ready = true;
+        bool destination_fp = false;
+        bool source1_fp = false;
+        bool source2_fp = false;
     };
     struct LoadStoreEntry {
         std::size_t sequence = 0;
@@ -180,6 +193,7 @@ private:
         u8 width = 0;
         u64 data = 0;
         bool unsigned_load = false;
+        bool fp_load = false;
     };
     struct Executing {
         ReservationEntry operation;
@@ -192,14 +206,19 @@ private:
     memory::CoherentMemory* coherent_ = nullptr;
     std::size_t core_id_ = 0;
     std::array<std::size_t, architectural_registers> rename_map_{};
+    std::array<std::size_t, architectural_registers> fp_rename_map_{};
     std::vector<PhysicalRegister> physical_;
+    std::vector<PhysicalRegister> physical_fp_;
     std::deque<std::size_t> free_physical_;
     std::deque<std::size_t> retired_physical_;
+    std::deque<std::size_t> free_fp_physical_;
+    std::deque<std::size_t> retired_fp_physical_;
     std::deque<ReorderEntry> rob_;
     std::vector<ReservationEntry> stations_;
     std::vector<Executing> executing_;
     std::deque<LoadStoreEntry> load_store_queue_;
     std::array<u64, architectural_registers> architectural_{};
+    std::array<u64, architectural_registers> architectural_fp_{};
     std::size_t pc_ = 0;
     u64 architectural_pc_ = 0;
     std::size_t next_sequence_ = 0;
@@ -227,6 +246,7 @@ private:
     void take_interrupt(u64 cause);
     void flush_speculation();
     void reclaim_physical_registers();
+    void wake_dependents(std::size_t physical, bool fp, u64 value);
     void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate);
 };
