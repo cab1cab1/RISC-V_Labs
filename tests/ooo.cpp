@@ -7,7 +7,7 @@
 int main() {
     using namespace rvlabs::cpu;
     int failures = 0;
-#define CHECK(x) do { if (!(x)) { std::cerr << "CHECK failed: " #x << '\\n'; ++failures; } } while (false)
+#define CHECK(x) do { if (!(x)) { std::cerr << "CHECK failed: " #x << '\n'; ++failures; } } while (false)
 
     std::vector<OoInstruction> program{
         {OoOpcode::AddImmediate, 1, 0, 0, 10}, // x1 = 10
