@@ -137,6 +137,11 @@ Instruction Decoder::decode(u32 raw) const {
             out.opcode == Opcode::Srai) out.immediate = static_cast<i64>(bits(raw, 25, 20));
         break;
     case 0x33:
+        if (out.funct7 == 1) {
+            constexpr Opcode m_ops[] = {Opcode::Mul, Opcode::Mulh, Opcode::Mulhsu, Opcode::Mulhu, Opcode::Div, Opcode::Divu, Opcode::Rem, Opcode::Remu};
+            out.opcode = m_ops[out.funct3];
+            break;
+        }
         switch (out.funct3) {
         case 0:
             if (out.funct7 == 0) out.opcode = Opcode::Add;
@@ -175,6 +180,17 @@ Instruction Decoder::decode(u32 raw) const {
         }
         break;
     case 0x3B:
+        if (out.funct7 == 1) {
+            switch (out.funct3) {
+            case 0: out.opcode = Opcode::Mulw; break;
+            case 4: out.opcode = Opcode::Divw; break;
+            case 5: out.opcode = Opcode::Divuw; break;
+            case 6: out.opcode = Opcode::Remw; break;
+            case 7: out.opcode = Opcode::Remuw; break;
+            default: break;
+            }
+            break;
+        }
         switch (out.funct3) {
         case 0:
             if (out.funct7 == 0) out.opcode = Opcode::Addw;
@@ -213,6 +229,17 @@ Instruction Decoder::decode(u32 raw) const {
     return out;
 }
 
+namespace {
+[[nodiscard]] constexpr u64 mul_high_u(u64 a, u64 b) noexcept {
+    const u64 a0=static_cast<u32>(a), a1=a>>32U, b0=static_cast<u32>(b), b1=b>>32U;
+    const u64 p0=a0*b0, p1=a0*b1, p2=a1*b0, p3=a1*b1;
+    const u64 carry=(p0>>32U)+static_cast<u32>(p1)+static_cast<u32>(p2);
+    return p3+(p1>>32U)+(p2>>32U)+(carry>>32U);
+}
+[[nodiscard]] constexpr u64 sext_word(u32 x) noexcept {
+    return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<i32>(x)));
+}
+}
 u64 ALU::execute(Opcode operation, u64 lhs, u64 rhs) {
     switch (operation) {
     case Opcode::Add: case Opcode::Addi: return lhs + rhs;
@@ -227,6 +254,19 @@ u64 ALU::execute(Opcode operation, u64 lhs, u64 rhs) {
     case Opcode::Slt: case Opcode::Slti:
         return std::bit_cast<i64>(lhs) < std::bit_cast<i64>(rhs) ? 1U : 0U;
     case Opcode::Sltu: case Opcode::Sltiu: return lhs < rhs ? 1U : 0U;
+    case Opcode::Mul: return lhs * rhs;
+    case Opcode::Mulhu: return mul_high_u(lhs, rhs);
+    case Opcode::Mulh: return mul_high_u(lhs,rhs)-((lhs>>63U)?rhs:0U)-((rhs>>63U)?lhs:0U);
+    case Opcode::Mulhsu: return mul_high_u(lhs,rhs)-((lhs>>63U)?rhs:0U);
+    case Opcode::Div: { const i64 a=std::bit_cast<i64>(lhs), b=std::bit_cast<i64>(rhs); if(!b)return ~u64{0}; if(a==std::numeric_limits<i64>::min()&&b==-1)return lhs; return std::bit_cast<u64>(a/b); }
+    case Opcode::Divu: return rhs ? lhs/rhs : ~u64{0};
+    case Opcode::Rem: { const i64 a=std::bit_cast<i64>(lhs), b=std::bit_cast<i64>(rhs); if(!b)return lhs; if(a==std::numeric_limits<i64>::min()&&b==-1)return 0; return std::bit_cast<u64>(a%b); }
+    case Opcode::Remu: return rhs ? lhs%rhs : lhs;
+    case Opcode::Mulw: return sext_word(static_cast<u32>(lhs*rhs));
+    case Opcode::Divw: { const i32 a=std::bit_cast<i32>(static_cast<u32>(lhs)), b=std::bit_cast<i32>(static_cast<u32>(rhs)); if(!b)return sext_word(~u32{0}); if(a==std::numeric_limits<i32>::min()&&b==-1)return sext_word(static_cast<u32>(a)); return sext_word(static_cast<u32>(a/b)); }
+    case Opcode::Divuw: { const u32 a=static_cast<u32>(lhs), b=static_cast<u32>(rhs); return sext_word(b?a/b:~u32{0}); }
+    case Opcode::Remw: { const i32 a=std::bit_cast<i32>(static_cast<u32>(lhs)), b=std::bit_cast<i32>(static_cast<u32>(rhs)); if(!b)return sext_word(static_cast<u32>(a)); if(a==std::numeric_limits<i32>::min()&&b==-1)return 0; return sext_word(static_cast<u32>(a%b)); }
+    case Opcode::Remuw: { const u32 a=static_cast<u32>(lhs), b=static_cast<u32>(rhs); return sext_word(b?a%b:a); }
     default: throw DecodeError("Unsupported operation passed to the ALU");
     }
 }
@@ -311,6 +351,9 @@ void CPU::step() {
         case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
         case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
         case Opcode::Or: case Opcode::And:
+        case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
+        case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
+        case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
             result = ALU::execute(ins.opcode, a, b); write_rd = true; break;
         case Opcode::Addiw: result = sext32(static_cast<u32>(a + std::bit_cast<u64>(ins.immediate))); write_rd = true; break;
         case Opcode::Slliw: result = sext32(static_cast<u32>(a) << (static_cast<u64>(ins.immediate) & 31U)); write_rd = true; break;
