@@ -58,6 +58,9 @@ private:
         address_t branch_target = 0;
         address_t predicted_next_pc = 0;
         bool halt = false;
+        bool fault = false;
+        TrapCause fault_cause = TrapCause::IllegalInstruction;
+        u64 fault_value = 0;
     };
 
     memory::Memory& memory_;
