@@ -72,6 +72,23 @@ int main() {
     CHECK(branch_core.statistics().branch_mispredictions == 1);
     CHECK(branch_core.statistics().squashed_instructions >= 1);
 
+    // If multiple branches resolve together, the oldest redirect wins.
+    OoOCore competing_branches({
+        {OoOpcode::AddImmediate, 1, 0, 0, 1},
+        {OoOpcode::AddImmediate, 2, 0, 0, 1},
+        {OoOpcode::BranchNotEqual, 0, 1, 0, 6},
+        {OoOpcode::BranchNotEqual, 0, 2, 0, 8}, // younger redirect must be discarded
+        {OoOpcode::AddImmediate, 3, 0, 0, 40},
+        {OoOpcode::AddImmediate, 3, 0, 0, 50},
+        {OoOpcode::AddImmediate, 3, 0, 0, 60},
+        {OoOpcode::Halt, 0, 0, 0, 0},
+        {OoOpcode::AddImmediate, 3, 0, 0, 80},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    competing_branches.run(200);
+    CHECK(competing_branches.read_register(3) == 60);
+    CHECK(competing_branches.statistics().branch_mispredictions == 1);
+
     // Same architectural destination is renamed independently (WAW).
     OoOCore waw({
         {OoOpcode::AddImmediate, 1, 0, 0, 7},
