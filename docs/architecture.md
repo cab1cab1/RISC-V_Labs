@@ -76,7 +76,9 @@ encodings. The functional interpreter and five-stage pipeline examine the first 
 distinguishes 16-bit compressed instructions from 32-bit instructions, and
 tracks the original instruction length through the pipeline. Sequential PC
 updates and JAL/JALR link values use that length, and control-flow alignment
-follows IALIGN=16. Tests cover compressed arithmetic, loads/stores, jumps,
+follows IALIGN=16. Trap entry and `mepc` writes preserve bit 1 so MRET can
+resume at a halfword-aligned address. Unsupported 48-bit-and-longer instruction
+prefixes are rejected instead of being misread as 32-bit instructions. Tests cover compressed arithmetic, loads/stores, jumps,
 reserved encodings, halfword-aligned targets, and C.JALR link behavior.
 
 This is not yet a complete RV64C implementation: some hint/reserved corner
