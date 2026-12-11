@@ -53,6 +53,7 @@ private:
         bool valid = false;
         Instruction instruction{};
         address_t pc = 0;
+        u8 instruction_length = 4;
         u64 lhs = 0;
         u64 rhs = 0;
         u64 result = 0;
