@@ -1,0 +1,34 @@
+#include "rvlabs/cpu/rv64c.hpp"
+
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+
+int main() {
+    using rvlabs::cpu::RV64CDecompressor;
+
+    // Canonical encodings from the RV64C integer subset.
+    assert(RV64CDecompressor::decompress(0x0001U) == 0x00000013U); // C.NOP
+    assert(RV64CDecompressor::decompress(0x0085U) == 0x00108093U); // C.ADDI x1, 1
+    assert(RV64CDecompressor::decompress(0x8082U) == 0x00008067U); // C.JR x1
+    assert(RV64CDecompressor::decompress(0x9002U) == 0x00100073U); // C.EBREAK
+    assert(RV64CDecompressor::decompress(0x4082U) == 0x00012083U); // C.LWSP x1, 0(sp)
+    assert(RV64CDecompressor::decompress(0xC006U) == 0x00112023U); // C.SWSP x1, 0(sp)
+    assert(RV64CDecompressor::decompress(0x0040U) == 0x00410413U); // C.ADDI4SPN x8, sp, 4
+    assert(RV64CDecompressor::decompress(0x4000U) == 0x00042403U); // C.LW x8, 0(x8)
+
+    // Reserved encodings must be rejected, not silently translated.
+    assert(!RV64CDecompressor::decompress(0x0000U)); // zero ADDI4SPN immediate
+    assert(!RV64CDecompressor::decompress(0x6001U)); // reserved C.LUI destination x0
+    assert(!RV64CDecompressor::decompress(0x0002U)); // reserved C.SLLI x0
+    assert(!RV64CDecompressor::decompress(0xE000U)); // reserved quadrant/funct3 combination
+
+    // Every possible halfword has a deterministic, non-throwing result.
+    for (std::uint32_t raw = 0; raw <= 0xFFFFU; ++raw) {
+        const auto decoded = RV64CDecompressor::decompress(static_cast<std::uint16_t>(raw));
+        if (decoded) assert((*decoded & 3U) == 3U);
+    }
+
+    std::cout << "RV64C decompressor tests passed.\n";
+}
