@@ -75,6 +75,7 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FmvWX: case Opcode::FmvDX:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
@@ -236,7 +237,7 @@ bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
     case Opcode::FsgnjxS:
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
-    case Opcode::FsgnjxD: return true;
+    case Opcode::FsgnjxD: case Opcode::FmvWX: case Opcode::FmvDX: return true;
     default: return false;
     }
 }
@@ -248,6 +249,7 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
         return true;
     default: return false;
     }
@@ -569,6 +571,24 @@ void PipelineCPU::tick() {
         case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd: case Opcode::Atomic:
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = store_value;
+            break;
+        case Opcode::FclassS:
+            result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary32);
+            break;
+        case Opcode::FclassD:
+            result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary64);
+            break;
+        case Opcode::FmvXW:
+            result = signed_word(static_cast<u32>(id_ex_.fp_lhs));
+            break;
+        case Opcode::FmvXD:
+            result = id_ex_.fp_lhs;
+            break;
+        case Opcode::FmvWX:
+            result = FPU::box_single(static_cast<u32>(id_ex_.lhs));
+            break;
+        case Opcode::FmvDX:
+            result = id_ex_.lhs;
             break;
         case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
         case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci: {
