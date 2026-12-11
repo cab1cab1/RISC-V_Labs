@@ -144,6 +144,18 @@ bool PipelineCPU::is_store(Opcode op) noexcept {
     return op == Opcode::Fsw || op == Opcode::Fsd || op == Opcode::Sb || op == Opcode::Sh || op == Opcode::Sw || op == Opcode::Sd;
 }
 
+u64 PipelineCPU::read_fp_register(u8 index) const {
+    if (index >= fp_registers_.size())
+        throw std::out_of_range("Floating-point register index out of range");
+    return fp_registers_[index];
+}
+
+void PipelineCPU::write_fp_register(u8 index, u64 value) {
+    if (index >= fp_registers_.size())
+        throw std::out_of_range("Floating-point register index out of range");
+    fp_registers_[index] = value;
+}
+
 u64 PipelineCPU::writeback_value(const Latch& latch) const {
     return latch.result;
 }
