@@ -29,7 +29,7 @@ enum class OoOpcode : u8 {
     SetLessThan, SetLessThanUnsigned,
     BranchEqual, BranchNotEqual, BranchLessThan, BranchGreaterEqual,
     BranchLessThanUnsigned, BranchGreaterEqualUnsigned,
-    Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence
+    Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence, Atomic
 };
 
 struct OoInstruction {
@@ -124,6 +124,8 @@ private:
         bool branch = false;
         bool store = false;
         bool fence = false;
+        bool atomic = false;
+        u8 atomic_operation = 0;
         bool fault = false;
         OoOTrapCause fault_cause = OoOTrapCause::InstructionAccessFault;
         u64 fault_value = 0;
@@ -163,6 +165,8 @@ private:
     std::vector<OoInstruction> program_;
     OoOConfig config_;
     memory::Memory* memory_ = nullptr;
+    memory::CoherentMemory* coherent_ = nullptr;
+    std::size_t core_id_ = 0;
     std::array<std::size_t, architectural_registers> rename_map_{};
     std::vector<PhysicalRegister> physical_;
     std::deque<std::size_t> free_physical_;
@@ -191,6 +195,7 @@ private:
     [[nodiscard]] bool memory_issue_allowed(const ReservationEntry& operation) const;
     [[nodiscard]] u64 execute_load(const ReservationEntry& operation);
     void commit_store(const ReorderEntry& entry);
+    [[nodiscard]] u64 execute_atomic(const ReorderEntry& entry);
     void retire();
     void reclaim_physical_registers();
     void recover_branch();
