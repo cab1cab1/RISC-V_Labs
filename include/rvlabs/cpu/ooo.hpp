@@ -14,7 +14,13 @@ namespace rvlabs::cpu {
 // A decoded RV64 integer subset for the experimental out-of-order core.
 // The static adapter consumes raw 32-bit instructions; unsupported opcodes fault.
 enum class OoOpcode : u8 {
-    Add, Sub, Mul, Div, DivUnsigned,
+    Add, Sub, Mul, MulHigh, MulHighSignedUnsigned, MulHighUnsigned,
+    Div, DivUnsigned, Remainder, RemainderUnsigned,
+    AddWord, SubWord, MultiplyWord, DivideWord, DivideWordUnsigned,
+    RemainderWord, RemainderWordUnsigned,
+    ShiftLeftWord, ShiftRightLogicalWord, ShiftRightArithmeticWord,
+    AddImmediateWord, ShiftLeftImmediateWord, ShiftRightLogicalImmediateWord,
+    ShiftRightArithmeticImmediateWord,
     AddImmediate, AndImmediate, OrImmediate, XorImmediate,
     ShiftLeftImmediate, ShiftRightLogicalImmediate, ShiftRightArithmeticImmediate,
     SetLessThanImmediate, SetLessThanUnsignedImmediate,
