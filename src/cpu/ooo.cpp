@@ -85,6 +85,7 @@ void OoOCore::dispatch() {
         ReorderEntry reorder{};
         reorder.sequence = next_sequence_++;
         reorder.halt = instruction.opcode == OoOpcode::Halt;
+        reorder.complete = reorder.halt;
         ReservationEntry station{};
         station.rob_index = reorder.sequence;
         station.opcode = instruction.opcode;
