@@ -97,7 +97,8 @@ public:
                 return I(imm, rd, 0, rd, 0x1BU); // C.ADDIW
             }
             if (funct3 == 2U) {
-                if (rd == 0U) return std::nullopt;
+                // C.LI with rd=x0 is a HINT, not a reserved encoding.
+                if (rd == 0U) return I(0, 0, 0, 0);
                 return I(imm, 0, 0, rd); // C.LI
             }
             if (funct3 == 3U) {

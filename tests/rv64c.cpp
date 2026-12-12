@@ -12,6 +12,7 @@ int main() {
     // Canonical encodings from the RV64C integer subset.
     assert(RV64CDecompressor::decompress(0x0001U) == 0x00000013U); // C.NOP
     assert(RV64CDecompressor::decompress(0x0085U) == 0x00108093U); // C.ADDI x1, 1
+    assert(RV64CDecompressor::decompress(0x4005U) == 0x00000013U); // C.LI x0, 1 is a HINT
     assert(RV64CDecompressor::decompress(0x8082U) == 0x00008067U); // C.JR x1
     assert(RV64CDecompressor::decompress(0x9002U) == 0x00100073U); // C.EBREAK
     assert(RV64CDecompressor::decompress(0x4082U) == 0x00012083U); // C.LWSP x1, 0(sp)
