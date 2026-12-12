@@ -379,6 +379,15 @@ void CPU::reset() {
 
 void CPU::step() {
     if (halted_) return;
+    // Sample machine-level interrupts at the architectural instruction boundary.
+    // The current instruction has not begun, so mepc records the next instruction
+    // that would otherwise have been fetched.
+    u64 interrupt_cause = 0;
+    if (csrs_.pending_interrupt(interrupt_cause)) {
+        pc_ = csrs_.enter_interrupt(interrupt_cause, pc_);
+        csrs_.set_counters(instructions_executed_, instructions_executed_);
+        return;
+    }
 
     const address_t fault_pc = pc_;
     u32 raw = 0;
