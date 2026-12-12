@@ -61,6 +61,63 @@ int main() {
     ooo_coherent.flush();
     CHECK(backing.read32(68) == 77);
 
+    // Run two in-order pipelines against a shared private-L1/shared-L2
+    // hierarchy. Core 1's delayed load must observe core 0's completed store.
+    backing.write32(0, 0x02A00093U);   // addi x1, x0, 42
+    backing.write32(4, 0x08102023U);   // sw   x1, 128(x0)
+    backing.write32(8, 0x00100073U);   // ebreak
+    const std::vector<u32> delay_and_load{
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0
+        0x00000013U, // addi x0, x0, 0,
+        0x08002103U, // lw   x2, 128(x0)
+        0x00100073U  // ebreak
+    };
+    for (std::size_t i = 0; i < delay_and_load.size(); ++i)
+        backing.write32(12U + static_cast<address_t>(i * 4U), delay_and_load[i]);
+
+    memory::CacheConfig l1_config{};
+    l1_config.capacity_bytes = 1024;
+    l1_config.line_size = 64;
+    l1_config.associativity = 2;
+    l1_config.hit_latency = 1;
+    l1_config.miss_latency = 2;
+    memory::CacheConfig l2_config = l1_config;
+    l2_config.capacity_bytes = 4096;
+    l2_config.associativity = 4;
+    l2_config.hit_latency = 3;
+    l2_config.miss_latency = 5;
+    cpu::MulticorePipelineSystem pipelines(backing, 2, l1_config, l2_config, 4);
+    pipelines.set_entry_point(0, 0);
+    pipelines.set_entry_point(1, 12);
+    pipelines.run(128);
+    CHECK(pipelines.halted());
+    CHECK(pipelines.core(0).read_register(1) == 42);
+    CHECK(pipelines.core(1).read_register(2) == 42);
+    CHECK(backing.read32(128) == 42);
+    CHECK(pipelines.statistics().instructions == 25);
+    CHECK(pipelines.core(0).statistics().memory_stall_cycles > 0);
+    CHECK(pipelines.core(1).statistics().memory_stall_cycles > 0);
+    CHECK(pipelines.cache_hierarchy().statistics().l1_misses >= 2);
+    CHECK(pipelines.cache_hierarchy().statistics().l2_misses >= 1);
+
     bool rejected = false;
     try { (void)system.core(2); }
     catch (const std::out_of_range&) { rejected = true; }
