@@ -49,6 +49,7 @@ public:
     [[nodiscard]] address_t return_from_trap();
 
     void set_counters(u64 cycles, u64 retired) noexcept;
+    [[nodiscard]] bool pending_interrupt(u64& cause) const noexcept;
     [[nodiscard]] PrivilegeLevel privilege() const noexcept { return privilege_; }
     void set_privilege(PrivilegeLevel level);
     [[nodiscard]] const TrapRecord& last_trap() const noexcept { return last_trap_; }

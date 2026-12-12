@@ -116,14 +116,46 @@ Control flow uses a simple not-taken predictor. A younger branch cannot issue
 while an older branch remains unresolved. Taken branches restore a rename-map
 checkpoint and squash younger ROB, reservation-station, and executing entries
 before fetching from the target micro-op index; if multiple branch resolutions
-are observed together, the oldest branch has priority. Physical
-registers are deferred from reuse while waiting reservation-station operands
-still reference them.
+are observed together, the oldest branch has priority. Physical registers are
+deferred from reuse while waiting reservation-station operands still reference
+them.
 
-The OoO core consumes an explicit micro-op program or a decoded RV64 instruction
-subset. JAL/JALR link destinations are retained across branch recovery. It does
-not yet connect to `PipelineCPU`; precise exceptions, interrupts, and independent
-functional-unit contention remain unimplemented. It is an experimental scheduler, not a complete OoO RV64 CPU.
+The OoO core consumes an explicit micro-op program or a decoded RV64I/RV64M
+integer subset, including LUI/AUIPC, immediate and register ALU operations,
+word operations, conditional branches, JAL/JALR, loads, stores, and FENCE.
+JAL/JALR link destinations are retained across branch recovery. RV64A LR.W,
+LR.D, SC.W, SC.D, and the AMO.W/AMO.D operation family are also decoded.
+Atomic instructions require the coherent-memory constructor and are serialized
+at the ROB head; their memory effects occur only at retirement, so speculative
+wrong-path atomics cannot update memory. This gives aq/rl stronger ordering
+than requested, not a full RVWMO implementation.
+
+Machine CSR operations (CSRRW/CSRRS/CSRRC and immediate variants), ECALL,
+MRET, and illegal-instruction traps are integrated into the OoO retirement
+path. System instructions serialize at the ROB head. CSR reads/writes and
+destination results become visible only at retirement. ECALL and precise
+execution faults update `mepc`, `mcause`, `mtval`, `mstatus`, and privilege via
+the shared `CSRFile` trap-entry logic, then redirect to `mtvec`. MRET restores
+the saved privilege and interrupt-enable state and redirects to `mepc`.
+Faulting instructions and younger speculative work are discarded while older
+retired effects remain committed. The OoO frontend supports both fixed-width `decode_rv64` input and a
+little-endian `decode_rv64c` byte image containing mixed 16-bit RV64C and
+32-bit base instructions. It tracks each decoded instruction's byte address
+and length, computes PC-relative targets and link values from the actual
+instruction address (including PC+2 links), and resolves branch, JALR, MRET,
+trap-vector, and interrupt-vector targets against decoded instruction
+boundaries. IALIGN is 16 bits for compressed-enabled images and 32 bits for
+ordinary RV64 images. A vector outside the supplied program halts the model
+while retaining trap state.
+FENCE.I is recognized as a serializing no-op because the model has no
+instruction-cache state. Machine external/software/timer interrupts are
+arbitrated from `mip` and `mie` and delivered at precise retirement boundaries;
+external has priority over software, then timer. Younger speculative work is
+squashed and `mepc` records the next unretired architectural PC. EBREAK remains
+a simulator stop instruction. Floating-point register renaming/execution and independent functional-unit
+contention remain unimplemented. The compressed path is a static byte-image
+decoder rather than a cache-backed instruction-fetch subsystem. It is an
+experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
@@ -185,16 +217,21 @@ make CPU or GPU execution cycle-accurate.
 The following items are intentionally tracked separately from the existing
 experimental foundations:
 
-1. The OoO engine now accepts a decoded RV64 integer subset, including arithmetic,
-   comparisons, branches, loads, stores, and FENCE. Full RV64I/RV64M coverage, precise
-   architectural traps, and all RV64M operations remain outstanding.
+1. The OoO engine accepts a decoded RV64I/RV64M integer subset, including
+   arithmetic, comparisons, branches, loads, stores, and FENCE. RV64A LR/SC
+   and AMO.W/AMO.D are integrated through serialized coherent-memory retirement.
+   Machine CSR instructions, ECALL, MRET, illegal-instruction traps, and precise
+   synchronous trap-vector recovery are now integrated. Interrupt delivery,
+   floating-point execution, compressed fetch, and remaining ISA corner cases
+   remain outstanding.
 2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
    stores to younger loads, blocks unresolved older stores and partial-overlap
    hazards conservatively, and commits stores in ROB order. It is not a complete
-   RVWMO implementation and does not yet integrate atomics into the OoO path.
+   RVWMO implementation; OoO atomics are serialized separately at ROB retirement.
 3. The OoO core has rename checkpoints and wrong-path recovery for the supported
    conditional branch set. Stores are deferred until retirement so squashed
-   paths cannot update memory. JAL/JALR are now supported in the decoded OoO path; precise exception recovery remains.
+   paths cannot update memory. JAL/JALR and precise synchronous exception recovery
+   are supported in the decoded OoO path; asynchronous interrupts remain outstanding.
 4. RV64A LR/SC and the full AMO.W/AMO.D operation family are decoded and executed
    by the functional interpreter and in-order pipeline through coherent memory.
    The model serializes atomics, so aq/rl receive stronger ordering than requested.
