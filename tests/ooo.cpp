@@ -293,6 +293,33 @@ int main() {
     CHECK(masked_interrupt.read_register(1) == 5);
     CHECK(!masked_interrupt.last_trap().interrupt);
 
+    // Counter CSRs observe all older instructions retired earlier in the same cycle.
+    OoOCore counter_core(OoOCore::decode_rv64({
+        encode_i_raw(1, 0, 0, 1),
+        encode_csr_raw(0xC00, 0, 2, 2), // CSRRS x2,cycle,x0
+        encode_csr_raw(0xC02, 0, 2, 3), // CSRRS x3,instret,x0
+        0x00100073U
+    }));
+    counter_core.run(100);
+    CHECK(counter_core.read_register(2) > 0);
+    CHECK(counter_core.read_register(3) == 2);
+
+    // A direct jump outside the loaded image raises an instruction access fault
+    // at the jump, rather than failing during static decode.
+    OoOCore direct_fetch_fault(OoOCore::decode_rv64({encode_j_raw(0x1000, 0), 0x00100073U}));
+    direct_fetch_fault.csrs().write(CSRFile::MTVEC, 0x2000);
+    direct_fetch_fault.run(100);
+    CHECK(direct_fetch_fault.csrs().read(CSRFile::MCAUSE) == 1);
+    CHECK(direct_fetch_fault.csrs().read(CSRFile::MEPC) == 0);
+    CHECK(direct_fetch_fault.csrs().read(CSRFile::MTVAL) == 0x1000);
+
+    // With IALIGN=32, a taken direct jump to a halfword boundary traps precisely.
+    OoOCore direct_alignment_fault(OoOCore::decode_rv64({encode_j_raw(2, 0), 0x00100073U}));
+    direct_alignment_fault.csrs().write(CSRFile::MTVEC, 0x2000);
+    direct_alignment_fault.run(100);
+    CHECK(direct_alignment_fault.csrs().read(CSRFile::MCAUSE) == 0);
+    CHECK(direct_alignment_fault.csrs().read(CSRFile::MTVAL) == 2);
+
     // Unsupported encodings become precise illegal-instruction traps.
     OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
     illegal_core.csrs().write(CSRFile::MTVEC, 0x1000);
