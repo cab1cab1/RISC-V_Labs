@@ -310,8 +310,9 @@ int main() {
     direct_fetch_fault.csrs().write(CSRFile::MTVEC, 0x2000);
     direct_fetch_fault.run(100);
     CHECK(direct_fetch_fault.csrs().read(CSRFile::MCAUSE) == 1);
-    CHECK(direct_fetch_fault.csrs().read(CSRFile::MEPC) == 0);
+    CHECK(direct_fetch_fault.csrs().read(CSRFile::MEPC) == 0x1000);
     CHECK(direct_fetch_fault.csrs().read(CSRFile::MTVAL) == 0x1000);
+    CHECK(direct_fetch_fault.last_trap().pc == 0x1000);
 
     // With IALIGN=32, a taken direct jump to a halfword boundary traps precisely.
     OoOCore direct_alignment_fault(OoOCore::decode_rv64({encode_j_raw(2, 0), 0x00100073U}));
