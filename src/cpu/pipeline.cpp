@@ -78,6 +78,7 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
         return false;
+    case Opcode::FclassS: case Opcode::FclassD: return true;
     case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
     case Opcode::Blt: case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu:
@@ -250,6 +251,7 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FclassS: case Opcode::FclassD:
         return true;
     default: return false;
     }
@@ -642,6 +644,12 @@ void PipelineCPU::tick() {
         case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = id_ex_.fp_rhs;
+            break;
+        case Opcode::FclassS:
+            result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary32);
+            break;
+        case Opcode::FclassD:
+            result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary64);
             break;
         case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
         case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:

@@ -842,5 +842,18 @@ int main() {
     CHECK(core.read_register(1) == 0);
     CHECK(core.statistics().cycles == 0);
 
+    // FCLASS.S/D source from the FP rename map and write integer registers.
+    const std::vector<rvlabs::u32> fclass_program{
+        (0x70U << 25U) | (5U << 15U) | (1U << 12U) | (6U << 7U) | 0x53U,
+        (0x71U << 25U) | (7U << 15U) | (1U << 12U) | (8U << 7U) | 0x53U,
+        0x00100073U
+    };
+    OoOCore fclass_core(OoOCore::decode_rv64(fclass_program));
+    fclass_core.write_fp_register(5, rvlabs::cpu::FPU::box_single(0xFF800000U));
+    fclass_core.write_fp_register(7, 0x7FF8000000000000ULL);
+    fclass_core.run(200);
+    CHECK(fclass_core.read_register(6) == (1U << 0U));
+    CHECK(fclass_core.read_register(8) == (1U << 9U));
+
     return failures == 0 ? 0 : 1;
 }

@@ -86,6 +86,18 @@ int main() {
     cpu::PipelineCPU flags_pipeline(flags_memory);
     flags_pipeline.run(100);
     if (flags_pipeline.csrs().read(CSRFile::FFLAGS) != 1U) return 6;
+    // FCLASS reads an FP source but retires to an integer destination.
+    memory::Memory class_memory(128);
+    class_memory.write32(0, encode_fp(0x70, 0, 5, 1, 6)); // FCLASS.S x6, f5
+    class_memory.write32(4, encode_fp(0x71, 0, 7, 1, 8)); // FCLASS.D x8, f7
+    class_memory.write32(8, 0x00100073U);
+    cpu::PipelineCPU class_pipeline(class_memory);
+    class_pipeline.write_fp_register(5, FPU::box_single(0xFF800000U));
+    class_pipeline.write_fp_register(7, 0x7FF8000000000000ULL);
+    class_pipeline.run(100);
+    if (class_pipeline.read_register(6) != (1U << 0U)) return 7;
+    if (class_pipeline.read_register(8) != (1U << 9U)) return 8;
+
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
