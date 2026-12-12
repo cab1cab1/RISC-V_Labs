@@ -30,12 +30,24 @@ void Lane::write_address_register(u8 index, address_t value) {
     if (index != 0) address_registers[index] = value;
 }
 
+const Vector128& Lane::read_vector_register(u8 index) const {
+    if (index >= REGISTER_COUNT) throw std::out_of_range("GPU vector register index out of range");
+    static const Vector128 zero{};
+    return index == 0 ? zero : vector_registers[index];
+}
+
+void Lane::write_vector_register(u8 index, const Vector128& value) {
+    if (index >= REGISTER_COUNT) throw std::out_of_range("GPU vector register index out of range");
+    if (index != 0) vector_registers[index] = value;
+}
+
 void Lane::reset() noexcept {
     active = true;
     execution_mask = 0;
     predicate = 0;
     registers.fill(0);
     address_registers.fill(0);
+    vector_registers.fill(Vector128{});
 }
 
 Warp::Warp() { reset(); }
