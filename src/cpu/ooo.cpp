@@ -439,16 +439,14 @@ bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
     if (rob_.size() >= config_.reorder_buffer_entries ||
         stations_.size() >= config_.reservation_station_entries)
         return false;
-    const bool writes_rd = instruction.opcode == OoOpcode::CsrReadWrite ||
-        instruction.opcode == OoOpcode::CsrReadSet || instruction.opcode == OoOpcode::CsrReadClear ||
-        instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
-        instruction.opcode == OoOpcode::CsrReadSetImmediate ||
-        instruction.opcode == OoOpcode::CsrReadClearImmediate ||
-        (instruction.opcode != OoOpcode::Halt && instruction.opcode != OoOpcode::Store &&
-         instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
-         instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal &&
-         instruction.rd != 0);
-    return !writes_rd || !free_physical_.empty();
+    const bool writes_fp = instruction.fp_destination;
+    const bool writes_rd = !writes_fp && instruction.rd != 0 &&
+        instruction.opcode != OoOpcode::Halt && instruction.opcode != OoOpcode::Store &&
+        instruction.opcode != OoOpcode::FpStore && instruction.opcode != OoOpcode::Fence &&
+        instruction.opcode != OoOpcode::Ecall && instruction.opcode != OoOpcode::Mret &&
+        instruction.opcode != OoOpcode::Illegal;
+    return (!writes_rd || !free_physical_.empty()) &&
+        (!writes_fp || !free_fp_physical_.empty());
 }
 
 void OoOCore::dispatch() {
@@ -476,7 +474,10 @@ void OoOCore::dispatch() {
         station.immediate = instruction.immediate;
         station.link_value = instruction.link_value;
         station.branch_target_bytes = instruction.branch_target_bytes;
-        reorder.store = instruction.opcode == OoOpcode::Store;
+        station.source1_fp = instruction.fp_source1;
+        station.source2_fp = instruction.fp_source2;
+        station.destination_fp = instruction.fp_destination;
+        reorder.store = instruction.opcode == OoOpcode::Store || instruction.opcode == OoOpcode::FpStore;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.atomic = instruction.opcode == OoOpcode::Atomic;
         reorder.opcode = instruction.opcode;
@@ -492,7 +493,10 @@ void OoOCore::dispatch() {
             instruction.opcode == OoOpcode::BranchLessThan || instruction.opcode == OoOpcode::BranchGreaterEqual ||
             instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
             instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned;
-        if (reorder.branch) reorder.rename_checkpoint = rename_map_;
+        if (reorder.branch) {
+            reorder.rename_checkpoint = rename_map_;
+            reorder.fp_rename_checkpoint = fp_rename_map_;
+        }
 
         if (instruction.opcode != OoOpcode::Halt) {
             if (instruction.rs1 >= architectural_registers ||
@@ -505,7 +509,11 @@ void OoOCore::dispatch() {
                 instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
                 instruction.opcode == OoOpcode::CsrReadSetImmediate ||
                 instruction.opcode == OoOpcode::CsrReadClearImmediate;
-            if (csr_operation && instruction.csr_immediate) {
+            if (instruction.fp_source1) {
+                station.source1 = fp_rename_map_[instruction.rs1];
+                station.source1_ready = fp_physical_[station.source1].ready;
+                station.value1 = fp_physical_[station.source1].value;
+            } else if (csr_operation && instruction.csr_immediate) {
                 station.value1 = instruction.rs1; // zimm is encoded in the rs1 field.
             } else if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
@@ -516,7 +524,11 @@ void OoOCore::dispatch() {
                 station.source1_ready = physical_[station.source1].ready;
                 station.value1 = physical_[station.source1].value;
             }
-            if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::AndImmediate &&
+            if (instruction.fp_source2) {
+                station.source2 = fp_rename_map_[instruction.rs2];
+                station.source2_ready = fp_physical_[station.source2].ready;
+                station.value2 = fp_physical_[station.source2].value;
+            } else if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::AndImmediate &&
                 instruction.opcode != OoOpcode::OrImmediate && instruction.opcode != OoOpcode::XorImmediate &&
                 instruction.opcode != OoOpcode::ShiftLeftImmediate &&
                 instruction.opcode != OoOpcode::ShiftRightLogicalImmediate &&
@@ -527,7 +539,7 @@ void OoOCore::dispatch() {
                 instruction.opcode != OoOpcode::ShiftLeftImmediateWord &&
                 instruction.opcode != OoOpcode::ShiftRightLogicalImmediateWord &&
                 instruction.opcode != OoOpcode::ShiftRightArithmeticImmediateWord &&
-                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Jump &&
+                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::FpLoad && instruction.opcode != OoOpcode::Jump &&
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
                 instruction.opcode != OoOpcode::AddUpperImmediate &&
                 instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
@@ -539,16 +551,29 @@ void OoOCore::dispatch() {
                 station.value2 = physical_[station.source2].value;
             }
 
-            if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) {
+            if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+                instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) {
                 if (!memory_) throw Error(ErrorCode::InvalidConfiguration, "OoO memory instruction has no memory");
-                load_store_queue_.push_back({reorder.sequence, instruction.opcode == OoOpcode::Store,
-                    false, 0, instruction.memory_width, 0, instruction.unsigned_load});
-                if (instruction.opcode == OoOpcode::Store) ++stats_.store_queue_entries;
+                const bool store = instruction.opcode == OoOpcode::Store || instruction.opcode == OoOpcode::FpStore;
+                load_store_queue_.push_back({reorder.sequence, store,
+                    false, 0, instruction.memory_width, 0, instruction.unsigned_load || instruction.opcode == OoOpcode::FpLoad});
+                if (store) ++stats_.store_queue_entries;
             }
-            const bool writes_rd = instruction.rd != 0 && instruction.opcode != OoOpcode::Store &&
+            const bool writes_rd = !instruction.fp_destination && instruction.rd != 0 &&
+                instruction.opcode != OoOpcode::Store && instruction.opcode != OoOpcode::FpStore &&
                 instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
                 instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal;
-            if (writes_rd) {
+            if (instruction.fp_destination) {
+                reorder.fp_destination = true;
+                reorder.architectural_fp_destination = instruction.rd;
+                reorder.old_fp_physical = fp_rename_map_[instruction.rd];
+                reorder.new_fp_physical = free_fp_physical_.front();
+                free_fp_physical_.pop_front();
+                fp_rename_map_[instruction.rd] = reorder.new_fp_physical;
+                fp_physical_[reorder.new_fp_physical].ready = false;
+                fp_physical_[reorder.new_fp_physical].value = 0;
+                station.destination = reorder.new_fp_physical;
+            } else if (writes_rd) {
                 reorder.architectural_destination = instruction.rd;
                 reorder.old_physical = rename_map_[instruction.rd];
                 reorder.new_physical = free_physical_.front();
