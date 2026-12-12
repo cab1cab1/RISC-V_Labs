@@ -97,7 +97,7 @@ void Warp::retire_lanes(const ActiveMask& mask) noexcept {
 
 bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
                 StepStatistics& statistics, std::size_t bank_count, std::size_t bank_ports,
-                memory::Cache* global_cache) {
+                memory::Cache* global_cache, memory::Memory* shared_memory) {
     statistics = {};
     if (complete()) return false;
 
@@ -187,7 +187,14 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
     statistics.active_lane_operations = execute(
         instruction, memory, statistics.memory_operations,
         statistics.memory_transactions, statistics.memory_bank_conflicts, bank_count, bank_ports,
-        global_cache, statistics.memory_access_latency);
+        global_cache, statistics.memory_access_latency, shared_memory);
+    if (instruction.opcode == Opcode::Load32 || instruction.opcode == Opcode::Store32 ||
+        instruction.opcode == Opcode::LoadVector128 || instruction.opcode == Opcode::StoreVector128)
+        statistics.global_memory_transactions = statistics.memory_transactions;
+    else if (instruction.opcode == Opcode::LoadShared32 || instruction.opcode == Opcode::StoreShared32 ||
+             instruction.opcode == Opcode::LoadSharedVector128 ||
+             instruction.opcode == Opcode::StoreSharedVector128)
+        statistics.shared_memory_transactions = statistics.memory_transactions;
     ++program_counter_;
     if (instruction.opcode == Opcode::Halt) {
         retire_lanes(executing_mask);
@@ -217,13 +224,14 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
                   u64& memory_bank_conflicts, std::size_t bank_count, std::size_t bank_ports) {
     cycle_t ignored_latency = 0;
     return execute(instruction, memory, memory_operations, memory_transactions,
-        memory_bank_conflicts, bank_count, bank_ports, nullptr, ignored_latency);
+        memory_bank_conflicts, bank_count, bank_ports, nullptr, ignored_latency, nullptr);
 }
 
 u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
                   u64& memory_operations, u64& memory_transactions,
                   u64& memory_bank_conflicts, std::size_t bank_count, std::size_t bank_ports,
-                  memory::Cache* global_cache, cycle_t& memory_access_latency) {
+                  memory::Cache* global_cache, cycle_t& memory_access_latency,
+                  memory::Memory* shared_memory) {
     const auto valid_register = [](u8 index) { return index < Lane::REGISTER_COUNT; };
     switch (instruction.opcode) {
     case Opcode::MoveImmediate:
@@ -273,7 +281,19 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
         if (!valid_register(instruction.rs1) || !valid_register(instruction.rs2))
             throw DecodeError("Invalid register in GPU vector store instruction");
         if (memory == nullptr)
-            throw Error(ErrorCode::IllegalOperation, "GPU vector store requires shared memory");
+            throw Error(ErrorCode::IllegalOperation, "GPU vector store requires global memory");
+        break;
+    case Opcode::LoadShared32: case Opcode::LoadSharedVector128:
+        if (!valid_register(instruction.rd) || !valid_register(instruction.rs1))
+            throw DecodeError("Invalid register in GPU shared-memory load instruction");
+        if (shared_memory == nullptr)
+            throw Error(ErrorCode::IllegalOperation, "GPU shared-memory load requires a compute-unit scratchpad");
+        break;
+    case Opcode::StoreShared32: case Opcode::StoreSharedVector128:
+        if (!valid_register(instruction.rs1) || !valid_register(instruction.rs2))
+            throw DecodeError("Invalid register in GPU shared-memory store instruction");
+        if (shared_memory == nullptr)
+            throw Error(ErrorCode::IllegalOperation, "GPU shared-memory store requires a compute-unit scratchpad");
         break;
     case Opcode::BranchIfZero: case Opcode::BranchIfNonZero: case Opcode::Jump:
         throw DecodeError("GPU control flow must execute through the warp scheduler");
@@ -287,9 +307,17 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
         throw Error(ErrorCode::InvalidConfiguration, "GPU shared-memory bank count and port count must be non-zero");
     std::vector<std::set<u64>> bank_words(bank_count);
     const bool vector_memory = instruction.opcode == Opcode::LoadVector128 ||
-        instruction.opcode == Opcode::StoreVector128;
-    if (instruction.opcode == Opcode::Load32 || instruction.opcode == Opcode::Store32 ||
-        vector_memory) {
+        instruction.opcode == Opcode::StoreVector128 ||
+        instruction.opcode == Opcode::LoadSharedVector128 ||
+        instruction.opcode == Opcode::StoreSharedVector128;
+    const bool shared_memory_access = instruction.opcode == Opcode::LoadShared32 ||
+        instruction.opcode == Opcode::StoreShared32 ||
+        instruction.opcode == Opcode::LoadSharedVector128 ||
+        instruction.opcode == Opcode::StoreSharedVector128;
+    const bool memory_access = instruction.opcode == Opcode::Load32 ||
+        instruction.opcode == Opcode::Store32 || instruction.opcode == Opcode::LoadShared32 ||
+        instruction.opcode == Opcode::StoreShared32 || vector_memory;
+    if (memory_access) {
         for (std::size_t index = 0; index < SIZE; ++index) {
             if (!active_mask_.test(index)) continue;
             const address_t base = lanes_[index].read_address_register(instruction.rs1) +
@@ -299,7 +327,8 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             for (std::size_t element = 0; element < words; ++element) {
                 const address_t address = base + static_cast<address_t>(element * sizeof(u32));
                 // Validate the complete warp request before mutating memory or registers.
-                if (global_cache != nullptr) global_cache->validate(address, sizeof(u32));
+                if (shared_memory_access) (void)shared_memory->read32(address);
+                else if (global_cache != nullptr) global_cache->validate(address, sizeof(u32));
                 else (void)memory->read32(address);
                 sectors.insert(address / 128U);
                 bank_words[static_cast<std::size_t>((address / 4U) % bank_count)].insert(address / 4U);
@@ -334,7 +363,11 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
         case Opcode::Store32:
             rhs = current.read_register(instruction.rs2);
             break;
-        case Opcode::StoreVector128:
+        case Opcode::StoreVector128: case Opcode::StoreSharedVector128:
+        case Opcode::LoadShared32: case Opcode::LoadSharedVector128:
+            break;
+        case Opcode::StoreShared32:
+            rhs = current.read_register(instruction.rs2);
             break;
         default: break;
         }
@@ -424,25 +457,40 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             writes_result = false;
             ++memory_operations;
             break;
-        case Opcode::LoadVector128: {
+        case Opcode::LoadShared32:
+            result = shared_memory->read32(addresses[index]);
+            ++memory_operations;
+            break;
+        case Opcode::StoreShared32:
+            shared_memory->write32(addresses[index], rhs);
+            writes_result = false;
+            ++memory_operations;
+            break;
+        case Opcode::LoadVector128: case Opcode::LoadSharedVector128: {
+            memory::Memory* target_memory = instruction.opcode == Opcode::LoadSharedVector128
+                ? shared_memory : memory;
             Vector128 loaded{};
             for (std::size_t element = 0; element < Vector128::LANE_COUNT; ++element) {
                 const address_t address = addresses[index] + static_cast<address_t>(element * sizeof(u32));
-                if (global_cache != nullptr) {
+                if (instruction.opcode == Opcode::LoadSharedVector128)
+                    loaded[element] = target_memory->read32(address);
+                else if (global_cache != nullptr) {
                     const auto access = global_cache->read32(address);
                     loaded[element] = access.value;
                     memory_access_latency = std::max(memory_access_latency, access.latency);
-                } else loaded[element] = memory->read32(address);
+                } else loaded[element] = target_memory->read32(address);
                 ++memory_operations;
             }
             current.write_vector_register(instruction.rd, loaded);
             writes_result = false;
             break;
         }
-        case Opcode::StoreVector128:
+        case Opcode::StoreVector128: case Opcode::StoreSharedVector128:
             for (std::size_t element = 0; element < Vector128::LANE_COUNT; ++element) {
                 const address_t address = addresses[index] + static_cast<address_t>(element * sizeof(u32));
-                if (global_cache != nullptr)
+                if (instruction.opcode == Opcode::StoreSharedVector128)
+                    shared_memory->write32(address, vector_rhs[element]);
+                else if (global_cache != nullptr)
                     memory_access_latency = std::max(memory_access_latency,
                         global_cache->write32(address, vector_rhs[element]));
                 else memory->write32(address, vector_rhs[element]);
