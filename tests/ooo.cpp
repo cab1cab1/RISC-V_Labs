@@ -321,6 +321,53 @@ int main() {
     CHECK(direct_alignment_fault.csrs().read(CSRFile::MCAUSE) == 0);
     CHECK(direct_alignment_fault.csrs().read(CSRFile::MTVAL) == 2);
 
+    // Mixed 16/32-bit RV64C decoding tracks byte PCs, instruction lengths,
+    // compressed arithmetic, branch destinations, and PC+2 JALR links.
+    const std::vector<rvlabs::u8> compressed_arithmetic_image{
+        0x85, 0x00, // C.ADDI x1,1
+        0x85, 0x00, // C.ADDI x1,1
+        0x02, 0x90  // C.EBREAK
+    };
+    OoOCore compressed_arithmetic(OoOCore::decode_rv64c(compressed_arithmetic_image));
+    compressed_arithmetic.run(100);
+    CHECK(compressed_arithmetic.halted());
+    CHECK(compressed_arithmetic.read_register(1) == 2);
+
+    const std::vector<rvlabs::u8> mixed_width_image{
+        0x01, 0x00,                         // C.NOP at PC 0
+        0x93, 0x01, 0x70, 0x00,             // ADDI x3,x0,7 at PC 2
+        0x02, 0x90                          // C.EBREAK at PC 6
+    };
+    OoOCore mixed_width(OoOCore::decode_rv64c(mixed_width_image));
+    mixed_width.run(100);
+    CHECK(mixed_width.read_register(3) == 7);
+    CHECK(mixed_width.pc() == 6);
+
+    const std::vector<rvlabs::u8> compressed_branch_image{
+        0x11, 0xC0, // C.BEQZ x8,+4: branch from PC 0 to PC 4
+        0xA5, 0x44, // wrong path: C.LI x9,9
+        0x29, 0x45, // target: C.LI x10,10
+        0x02, 0x90  // C.EBREAK
+    };
+    OoOCore compressed_branch(OoOCore::decode_rv64c(compressed_branch_image));
+    compressed_branch.run(100);
+    CHECK(compressed_branch.read_register(9) == 0);
+    CHECK(compressed_branch.read_register(10) == 10);
+    CHECK(compressed_branch.statistics().branch_mispredictions == 1);
+
+    const std::vector<rvlabs::u8> compressed_jalr_image{
+        0x93, 0x02, 0x80, 0x00, // ADDI x5,x0,8 at PC 0
+        0x82, 0x92,             // C.JALR x5 at PC 4; link is PC+2=6
+        0x25, 0x44,             // wrong path: C.LI x8,9
+        0xA5, 0x44,             // target PC 8: C.LI x9,9
+        0x02, 0x90              // C.EBREAK
+    };
+    OoOCore compressed_jalr(OoOCore::decode_rv64c(compressed_jalr_image));
+    compressed_jalr.run(100);
+    CHECK(compressed_jalr.read_register(1) == 6);
+    CHECK(compressed_jalr.read_register(8) == 0);
+    CHECK(compressed_jalr.read_register(9) == 9);
+
     // Unsupported encodings become precise illegal-instruction traps.
     OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
     illegal_core.csrs().write(CSRFile::MTVEC, 0x1000);
