@@ -6,6 +6,8 @@ All notable project changes are documented here.
 
 ### Added
 
+- Added precise machine-level asynchronous interrupt delivery to the five-stage CPU pipeline. Pending interrupts stop new fetch, allow older instructions and outstanding memory operations to complete, then enter the handler with the correct resume PC; MRET resumes execution.
+- Added a dedicated pipeline interrupt regression test covering in-flight draining, handler entry, and MRET recovery.
 - Expanded the experimental SIMT GPU with per-lane 128-bit vector registers,
   four-element vector ALU operations, and scalar/vector global-memory access.
 - Added isolated per-compute-unit shared-memory scratchpads and scalar/vector
@@ -19,6 +21,9 @@ All notable project changes are documented here.
 
 ### Validation
 
+- Linux, macOS, and Windows CI builds, all 15 CTest tests, installed-package
+  consumer tests, and package generation passed for the asynchronous pipeline
+  interrupt implementation (run 49024990494).
 - Linux, macOS, and Windows CI builds, CTest suites, and package generation
   passed for the development branch GPU implementation.
 

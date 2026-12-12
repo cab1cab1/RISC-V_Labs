@@ -69,8 +69,10 @@ and external interrupt pending/enabled bits with priority selection. The
 functional interpreter samples enabled machine interrupts at instruction
 boundaries, records the interrupted PC in `mepc`, enters the configured direct
 or vectored trap target, and resumes through MRET. The five-stage in-order
-pipeline still does not deliver asynchronous interrupts; precise pipeline
-interrupt entry and draining remain outstanding. Supervisor mode, virtual memory,
+pipeline now delivers asynchronous machine interrupts precisely: it stops
+fetching, drains older instructions (including variable-latency memory
+operations), records the next architectural PC in `mepc`, and redirects to the
+configured handler. MRET resumes execution at the saved PC. Supervisor mode, virtual memory,
 and PMP are not implemented. The interpreter and five-stage pipeline include
 RV64A LR/SC and AMO.W/AMO.D through serialized coherent-memory operations, a
 partial RV64F/D subset with accrued FCSR flags, and an implemented RV64C integer
