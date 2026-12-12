@@ -138,17 +138,23 @@ execution faults update `mepc`, `mcause`, `mtval`, `mstatus`, and privilege via
 the shared `CSRFile` trap-entry logic, then redirect to `mtvec`. MRET restores
 the saved privilege and interrupt-enable state and redirects to `mepc`.
 Faulting instructions and younger speculative work are discarded while older
-retired effects remain committed. The OoO frontend is fixed-width: trap vectors
-and `mepc` targets address 4-byte slots in the supplied instruction vector. A
-vector outside the supplied program halts the model while retaining trap state.
+retired effects remain committed. The OoO frontend supports both fixed-width `decode_rv64` input and a
+little-endian `decode_rv64c` byte image containing mixed 16-bit RV64C and
+32-bit base instructions. It tracks each decoded instruction's byte address
+and length, computes PC-relative targets and link values from the actual
+instruction address (including PC+2 links), and resolves branch, JALR, MRET,
+trap-vector, and interrupt-vector targets against decoded instruction
+boundaries. IALIGN is 16 bits for compressed-enabled images and 32 bits for
+ordinary RV64 images. A vector outside the supplied program halts the model
+while retaining trap state.
 FENCE.I is recognized as a serializing no-op because the model has no
 instruction-cache state. Machine external/software/timer interrupts are
 arbitrated from `mip` and `mie` and delivered at precise retirement boundaries;
 external has priority over software, then timer. Younger speculative work is
 squashed and `mepc` records the next unretired architectural PC. EBREAK remains
-a simulator stop instruction. Floating-point register renaming/execution,
-compressed-instruction fetch, and independent functional-unit contention
-remain unimplemented. It is an
+a simulator stop instruction. Floating-point register renaming/execution and independent functional-unit
+contention remain unimplemented. The compressed path is a static byte-image
+decoder rather than a cache-backed instruction-fetch subsystem. It is an
 experimental scheduler, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
