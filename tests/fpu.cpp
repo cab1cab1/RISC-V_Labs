@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/cpu/csr.hpp"
 
 #include <bit>
 #include <cmath>
@@ -49,6 +50,33 @@ int main() {
         FpFormat::Binary32) == one_point_five);
     CHECK(FPU::execute(FpOperation::Divide, 0, 0, FpFormat::Binary64) ==
         FPU::canonical_nan(FpFormat::Binary64));
+
+    const auto divide_by_zero = FPU::execute_with_flags(FpOperation::Divide,
+        std::bit_cast<u64>(1.0), std::bit_cast<u64>(0.0), FpFormat::Binary64);
+    CHECK((divide_by_zero.flags & 0x08U) != 0); // DZ
+    const auto invalid_divide = FPU::execute_with_flags(FpOperation::Divide,
+        0, 0, FpFormat::Binary64);
+    CHECK((invalid_divide.flags & 0x10U) != 0); // NV
+    const u64 one = FPU::box_single(0x3F800000U);
+    const u64 half_ulp = FPU::box_single(0x33800000U);
+    const auto inexact_sum = FPU::execute_with_flags(FpOperation::Add,
+        one, half_ulp, FpFormat::Binary32);
+    CHECK((inexact_sum.flags & 0x01U) != 0); // NX
+
+    CSRFile csrs;
+    csrs.write(CSRFile::FCSR, 0xA5U);
+    CHECK(csrs.read(CSRFile::FFLAGS) == 5U);
+    CHECK(csrs.read(CSRFile::FRM) == 5U);
+    CHECK(csrs.read(CSRFile::FCSR) == 0xA5U);
+    csrs.write(CSRFile::FFLAGS, 0x12U);
+    CHECK(csrs.read(CSRFile::FCSR) == 0xB2U);
+    const u64 misa = csrs.read(CSRFile::MISA);
+    CHECK((misa & (1ULL << 5U)) != 0); // F
+    CHECK((misa & (1ULL << 3U)) != 0); // D
+    csrs.set_privilege(PrivilegeLevel::User);
+    CHECK(csrs.read(CSRFile::FCSR) == 0xB2U);
+    csrs.write(CSRFile::FFLAGS, 3U);
+    CHECK(csrs.read(CSRFile::FFLAGS) == 3U);
 
     const u64 signed_result = FPU::execute(FpOperation::SignInjectNegate,
         one_point_five, two_point_two_five, FpFormat::Binary32);
