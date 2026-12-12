@@ -154,6 +154,8 @@ private:
         bool fault = false;
         OoOTrapCause fault_cause = OoOTrapCause::InstructionAccessFault;
         u64 fault_value = 0;
+        u64 fault_pc = 0;
+        bool has_fault_pc = false;
         address_t memory_address = 0;
         u64 store_value = 0;
         u8 memory_width = 0;
