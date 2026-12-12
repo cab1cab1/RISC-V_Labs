@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rvlabs/common/types.hpp"
+#include "rvlabs/common/errors.hpp"
 #include "rvlabs/memory/memory.hpp"
 
 #include <array>
@@ -59,11 +60,13 @@ public:
         validate_registers(vd, vs1, vs2);
         const auto lhs = registers_[vs1];
         const auto rhs = registers_[vs2];
-        auto& destination = registers_[vd];
+        const u32 mask_bits = registers_[0][0];
+        auto destination = registers_[vd];
+        const u32 mask_bits = registers_[0][0];
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (std::size_t i = 0; i < vl_; ++i) {
-            const bool active = unmasked || ((registers_[0][0] >> i) & 1U) != 0;
+            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
             if (!active) {
                 if (mask_agnostic) destination[i] = 0xFFFF'FFFFU;
                 continue;
@@ -89,7 +92,7 @@ public:
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (std::size_t i = 0; i < vl_; ++i) {
-            const bool active = unmasked || ((registers_[0][0] >> i) & 1U) != 0;
+            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
             if (!active) {
                 if (mask_agnostic) destination[i] = 0xFFFF'FFFFU;
                 continue;
@@ -99,16 +102,21 @@ public:
         if (tail_agnostic)
             for (std::size_t i = static_cast<std::size_t>(vl_); i < ELEMENT_COUNT; ++i)
                 destination[i] = 0xFFFF'FFFFU;
+        registers_[vd] = destination;
     }
 
     void store32(u8 vs3, address_t base, memory::Memory& memory, bool unmasked) {
         require_supported();
         if (vs3 >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
         const auto source = registers_[vs3];
+        const u32 mask_bits = registers_[0][0];
         for (std::size_t i = 0; i < vl_; ++i) {
-            const bool active = unmasked || ((registers_[0][0] >> i) & 1U) != 0;
-            if (active)
-                memory.write32(base + static_cast<address_t>(i * sizeof(u32)), source[i]);
+            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            if (active) (void)memory.read32(base + static_cast<address_t>(i * sizeof(u32)));
+        }
+        for (std::size_t i = 0; i < vl_; ++i) {
+            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            if (active) memory.write32(base + static_cast<address_t>(i * sizeof(u32)), source[i]);
         }
     }
 
@@ -119,7 +127,7 @@ private:
     bool vill_ = false;
 
     void require_supported() const {
-        if (vill_) throw std::logic_error("RVV instruction with unsupported vtype");
+        if (vill_) throw Error(ErrorCode::IllegalOperation, "RVV instruction with unsupported vtype");
     }
     static void validate_registers(u8 vd, u8 vs1, u8 vs2) {
         if (vd >= REGISTER_COUNT || vs1 >= REGISTER_COUNT || vs2 >= REGISTER_COUNT)

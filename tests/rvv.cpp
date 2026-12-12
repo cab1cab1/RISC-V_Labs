@@ -30,15 +30,7 @@ using rvlabs::u32;
 int main() {
     using namespace rvlabs;
     memory::Memory memory(256);
-    memory.write32(0, vsetvli(3, 1, 0x10)); // VLEN=128, SEW=32, LMUL=1
-    memory.write32(4, vector_rr(0x00, 1, 2, 1, 3)); // VADD.VV v3,v1,v2
-    memory.write32(8, vle32(4, 4)); // VLE32.V v4,(x4)
-    memory.write32(12, vse32(4, 5)); // VSE32.V v4,(x5)
-    memory.write32(16, 0x00100073U);
-
     cpu::CPU processor(memory);
-    processor.registers(); // architectural integer register file is read-only through this API
-    processor.write_fp_register(0, 0); // no interaction with the FPU register bank
     processor.vector_unit().write(1, {1U, 2U, 3U, 4U});
     processor.vector_unit().write(2, {10U, 20U, 30U, 40U});
     // Set AVL and vector memory base registers through a short scalar prefix.

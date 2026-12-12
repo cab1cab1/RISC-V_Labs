@@ -745,10 +745,12 @@ void CPU::step() {
             break;
         }
         case Opcode::Vle32:
+            fault_address = a;
             if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector load");
             vector_unit_.load32(ins.rd, a, memory_, ((ins.raw >> 25U) & 1U) != 0);
             break;
         case Opcode::Vse32:
+            fault_address = a;
             if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector store");
             vector_unit_.store32(ins.rs2, a, memory_, ((ins.raw >> 25U) & 1U) != 0);
             break;

@@ -76,7 +76,9 @@ configured handler. MRET resumes execution at the saved PC. Supervisor mode, vir
 and PMP are not implemented. The interpreter and five-stage pipeline include
 RV64A LR/SC and AMO.W/AMO.D through serialized coherent-memory operations, a
 partial RV64F/D subset with accrued FCSR flags, and an implemented RV64C integer
-subset with variable-length fetch. These extensions are not complete ISA
+subset with variable-length fetch. The functional interpreter also contains a
+bounded RVV e32 subset with VLEN=128, LMUL=1, VSETVLI, selected VV integer
+operations, and unit-stride vector loads/stores; this is not full RVV support. These extensions are not complete ISA
 implementations; remaining limitations are detailed below.
 
 ### Compressed instructions
