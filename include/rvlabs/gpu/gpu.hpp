@@ -23,6 +23,7 @@ public:
         u64 divergent_branches = 0;
         u64 memory_stall_cycles = 0;
         u64 bank_conflict_stall_cycles = 0;
+        u64 memory_latency_stall_cycles = 0;
     };
 
     explicit GPU(std::size_t warp_count = 1);
@@ -30,6 +31,7 @@ public:
     void tick();
     void set_trace_recorder(simulation::TraceRecorder* recorder) noexcept { trace_ = recorder; }
     void set_bank_conflict_penalty(cycle_t cycles) noexcept { bank_conflict_penalty_ = cycles; }
+    void set_memory_access_latency(cycle_t cycles) noexcept { memory_access_latency_ = cycles; }
     void set_shared_memory_banks(std::size_t banks);
     void set_shared_memory_bank_ports(std::size_t ports);
     void set_warp_issue_width(std::size_t width);
@@ -52,6 +54,7 @@ private:
     Statistics stats_{};
     simulation::TraceRecorder* trace_ = nullptr;
     cycle_t bank_conflict_penalty_ = 1;
+    cycle_t memory_access_latency_ = 0;
     std::size_t shared_memory_banks_ = 32;
     std::size_t shared_memory_bank_ports_ = 1;
     std::size_t warp_issue_width_ = 0;
