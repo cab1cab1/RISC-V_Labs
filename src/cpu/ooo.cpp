@@ -41,6 +41,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
             out.opcode = ins.rd == 0 ? OoOpcode::Jump : OoOpcode::JumpAndLink;
             out.immediate = target_bytes;
+            out.branch_target_bytes = true;
             out.link_value = static_cast<u64>((pc + 1U) * 4U);
             break;
         }
@@ -114,6 +115,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             default: break;
             }
             out.immediate = target_bytes;
+            out.branch_target_bytes = true;
             break;
         }
         case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
@@ -313,6 +315,7 @@ void OoOCore::dispatch() {
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
         station.link_value = instruction.link_value;
+        station.branch_target_bytes = instruction.branch_target_bytes;
         reorder.store = instruction.opcode == OoOpcode::Store;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.atomic = instruction.opcode == OoOpcode::Atomic;
@@ -832,7 +835,8 @@ void OoOCore::complete(const Executing& item) {
             }
             target_index = static_cast<std::size_t>(target_bytes / 4U);
         } else {
-            const i64 target_bytes = item.operation.immediate;
+            const i64 target_bytes = item.operation.branch_target_bytes
+                ? item.operation.immediate : item.operation.immediate * 4;
             if ((target_bytes & 3) != 0) {
                 entry->fault = true;
                 entry->fault_cause = OoOTrapCause::InstructionAddressMisaligned;
