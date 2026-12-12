@@ -368,6 +368,36 @@ int main() {
     CHECK(compressed_jalr.read_register(8) == 0);
     CHECK(compressed_jalr.read_register(9) == 9);
 
+    // Compressed LD/SD use the ordinary integer LSQ and preserve 64-bit data.
+    rvlabs::memory::Memory compressed_memory(1024);
+    compressed_memory.write64(256, 0x1122334455667788ULL);
+    const rvlabs::u32 compressed_base = encode_i_raw(256, 0, 0, 8);
+    const std::vector<rvlabs::u8> compressed_memory_image{
+        static_cast<rvlabs::u8>(compressed_base), static_cast<rvlabs::u8>(compressed_base >> 8U),
+        static_cast<rvlabs::u8>(compressed_base >> 16U), static_cast<rvlabs::u8>(compressed_base >> 24U),
+        0x04, 0x60, // C.LD x9,0(x8)
+        0x04, 0xE4, // C.SD x9,8(x8)
+        0x02, 0x90  // C.EBREAK
+    };
+    OoOCore compressed_memory_core(OoOCore::decode_rv64c(compressed_memory_image), compressed_memory);
+    compressed_memory_core.run(200);
+    CHECK(compressed_memory_core.read_register(9) == 0x1122334455667788ULL);
+    CHECK(compressed_memory.read64(264) == 0x1122334455667788ULL);
+
+    // Longer-than-32-bit instruction prefixes become illegal instructions,
+    // while the frontend still advances over their encoded length.
+    const auto long_encoding = OoOCore::decode_rv64c({
+        0x1F, 0x00, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x90
+    });
+    CHECK(long_encoding.size() == 2);
+    CHECK(long_encoding[0].instruction_length == 6);
+    CHECK(long_encoding[1].pc == 6);
+    OoOCore long_encoding_core(long_encoding);
+    long_encoding_core.csrs().write(CSRFile::MTVEC, 0x1000);
+    long_encoding_core.run(100);
+    CHECK(long_encoding_core.csrs().read(CSRFile::MCAUSE) == 2);
+    CHECK(long_encoding_core.csrs().read(CSRFile::MTVAL) == 0xBBAA001FU);
+
     // Unsupported encodings become precise illegal-instruction traps.
     OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
     illegal_core.csrs().write(CSRFile::MTVEC, 0x1000);
