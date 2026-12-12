@@ -398,6 +398,28 @@ int main() {
     CHECK(long_encoding_core.csrs().read(CSRFile::MCAUSE) == 2);
     CHECK(long_encoding_core.csrs().read(CSRFile::MTVAL) == 0xBBAA001FU);
 
+    // Illegal-instruction mtval uses the raw encoding at a compressed PC,
+    // not a fixed PC/4 array index.
+    OoOCore compressed_illegal(OoOCore::decode_rv64c({
+        0x01, 0x00, 0x00, 0x00, 0x02, 0x90 // C.NOP, reserved 0x0000, C.EBREAK
+    }));
+    compressed_illegal.csrs().write(CSRFile::MTVEC, 0x1000);
+    compressed_illegal.run(100);
+    CHECK(compressed_illegal.csrs().read(CSRFile::MEPC) == 2);
+    CHECK(compressed_illegal.csrs().read(CSRFile::MTVAL) == 0);
+
+    const rvlabs::u32 invalid_csr_raw = encode_csr_raw(0x7FF, 0, 1, 1);
+    OoOCore compressed_csr_fault(OoOCore::decode_rv64c({
+        0x01, 0x00,
+        static_cast<rvlabs::u8>(invalid_csr_raw), static_cast<rvlabs::u8>(invalid_csr_raw >> 8U),
+        static_cast<rvlabs::u8>(invalid_csr_raw >> 16U), static_cast<rvlabs::u8>(invalid_csr_raw >> 24U),
+        0x02, 0x90
+    }));
+    compressed_csr_fault.csrs().write(CSRFile::MTVEC, 0x1000);
+    compressed_csr_fault.run(100);
+    CHECK(compressed_csr_fault.csrs().read(CSRFile::MEPC) == 2);
+    CHECK(compressed_csr_fault.csrs().read(CSRFile::MTVAL) == invalid_csr_raw);
+
     // Unsupported encodings become precise illegal-instruction traps.
     OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
     illegal_core.csrs().write(CSRFile::MTVEC, 0x1000);
