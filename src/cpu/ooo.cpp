@@ -818,10 +818,22 @@ u64 OoOCore::execute_load(const ReservationEntry& operation) {
     if (current == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO load missing LSQ entry");
     u64 raw = 0;
     switch (current->width) {
-    case 1: raw = memory_->read8(current->address); break;
-    case 2: raw = memory_->read16(current->address); break;
-    case 4: raw = memory_->read32(current->address); break;
-    case 8: raw = memory_->read64(current->address); break;
+    case 1:
+        raw = coherent_ ? coherent_->read8(core_id_, current->address)
+                        : memory_->read8(current->address);
+        break;
+    case 2:
+        raw = coherent_ ? coherent_->read16(core_id_, current->address)
+                        : memory_->read16(current->address);
+        break;
+    case 4:
+        raw = coherent_ ? coherent_->read32(core_id_, current->address)
+                        : memory_->read32(current->address);
+        break;
+    case 8:
+        raw = coherent_ ? coherent_->read64(core_id_, current->address)
+                        : memory_->read64(current->address);
+        break;
     default: throw Error(ErrorCode::SimulationError, "Invalid OoO load width");
     }
 
@@ -889,10 +901,22 @@ u64 OoOCore::execute_atomic(const ReorderEntry& entry) {
 void OoOCore::commit_store(const ReorderEntry& entry) {
     if (!memory_) throw Error(ErrorCode::SimulationError, "OoO store has no memory");
     switch (entry.memory_width) {
-    case 1: memory_->write8(entry.memory_address, static_cast<u8>(entry.store_value)); break;
-    case 2: memory_->write16(entry.memory_address, static_cast<u16>(entry.store_value)); break;
-    case 4: memory_->write32(entry.memory_address, static_cast<u32>(entry.store_value)); break;
-    case 8: memory_->write64(entry.memory_address, entry.store_value); break;
+    case 1:
+        if (coherent_) coherent_->write8(core_id_, entry.memory_address, static_cast<u8>(entry.store_value));
+        else memory_->write8(entry.memory_address, static_cast<u8>(entry.store_value));
+        break;
+    case 2:
+        if (coherent_) coherent_->write16(core_id_, entry.memory_address, static_cast<u16>(entry.store_value));
+        else memory_->write16(entry.memory_address, static_cast<u16>(entry.store_value));
+        break;
+    case 4:
+        if (coherent_) coherent_->write32(core_id_, entry.memory_address, static_cast<u32>(entry.store_value));
+        else memory_->write32(entry.memory_address, static_cast<u32>(entry.store_value));
+        break;
+    case 8:
+        if (coherent_) coherent_->write64(core_id_, entry.memory_address, entry.store_value);
+        else memory_->write64(entry.memory_address, entry.store_value);
+        break;
     default: throw Error(ErrorCode::SimulationError, "Invalid OoO store width");
     }
 }
