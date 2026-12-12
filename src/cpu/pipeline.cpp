@@ -249,7 +249,10 @@ bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
     case Opcode::FsgnjxS:
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
-    case Opcode::FsgnjxD: return true;
+    case Opcode::FsgnjxD: case Opcode::FmvWX: case Opcode::FmvDX:
+    case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+    case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU:
+    case Opcode::FcvtSD: case Opcode::FcvtDS: return true;
     default: return false;
     }
 }
@@ -261,7 +264,10 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
-    case Opcode::FclassS: case Opcode::FclassD:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
+    case Opcode::FcvtSD: case Opcode::FcvtDS:
         return true;
     default: return false;
     }
