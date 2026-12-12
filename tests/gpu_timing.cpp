@@ -22,6 +22,8 @@ int main() {
     shared.write32(64, 0xCAFEBABEU);
 
     gpu::GPU device(1);
+    simulation::TraceRecorder gpu_trace;
+    device.set_trace_recorder(&gpu_trace);
     device.set_memory_access_latency(3);
     for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
         device.warp(0).lane(lane).write_address_register(1, 64);
@@ -39,6 +41,9 @@ int main() {
     CHECK(device.statistics().memory_latency_stall_cycles == 3);
     CHECK(device.statistics().memory_stall_cycles == 3);
     CHECK(device.cycles() == 5);
+    const std::string gpu_chrome_trace = gpu_trace.to_chrome_trace_json();
+    CHECK(gpu_chrome_trace.find("\\\"ph\\\":\\\"X\\\"") != std::string::npos);
+    CHECK(gpu_chrome_trace.find("\\\"dur\\\":3") != std::string::npos);
 
     // Zero latency preserves the previous functional timing behavior.
     gpu::GPU no_latency(1);

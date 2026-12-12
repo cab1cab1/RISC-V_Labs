@@ -814,7 +814,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
                 if (trace_ != nullptr)
                     trace_->record({cycles_ + 1U, "gpu", "global_memory_request",
                         std::numeric_limits<u32>::max(), static_cast<u32>(warp_index),
-                        instruction_pc, 0, step_stats.global_memory_transactions});
+                        instruction_pc, 0, step_stats.global_memory_transactions, request_latency});
             }
         }
         if (issued_this_cycle) ++stats_.instructions;
