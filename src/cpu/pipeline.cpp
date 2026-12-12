@@ -18,6 +18,12 @@ namespace {
 [[nodiscard]] u64 immediate_bits(i64 value) noexcept {
     return std::bit_cast<u64>(value);
 }
+
+[[nodiscard]] bool is_rvv_opcode(Opcode op) noexcept {
+    return op == Opcode::Vsetvli || op == Opcode::VaddVV || op == Opcode::VsubVV ||
+        op == Opcode::VmulVV || op == Opcode::VandVV || op == Opcode::VorVV ||
+        op == Opcode::VxorVV || op == Opcode::Vle32 || op == Opcode::Vse32;
+}
 }
 
 PipelineCPU::PipelineCPU(memory::Memory& memory) : memory_(memory) { reset(); }
@@ -823,7 +829,7 @@ void PipelineCPU::tick() {
                 trapped_in_decode = true;
             } else {
                 const Instruction ins = decoder_.decode(if_id_.instruction.raw);
-                if (!ins.valid()) {
+                if (!ins.valid() || is_rvv_opcode(ins.opcode)) {
                     fetch_pc_ = csrs_.enter_trap(
                         TrapCause::IllegalInstruction, if_id_.pc, if_id_.instruction.raw);
                     ++stats_.traps;

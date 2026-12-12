@@ -108,11 +108,15 @@ Instruction Decoder::decode(u32 raw) const {
         out.immediate = imm_i(raw);
         if (out.funct3 == 2) out.opcode = Opcode::Flw;
         else if (out.funct3 == 3) out.opcode = Opcode::Fld;
+        else if (out.funct3 == 6 && bits(raw, 31, 26) == 0 && bits(raw, 24, 20) == 0)
+            out.opcode = Opcode::Vle32;
         break;
     case 0x27:
         out.immediate = imm_s(raw);
         if (out.funct3 == 2) out.opcode = Opcode::Fsw;
         else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
+        else if (out.funct3 == 6 && bits(raw, 31, 26) == 0)
+            out.opcode = Opcode::Vse32;
         break;
     case 0x53: {
         if (out.rs2 == 0) {
@@ -328,6 +332,24 @@ Instruction Decoder::decode(u32 raw) const {
         default: break;
         }
         break;
+    case 0x57: {
+        if (out.funct3 == 7 && bits(raw, 31, 31) == 0) {
+            out.opcode = Opcode::Vsetvli;
+            out.immediate = static_cast<i64>(bits(raw, 30, 20));
+            break;
+        }
+        if (out.funct3 != 0) break;
+        switch (bits(raw, 31, 26)) {
+        case 0x00: out.opcode = Opcode::VaddVV; break;
+        case 0x02: out.opcode = Opcode::VsubVV; break;
+        case 0x25: out.opcode = Opcode::VmulVV; break;
+        case 0x09: out.opcode = Opcode::VandVV; break;
+        case 0x0A: out.opcode = Opcode::VorVV; break;
+        case 0x0B: out.opcode = Opcode::VxorVV; break;
+        default: break;
+        }
+        break;
+    }
     case 0x2F: {
         if (out.funct3 != 2 && out.funct3 != 3) break;
         const u8 funct5 = static_cast<u8>(bits(raw, 31, 27));
@@ -421,6 +443,7 @@ CPU::CPU(memory::Memory& memory, memory::CoherentMemory& coherent, std::size_t c
 void CPU::reset() {
     registers_.reset();
     fp_registers_.fill(0);
+    vector_unit_.reset();
     csrs_.reset();
     pc_ = 0;
     halted_ = false;
@@ -698,6 +721,37 @@ void CPU::step() {
             write_rd = true;
             break;
         }
+        case Opcode::Vsetvli: {
+            const u64 avl = ins.rs1 == 0
+                ? (ins.rd == 0 ? vector_unit_.vl() : std::numeric_limits<u64>::max())
+                : a;
+            result = vector_unit_.configure(avl, static_cast<u16>(ins.immediate));
+            write_rd = true;
+            break;
+        }
+        case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+        case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV: {
+            RVVUnit::Operation operation = RVVUnit::Operation::Add;
+            switch (ins.opcode) {
+            case Opcode::VsubVV: operation = RVVUnit::Operation::Subtract; break;
+            case Opcode::VmulVV: operation = RVVUnit::Operation::Multiply; break;
+            case Opcode::VandVV: operation = RVVUnit::Operation::BitAnd; break;
+            case Opcode::VorVV: operation = RVVUnit::Operation::BitOr; break;
+            case Opcode::VxorVV: operation = RVVUnit::Operation::BitXor; break;
+            default: break;
+            }
+            vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::Vle32:
+            if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector load");
+            vector_unit_.load32(ins.rd, a, memory_, ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        case Opcode::Vse32:
+            if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector store");
+            vector_unit_.store32(ins.rs2, a, memory_, ((ins.raw >> 25U) & 1U) != 0);
+            break;
         case Opcode::Fence: break;
         case Opcode::Ebreak: halted_ = true; break;
         case Opcode::Invalid: throw DecodeError("Invalid instruction");

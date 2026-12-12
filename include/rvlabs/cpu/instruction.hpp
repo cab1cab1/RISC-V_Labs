@@ -63,6 +63,7 @@ enum class Opcode : u8 {
     FcvtWS, FcvtWUS, FcvtLS, FcvtLUS, FcvtWD, FcvtWUD, FcvtLD, FcvtLUD,
     FcvtSW, FcvtSWU, FcvtSL, FcvtSLU, FcvtDW, FcvtDWU, FcvtDL, FcvtDLU,
     FcvtSD, FcvtDS,
+    Vsetvli, VaddVV, VsubVV, VmulVV, VandVV, VorVV, VxorVV, Vle32, Vse32,
 
     Addiw,
     Slliw,
