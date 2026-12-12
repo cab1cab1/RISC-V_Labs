@@ -777,10 +777,12 @@ int main() {
     CHECK(bank_gpu.statistics().memory_bank_conflicts == 31);
     CHECK(bank_gpu.statistics().memory_transactions == 32);
     CHECK(bank_gpu.statistics().memory_stall_cycles == 31);
-    CHECK(gpu_trace.size() == 3);
+    CHECK(gpu_trace.size() == 5);
     CHECK(gpu_trace.events()[0].event == "warp_issue");
     CHECK(gpu_trace.events()[1].event == "bank_conflict");
     CHECK(gpu_trace.events()[1].value == 31);
+    CHECK(gpu_trace.events()[2].event == "global_memory_request");
+    CHECK(gpu_trace.events()[3].event == "global_memory_complete");
     CHECK(bank_gpu.cycles() == 33);
     CHECK(bank_gpu.statistics().bank_conflict_stall_cycles == 31);
 
