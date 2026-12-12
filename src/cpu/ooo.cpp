@@ -995,7 +995,6 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
 }
 
 void OoOCore::complete(const Executing& item) {
-void OoOCore::complete(const Executing& item) {
     u64 result = 0;
     if (item.operation.opcode == OoOpcode::FpArithmetic) {
         result = FPU::execute(static_cast<FpOperation>(item.operation.immediate),
