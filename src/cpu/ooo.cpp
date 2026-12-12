@@ -44,12 +44,13 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         out.immediate = ins.immediate;
         switch (ins.opcode) {
         case Opcode::Jal: {
-            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
-            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
-                static_cast<u64>(target_bytes / 4) >= program.size())
-                throw Error(ErrorCode::InvalidInstruction, "OoO JAL target is outside the encoded program");
+            // Preserve the architectural byte address. Target alignment and
+            // fetchability are runtime exceptions, not decode-time failures.
+            const u64 target_bytes = static_cast<u64>(pc * 4U) +
+                static_cast<u64>(ins.immediate);
             out.opcode = ins.rd == 0 ? OoOpcode::Jump : OoOpcode::JumpAndLink;
-            out.immediate = target_bytes / 4;
+            out.immediate = std::bit_cast<i64>(target_bytes);
+            out.target_is_byte_address = true;
             out.link_value = static_cast<u64>((pc + 1U) * 4U);
             break;
         }
@@ -112,10 +113,8 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Sraiw: out.opcode = OoOpcode::ShiftRightArithmeticImmediateWord; break;
         case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
         case Opcode::Bltu: case Opcode::Bgeu: {
-            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
-            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
-                static_cast<u64>(target_bytes / 4) >= program.size())
-                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the encoded program");
+            const u64 target_bytes = static_cast<u64>(pc * 4U) +
+                static_cast<u64>(ins.immediate);
             switch (ins.opcode) {
             case Opcode::Beq: out.opcode = OoOpcode::BranchEqual; break;
             case Opcode::Bne: out.opcode = OoOpcode::BranchNotEqual; break;
@@ -125,7 +124,8 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             case Opcode::Bgeu: out.opcode = OoOpcode::BranchGreaterEqualUnsigned; break;
             default: break;
             }
-            out.immediate = target_bytes / 4;
+            out.immediate = std::bit_cast<i64>(target_bytes);
+            out.target_is_byte_address = true;
             break;
         }
         case Opcode::Flw: out.opcode = OoOpcode::Load; out.memory_width = 4; out.unsigned_load = true; out.fp_destination = true; break;
@@ -1108,14 +1108,11 @@ void OoOCore::complete(const Executing& item) {
             }
             target_index = instruction_index(target_bytes);
         } else if (item.operation.target_is_byte_address) {
-            if (item.operation.immediate < 0) {
-                entry->fault = true;
-                entry->fault_cause = OoOTrapCause::InstructionAccessFault;
-                entry->fault_value = 0;
-                return;
-            }
-            target_bytes = static_cast<u64>(item.operation.immediate);
-            if ((target_bytes & 1U) != 0) {
+            // The signed immediate stores the bit pattern of the XLEN target
+            // address, including wraparound for negative PC-relative offsets.
+            target_bytes = std::bit_cast<u64>(item.operation.immediate);
+            const u64 alignment_mask = ialign_16_ ? 1U : 3U;
+            if ((target_bytes & alignment_mask) != 0) {
                 entry->fault = true;
                 entry->fault_cause = OoOTrapCause::InstructionAddressMisaligned;
                 entry->fault_value = target_bytes;

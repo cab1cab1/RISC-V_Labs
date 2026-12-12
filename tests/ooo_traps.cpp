@@ -114,6 +114,50 @@ int main() {
     CHECK(priority.csrs().read(CSRFile::MEPC) == 16);
     CHECK(priority.read_register(6) == 0);
 
+    // Decoded control-flow targets are checked architecturally at execution,
+    // not rejected by the static decoder. An out-of-stream JAL becomes an
+    // instruction access fault and must not commit its link register.
+    const auto encode_j_raw = [](int offset, int rd) {
+        const u32 value = static_cast<u32>(offset);
+        return ((value >> 20U) & 1U) << 31U |
+            ((value >> 1U) & 0x3FFU) << 21U |
+            ((value >> 11U) & 1U) << 20U |
+            ((value >> 12U) & 0xFFU) << 12U |
+            (static_cast<u32>(rd) << 7U) | 0x6FU;
+    };
+    OoOCore out_of_range_jump(OoOCore::decode_rv64({
+        encode_j_raw(64, 1), 0x00100073U
+    }));
+    out_of_range_jump.csrs().write(CSRFile::MTVEC, 0x1000);
+    out_of_range_jump.run(100);
+    CHECK(out_of_range_jump.last_trap().valid);
+    CHECK(out_of_range_jump.last_trap().cause == OoOTrapCause::InstructionAccessFault);
+    CHECK(out_of_range_jump.last_trap().pc == 0);
+    CHECK(out_of_range_jump.last_trap().value == 64);
+    CHECK(out_of_range_jump.read_register(1) == 0);
+
+    // A B-type target at PC+2 is legal to decode but violates IALIGN=32.
+    // It must raise an instruction-address-misaligned trap at the branch PC.
+    const auto encode_b_raw = [](int offset, int rs2, int rs1, int funct3) {
+        const u32 value = static_cast<u32>(offset);
+        return ((value >> 12U) & 1U) << 31U |
+            ((value >> 5U) & 0x3FU) << 25U |
+            (static_cast<u32>(rs2) << 20U) |
+            (static_cast<u32>(rs1) << 15U) |
+            (static_cast<u32>(funct3) << 12U) |
+            ((value >> 1U) & 0xFU) << 8U |
+            ((value >> 11U) & 1U) << 7U | 0x63U;
+    };
+    OoOCore misaligned_branch(OoOCore::decode_rv64({
+        encode_b_raw(2, 0, 0, 0), 0x00100073U
+    }));
+    misaligned_branch.csrs().write(CSRFile::MTVEC, 0x1000);
+    misaligned_branch.run(100);
+    CHECK(misaligned_branch.last_trap().valid);
+    CHECK(misaligned_branch.last_trap().cause == OoOTrapCause::InstructionAddressMisaligned);
+    CHECK(misaligned_branch.last_trap().pc == 0);
+    CHECK(misaligned_branch.last_trap().value == 2);
+
     std::cout << "OoO precise trap recovery tests passed.\n";
     return failures == 0 ? 0 : 1;
 }
