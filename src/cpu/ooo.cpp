@@ -851,6 +851,8 @@ void OoOCore::complete(const Executing& item) {
                 entry->fault = true;
                 entry->fault_cause = OoOTrapCause::InstructionAccessFault;
                 entry->fault_value = static_cast<u64>(target_bytes);
+                entry->fault_pc = static_cast<u64>(target_bytes);
+                entry->has_fault_pc = true;
                 return;
             }
             target_index = static_cast<std::size_t>(target_bytes / 4);
