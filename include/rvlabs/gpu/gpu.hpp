@@ -7,6 +7,9 @@
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/simulation/trace.hpp"
 
+namespace rvlabs::simulation { class Scheduler; }
+
+
 #include <cstddef>
 #include <memory>
 #include <utility>
@@ -68,6 +71,11 @@ public:
     void run(const std::vector<Instruction>& program, cycle_t max_cycles = 0);
     void run(const std::vector<Instruction>& program, memory::Memory& memory,
              cycle_t max_cycles = 0);
+    // Runs the GPU as the master cycle source and advances the shared scheduler
+    // once per GPU cycle, allowing CPU pipelines and other clocked components
+    // to co-simulate against the same global timebase.
+    void run_scheduled(const std::vector<Instruction>& program, memory::Memory& memory,
+                       simulation::Scheduler& scheduler, cycle_t max_cycles = 0);
 
     [[nodiscard]] std::size_t warp_count() const noexcept { return warps_.size(); }
     [[nodiscard]] Warp& warp(std::size_t index);
@@ -107,7 +115,7 @@ private:
     void refill_compute_units();
 
     void run_impl(const std::vector<Instruction>& program, memory::Memory* memory,
-                  cycle_t max_cycles);
+                  cycle_t max_cycles, simulation::Scheduler* scheduler = nullptr);
 };
 
 } // namespace rvlabs::gpu

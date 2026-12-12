@@ -1,4 +1,5 @@
 #include "rvlabs/gpu/gpu.hpp"
+#include "rvlabs/simulation/scheduler.hpp"
 #include "rvlabs/common/errors.hpp"
 #include "rvlabs/memory/cache.hpp"
 
@@ -630,16 +631,21 @@ void GPU::refill_compute_units() {
 void GPU::tick() { ++cycles_; }
 
 void GPU::run(const std::vector<Instruction>& program, cycle_t max_cycles) {
-    run_impl(program, nullptr, max_cycles);
+    run_impl(program, nullptr, max_cycles, nullptr);
 }
 
 void GPU::run(const std::vector<Instruction>& program, memory::Memory& memory,
               cycle_t max_cycles) {
-    run_impl(program, &memory, max_cycles);
+    run_impl(program, &memory, max_cycles, nullptr);
+}
+
+void GPU::run_scheduled(const std::vector<Instruction>& program, memory::Memory& memory,
+                        simulation::Scheduler& scheduler, cycle_t max_cycles) {
+    run_impl(program, &memory, max_cycles, &scheduler);
 }
 
 void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memory,
-                   cycle_t max_cycles) {
+                   cycle_t max_cycles, simulation::Scheduler* scheduler) {
     cycles_ = 0;
     stats_ = {};
     warp_stall_cycles_.assign(warps_.size(), 0);
@@ -813,6 +819,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
         }
         if (issued_this_cycle) ++stats_.instructions;
         tick();
+        if (scheduler != nullptr) scheduler->tick();
     }
 
     if (global_cache != nullptr) {

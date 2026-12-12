@@ -1,5 +1,7 @@
 #include "rvlabs/gpu/gpu.hpp"
 #include "rvlabs/memory/memory.hpp"
+#include "rvlabs/cpu/pipeline.hpp"
+#include "rvlabs/simulation/integration.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -155,6 +157,28 @@ int main() {
     CHECK(shared_gpu.statistics().global_memory_transactions == 0);
     CHECK(shared_gpu.statistics().memory_requests_issued == 0);
     CHECK(shared_gpu.statistics().memory_operations == 128);
+
+    // GPU execution can drive a shared global scheduler while a CPU
+    // pipeline advances on the same cycle edges.
+    memory::Memory cosim_memory(128);
+    cosim_memory.write32(0, 0x00100073U); // EBREAK
+    cpu::PipelineCPU cosim_pipeline(cosim_memory);
+    simulation::Scheduler global_clock(1000);
+    simulation::schedule_pipeline(global_clock, "cpu", cosim_pipeline);
+    gpu::GPU cosim_gpu(1);
+    const std::vector<gpu::Instruction> cosim_program{
+        {gpu::Opcode::Add, 1, 0, 0, 0},
+        {gpu::Opcode::Add, 1, 0, 0, 0},
+        {gpu::Opcode::Add, 1, 0, 0, 0},
+        {gpu::Opcode::Add, 1, 0, 0, 0},
+        {gpu::Opcode::Add, 1, 0, 0, 0},
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    cosim_gpu.run_scheduled(cosim_program, cosim_memory, global_clock, 10);
+    CHECK(cosim_gpu.cycles() == 6U);
+    CHECK(global_clock.clock().cycles() == cosim_gpu.cycles());
+    CHECK(global_clock.component_tick_counts().at("cpu") == cosim_gpu.cycles());
+    CHECK(cosim_pipeline.halted());
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
