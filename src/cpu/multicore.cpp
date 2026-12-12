@@ -55,4 +55,60 @@ void MulticoreSystem::run(cycle_t max_cycles) {
     coherent_.flush();
 }
 
+
+MulticorePipelineSystem::MulticorePipelineSystem(
+    memory::Memory& memory, std::size_t core_count,
+    memory::CacheConfig l1_config, memory::CacheConfig l2_config,
+    cycle_t memory_latency)
+    : memory_(memory),
+      hierarchy_(memory, core_count, l1_config, l2_config, memory_latency) {
+    cores_.reserve(core_count);
+    for (std::size_t id = 0; id < core_count; ++id)
+        cores_.push_back(std::make_unique<PipelineCPU>(memory_, hierarchy_, id));
+}
+
+void MulticorePipelineSystem::set_entry_point(std::size_t core_id, address_t pc) {
+    core(core_id).set_entry_point(pc);
+}
+
+PipelineCPU& MulticorePipelineSystem::core(std::size_t core_id) {
+    if (core_id >= cores_.size()) throw std::out_of_range("Core index out of range");
+    return *cores_[core_id];
+}
+
+const PipelineCPU& MulticorePipelineSystem::core(std::size_t core_id) const {
+    if (core_id >= cores_.size()) throw std::out_of_range("Core index out of range");
+    return *cores_[core_id];
+}
+
+bool MulticorePipelineSystem::halted() const noexcept {
+    for (const auto& processor : cores_)
+        if (!processor->halted() || !processor->drained()) return false;
+    return true;
+}
+
+void MulticorePipelineSystem::tick() {
+    if (halted()) return;
+    ++stats_.cycles;
+    for (auto& processor : cores_) {
+        if (processor->halted() && processor->drained()) {
+            ++stats_.core_idle_slots;
+            continue;
+        }
+        const u64 retired_before = processor->statistics().retired;
+        processor->tick();
+        const u64 retired_after = processor->statistics().retired;
+        stats_.instructions += retired_after - retired_before;
+    }
+}
+
+void MulticorePipelineSystem::run(cycle_t max_cycles) {
+    while (!halted()) {
+        if (max_cycles != 0 && stats_.cycles >= max_cycles)
+            throw Error(ErrorCode::SimulationError,
+                "Multicore pipeline cycle limit exceeded");
+        tick();
+    }
+}
+
 } // namespace rvlabs::cpu
