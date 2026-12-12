@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <iostream>
 #include <vector>
+#include <utility>
 
 namespace {
 
@@ -77,7 +78,7 @@ void benchmark_ooo(std::size_t iterations) {
     std::cout << "CPU OoO:         " << milliseconds(elapsed)
               << " ms, x1=" << core.read_register(1)
               << ", cycles=" << core.statistics().cycles
-              << ", retired=" << core.statistics().retired << '\\n';
+              << ", retired=" << core.statistics().retired << '\n';
 }
 
 void benchmark_gpu(std::size_t iterations) {

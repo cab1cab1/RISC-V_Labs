@@ -61,6 +61,31 @@ int main() {
     if (invalid.vector_unit().configure(4, 0x00) != 0U) return 5;
     if (!invalid.vector_unit().vill()) return 6;
 
+
+    // Vector memory operations on an attached core must participate in the
+    // shared coherent-memory protocol, not bypass it through backing memory.
+    memory::Memory coherent_backing(256);
+    memory::CoherentMemory coherent(coherent_backing, 2);
+    cpu::CPU vector_writer(coherent_backing, coherent, 0);
+    cpu::CPU vector_reader(coherent_backing, coherent, 1);
+    vector_writer.vector_unit().write(1, {7U, 8U, 9U, 10U});
+    coherent_backing.write32(0, 0x00400093U);  // ADDI x1,x0,4
+    coherent_backing.write32(4, 0x04000113U);  // ADDI x2,x0,64
+    coherent_backing.write32(8, vsetvli(3, 1, 0x10));
+    coherent_backing.write32(12, vse32(1, 2));
+    coherent_backing.write32(16, 0x00100073U);
+    vector_writer.run(20);
+    coherent_backing.write32(32, 0x00400093U);
+    coherent_backing.write32(36, 0x04000113U);
+    coherent_backing.write32(40, vsetvli(3, 1, 0x10));
+    coherent_backing.write32(44, vle32(4, 2));
+    coherent_backing.write32(48, 0x00100073U);
+    vector_reader.set_pc(32);
+    vector_reader.run(20);
+    if (vector_reader.vector_unit().read(4) != std::array<u32, 4>{7U, 8U, 9U, 10U}) return 7;
+    if (coherent.read32(1, 64) != 7U || coherent.read32(1, 76) != 10U) return 8;
+    if (coherent.statistics(0).writes == 0 || coherent.statistics(1).reads == 0) return 9;
+
     std::cout << "RVV bounded e32 subset tests passed.\n";
     return 0;
 }
