@@ -98,6 +98,28 @@ int main() {
     if (class_pipeline.read_register(6) != (1U << 0U)) return 7;
     if (class_pipeline.read_register(8) != (1U << 9U)) return 8;
 
+    // FCVT.W.S uses RNE, writes an integer register, and accrues NX.
+    memory::Memory conversion_memory(128);
+    conversion_memory.write32(0, encode_fp(0x60, 0, 5, 0, 6)); // FCVT.W.S x6, f5
+    conversion_memory.write32(4, encode_fp(0x68, 0, 6, 0, 7)); // FCVT.S.W f7, x6
+    conversion_memory.write32(8, 0x00100073U);
+    cpu::PipelineCPU conversion_pipeline(conversion_memory);
+    conversion_pipeline.write_fp_register(5, FPU::box_single(0x3FC00000U)); // 1.5
+    conversion_pipeline.run(100);
+    if (conversion_pipeline.read_register(6) != 2U) return 9;
+    if (FPU::unbox_single(conversion_pipeline.read_fp_register(7)) != 0x40000000U) return 10;
+    if ((conversion_pipeline.csrs().read(CSRFile::FFLAGS) & 1U) == 0) return 11;
+
+    memory::Memory conversion_interpreter_memory(128);
+    conversion_interpreter_memory.write32(0, encode_fp(0x60, 0, 5, 0, 6));
+    conversion_interpreter_memory.write32(4, encode_fp(0x68, 0, 6, 0, 7));
+    conversion_interpreter_memory.write32(8, 0x00100073U);
+    cpu::CPU conversion_interpreter(conversion_interpreter_memory);
+    conversion_interpreter.write_fp_register(5, FPU::box_single(0x3FC00000U));
+    conversion_interpreter.run(20);
+    if (conversion_interpreter.registers().read(6) != 2U) return 12;
+    if (FPU::unbox_single(conversion_interpreter.read_fp_register(7)) != 0x40000000U) return 13;
+
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }

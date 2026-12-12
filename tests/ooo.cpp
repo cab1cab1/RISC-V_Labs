@@ -855,5 +855,19 @@ int main() {
     CHECK(fclass_core.read_register(6) == (1U << 0U));
     CHECK(fclass_core.read_register(8) == (1U << 9U));
 
+    // OoO conversions read FP sources, rename integer/FP destinations, and retire flags.
+    const std::vector<rvlabs::u32> conversion_program{
+        (0x60U << 25U) | (5U << 15U) | (6U << 7U) | 0x53U, // FCVT.W.S x6,f5
+        (0x68U << 25U) | (6U << 15U) | (7U << 7U) | 0x53U, // FCVT.S.W f7,x6
+        0x00100073U
+    };
+    OoOCore conversion_core(OoOCore::decode_rv64(conversion_program));
+    conversion_core.write_fp_register(5, rvlabs::cpu::FPU::box_single(0x3FC00000U));
+    conversion_core.run(200);
+    CHECK(conversion_core.halted());
+    CHECK(conversion_core.read_register(6) == 2U);
+    CHECK(rvlabs::cpu::FPU::unbox_single(conversion_core.read_fp_register(7)) == 0x40000000U);
+    CHECK((conversion_core.csrs().read(CSRFile::FFLAGS) & 1U) != 0);
+
     return failures == 0 ? 0 : 1;
 }
