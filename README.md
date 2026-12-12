@@ -14,7 +14,7 @@ hardware performance analysis.
 > subset with register renaming, a reorder buffer, load/store queue, CSR/trap,
 > floating-point, and coherent-memory paths. Multicore interpreter execution,
 > MESI-style coherent memory, and a private-L1/shared-L2 cache timing model are
-> available. The SIMT GPU supports divergence/reconvergence, coalesced memory
+> available. A separate lockstep multicore five-stage pipeline system shares per-core L1 and shared L2 caches. The SIMT GPU supports divergence/reconvergence, coalesced memory
 > transactions, bank-conflict penalties, and configurable global-memory latency.
 > These are still partial architectural models—not a complete RISC-V ISA,
 > fully integrated OoO or cycle-accurate multicore CPU, full GPU, or cycle-accurate
@@ -180,7 +180,8 @@ with the generated platform packages attached.
 - [ ] Complete RV64C support and RVV vector extensions (compressed integer decompression and variable-length fetch are implemented in both CPU engines; remaining C encodings and corner cases are outstanding)
 - [ ] Full integrated RV64 OoO execution (decoded integer subset and experimental ROB/renaming engine exist)
 - [x] OoO load/store queue foundation with in-order store retirement, exact-match store-to-load forwarding, conservative partial-overlap blocking, and FENCE ordering
-- [x] Deterministic round-robin multicore functional CPU execution over coherent shared memory; a cycle-accurate multicore pipeline and full RVWMO model remain
+- [x] Deterministic round-robin multicore interpreter execution over coherent shared memory; full RVWMO remains
+- [x] Lockstep multicore five-stage pipelines with per-core L1/shared L2 hierarchy and modeled memory stalls; simultaneous-request interconnect and full RVWMO remain
 - [x] OoO loads and retired stores routed through the attached coherent-memory interface, with integration regression coverage
 - [ ] Trace-driven visualization and comprehensive profiling/benchmark suite (JSONL trace, counters, CPU/GPU events, and dependency-free CPU/GPU microbenchmarks exist)
 
