@@ -189,6 +189,7 @@ private:
         u64 value1 = 0;
         u64 value2 = 0;
         i64 immediate = 0;
+        u8 memory_width = 0;
         u64 link_value = 0;
         bool source1_ready = true;
         bool source2_ready = true;
