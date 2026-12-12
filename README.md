@@ -14,11 +14,10 @@ hardware performance analysis.
 > subset with register renaming, a reorder buffer, load/store queue, CSR/trap,
 > floating-point, and coherent-memory paths. Multicore interpreter execution,
 > MESI-style coherent memory, and a private-L1/shared-L2 cache timing model are
-> available. A separate lockstep multicore five-stage pipeline system shares per-core L1 and shared L2 caches. The SIMT GPU supports divergence/reconvergence, coalesced memory
-> transactions, bank-conflict penalties, and configurable global-memory latency.
+> available. A separate lockstep multicore five-stage pipeline system shares per-core L1 and shared L2 caches. The experimental SIMT GPU now includes 128-bit vector operations, per-compute-unit shared scratchpads, resource-limited warp residency, an optional global cache, and a finite global-memory request queue with backpressure.
 > These are still partial architectural models—not a complete RISC-V ISA,
-> fully integrated OoO or cycle-accurate multicore CPU, full GPU, or cycle-accurate
-> system model.
+> fully integrated OoO or cycle-accurate multicore CPU, a general-purpose GPU,
+> or a cycle-accurate whole-system model.
 
 ## Version
 
