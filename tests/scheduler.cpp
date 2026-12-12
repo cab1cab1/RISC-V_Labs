@@ -1,4 +1,6 @@
 #include "rvlabs/simulation/scheduler.hpp"
+#include "rvlabs/simulation/integration.hpp"
+#include "rvlabs/memory/memory.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -48,6 +50,36 @@ int main() {
     CHECK(scheduler.component_tick_counts().at("cpu") == 0);
     scheduler.tick();
     CHECK(scheduler.component_tick_counts().at("cpu") == 1);
+
+    // Drive a real five-stage CPU from the shared scheduler clock.
+    memory::Memory pipeline_memory(64);
+    pipeline_memory.write32(0, 0x00100093U); // ADDI x1,x0,1
+    pipeline_memory.write32(4, 0x00100073U); // EBREAK
+    cpu::PipelineCPU pipeline(pipeline_memory);
+    simulation::Scheduler integrated(1000);
+    simulation::schedule_pipeline(integrated, "pipeline", pipeline, 2, 0);
+    integrated.run(30);
+    CHECK(pipeline.halted());
+    CHECK(pipeline.read_register(1) == 1U);
+    CHECK(pipeline.statistics().cycles == 15U);
+    CHECK(integrated.component_tick_counts().at("pipeline") == 15U);
+
+    // A multicore pipeline wrapper is clocked as one synchronized component.
+    memory::Memory multicore_memory(128);
+    multicore_memory.write32(0, 0x00100093U);  // core 0: ADDI x1,x0,1
+    multicore_memory.write32(4, 0x00100073U);
+    multicore_memory.write32(32, 0x00200113U); // core 1: ADDI x2,x0,2
+    multicore_memory.write32(36, 0x00100073U);
+    cpu::MulticorePipelineSystem multicore(multicore_memory, 2);
+    multicore.set_entry_point(0, 0);
+    multicore.set_entry_point(1, 32);
+    simulation::Scheduler multicore_clock(1000);
+    simulation::schedule_multicore_pipeline(multicore_clock, "multicore", multicore);
+    multicore_clock.run(20);
+    CHECK(multicore.halted());
+    CHECK(multicore.core(0).read_register(1) == 1U);
+    CHECK(multicore.core(1).read_register(2) == 2U);
+    CHECK(multicore_clock.component_tick_counts().at("multicore") == 20U);
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
