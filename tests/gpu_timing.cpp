@@ -109,6 +109,7 @@ int main() {
     // Four 32-bit elements execute as one 128-bit SIMD register operation.
     memory::Memory vector_memory(1024);
     gpu::GPU vector_gpu(1);
+    vector_gpu.set_bank_conflict_penalty(0);
     for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
         auto& thread = vector_gpu.warp(0).lane(lane);
         thread.write_address_register(1, static_cast<address_t>(lane * 16U));
