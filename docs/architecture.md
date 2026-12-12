@@ -216,7 +216,9 @@ the same environment; they are not cross-machine hardware performance claims.
   clock advances.
 - Cycle count and basic statistics container.
 - Deterministic in-memory `TraceRecorder` events with JSON Lines and Chrome Trace
-Event export, including instant events and duration-based complete events.
+Event export, including instant events and duration-based complete events. The
+repository includes an offline browser-based timeline viewer at
+`tools/trace_viewer.html`.
 - A small named-counter `Profiler` with stable, sorted snapshots.
 - Pipeline retirement, memory access, cache-wait, trap, and control-redirect events, plus GPU warp-issue and bank-conflict events, can be written to a caller-owned trace recorder.
 

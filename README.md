@@ -127,6 +127,14 @@ hardware performance. Workloads cover the interpreter, five-stage pipeline,
 experimental OoO core, and SIMT GPU. CI compiles the benchmark target on each
 supported OS.
 
+### Trace visualization
+
+`TraceRecorder::to_chrome_trace_json()` exports simulator-cycle events in the
+Chrome Trace Event format. Save that JSON output to a file, open
+[`tools/trace_viewer.html`](tools/trace_viewer.html) in a browser, and select the
+file to inspect per-thread timelines, instant events, duration bars, and event
+filters. The viewer is self-contained and works offline.
+
 Create a local package:
 
 ```bash

@@ -38,15 +38,15 @@ function resize(){const r=canvas.getBoundingClientRect(),d=window.devicePixelRat
 function load(data){
  if(!data||!Array.isArray(data.traceEvents))throw new Error('Expected a Chrome Trace JSON object with a traceEvents array.');
  events=data.traceEvents.filter(e=>e&&Number.isFinite(Number(e.ts))&&(e.ph==='X'||e.ph==='i')).map(e=>Object.assign({},e,{ts:Number(e.ts),dur:Math.max(0,Number(e.dur)||0),name:String(e.name||'event'),cat:String(e.cat||'default')}));
- minCycle=events.length?Math.min.apply(null,events.map(e=>e.ts)):0;maxCycle=events.length?Math.max.apply(null,events.map(e=>e.ts+e.dur)):1;if(maxCycle<=minCycle)maxCycle=minCycle+1;
+ minCycle=events.length?events.reduce((m,e)=>Math.min(m,e.ts),Infinity):0;maxCycle=events.length?events.reduce((m,e)=>Math.max(m,e.ts+e.dur),-Infinity):1;if(maxCycle<=minCycle)maxCycle=minCycle+1;
  filter.value='';zoom.value='100';empty.style.display=events.length?'none':'grid';update();
 }
 function update(){
  const q=filter.value.trim().toLowerCase();visible=events.filter(e=>!q||(e.cat+' '+e.name).toLowerCase().includes(q));
- lanes=Array.from(new Set(visible.map(key))).sort();const frac=Number(zoom.value)/100;
- viewStart=minCycle;viewEnd=Math.min(maxCycle,minCycle+(maxCycle-minCycle)/frac);
+ lanes=Array.from(new Set(visible.map(key))).sort();const factor=1+(100-Number(zoom.value))*0.25;
+ viewStart=minCycle;viewEnd=minCycle+(maxCycle-minCycle)/factor;
  count.textContent=visible.length.toLocaleString();laneCount.textContent=lanes.length.toLocaleString();range.textContent=fmt(viewStart)+'–'+fmt(viewEnd);
- duration.textContent=visible.reduce((s,e)=>s+e.dur,0).toLocaleString();zoomValue.textContent=zoom.value+'%';draw();
+ duration.textContent=visible.reduce((s,e)=>s+e.dur,0).toLocaleString();zoomValue.textContent=Number(zoom.value)===100?'Fit':factor.toFixed(1)+'×';draw();
 }
 function draw(){
  const w=canvas.clientWidth,h=canvas.clientHeight;ctx.clearRect(0,0,w,h);hits=[];if(!visible.length)return;

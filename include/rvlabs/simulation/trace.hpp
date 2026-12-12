@@ -53,8 +53,9 @@ public:
         return output.str();
     }
 
-    // Chrome Trace Event "instant" records can be opened in Perfetto and
-    // chrome://tracing. The timestamp is a cycle count, not wall-clock time.
+    // Chrome Trace Event instant and complete-duration records can be opened in
+    // Perfetto, chrome://tracing, or the repository's offline trace viewer.
+    // Timestamps and durations are simulator cycles, not wall-clock time.
     [[nodiscard]] std::string to_chrome_trace_json() const {
         std::ostringstream output;
         output << "{\"traceEvents\":[";
