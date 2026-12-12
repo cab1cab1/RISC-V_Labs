@@ -46,5 +46,88 @@ int main() {
     CHECK(no_latency.statistics().memory_latency_stall_cycles == 0);
     CHECK(no_latency.cycles() == 2);
 
+    // The optional global cache participates in real lane reads and writes.
+    memory::Memory cached_memory(1024);
+    cached_memory.write32(128, 0x12345678U);
+    gpu::GPU cached_gpu(1);
+    memory::CacheConfig cache_config{};
+    cache_config.capacity_bytes = 256;
+    cache_config.line_size = 64;
+    cache_config.associativity = 1;
+    cache_config.hit_latency = 1;
+    cache_config.miss_latency = 5;
+    cached_gpu.enable_global_cache(cache_config);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+        cached_gpu.warp(0).lane(lane).write_address_register(1, 128);
+    cached_gpu.run(program, cached_memory, 16);
+    CHECK(cached_gpu.warp(0).lane(17).read_register(2) == 0x12345678U);
+    CHECK(cached_gpu.statistics().global_cache_misses == 1);
+    CHECK(cached_gpu.statistics().global_cache_hits == 31);
+    CHECK(cached_gpu.statistics().memory_latency_stall_cycles == 5);
+    CHECK(cached_gpu.statistics().memory_requests_issued == 1);
+    CHECK(cached_gpu.statistics().memory_requests_completed == 1);
+
+    // Register-file and shared-memory allocation limit resident warps.
+    gpu::GPU occupancy_gpu(4);
+    occupancy_gpu.set_compute_unit_count(1);
+    occupancy_gpu.set_max_resident_warps_per_compute_unit(4);
+    occupancy_gpu.set_register_file_registers_per_compute_unit(4096);
+    occupancy_gpu.set_shared_memory_capacity_per_compute_unit(2048);
+    occupancy_gpu.set_shared_memory_per_warp(1024);
+    occupancy_gpu.set_warp_issue_width(2);
+    const std::vector<gpu::Instruction> halt_program{{gpu::Opcode::Halt, 0, 0, 0, 0}};
+    occupancy_gpu.run(halt_program, 8);
+    CHECK(occupancy_gpu.statistics().warp_launches == 4);
+    CHECK(occupancy_gpu.statistics().max_resident_warps == 2);
+    CHECK(occupancy_gpu.statistics().resident_warp_cycles == 4);
+    CHECK(occupancy_gpu.statistics().compute_unit_active_cycles == 2);
+    CHECK(occupancy_gpu.cycles() == 2);
+
+    // A finite global request queue applies backpressure while another warp's
+    // memory request remains outstanding.
+    memory::Memory queued_memory(1024);
+    queued_memory.write32(0, 0xA5A5A5A5U);
+    gpu::GPU queued_gpu(2);
+    queued_gpu.set_warp_issue_width(2);
+    queued_gpu.set_memory_request_queue_capacity(1);
+    queued_gpu.set_memory_request_issue_width(1);
+    queued_gpu.set_memory_access_latency(3);
+    for (std::size_t warp = 0; warp < queued_gpu.warp_count(); ++warp)
+        for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane)
+            queued_gpu.warp(warp).lane(lane).write_address_register(1, 0);
+    const std::vector<gpu::Instruction> queued_program{
+        {gpu::Opcode::Load32, 2, 1, 0, 0},
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    queued_gpu.run(queued_program, queued_memory, 32);
+    CHECK(queued_gpu.statistics().memory_requests_issued == 2);
+    CHECK(queued_gpu.statistics().memory_requests_completed == 2);
+    CHECK(queued_gpu.statistics().max_memory_queue_depth == 1);
+    CHECK(queued_gpu.statistics().memory_queue_stall_cycles > 0);
+    CHECK(queued_gpu.warp(1).lane(31).read_register(2) == 0xA5A5A5A5U);
+
+    // Four 32-bit elements execute as one 128-bit SIMD register operation.
+    memory::Memory vector_memory(1024);
+    gpu::GPU vector_gpu(1);
+    for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+        auto& thread = vector_gpu.warp(0).lane(lane);
+        thread.write_address_register(1, static_cast<address_t>(lane * 16U));
+        thread.write_vector_register(1, gpu::Vector128{{1U, 2U, 3U, 4U}});
+        thread.write_vector_register(2, gpu::Vector128{{10U, 20U, 30U, 40U}});
+    }
+    const std::vector<gpu::Instruction> vector_program{
+        {gpu::Opcode::VectorAdd, 3, 1, 2, 0},
+        {gpu::Opcode::StoreVector128, 0, 1, 3, 0},
+        {gpu::Opcode::LoadVector128, 4, 1, 0, 0},
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    vector_gpu.run(vector_program, vector_memory, 16);
+    CHECK(vector_gpu.warp(0).lane(0).read_vector_register(4)[0] == 11U);
+    CHECK(vector_gpu.warp(0).lane(0).read_vector_register(4)[3] == 44U);
+    CHECK(vector_gpu.warp(0).lane(31).read_vector_register(4)[2] == 33U);
+    CHECK(vector_memory.read32(31U * 16U + 12U) == 44U);
+    CHECK(vector_gpu.statistics().memory_operations == 256);
+    CHECK(vector_gpu.statistics().memory_transactions == 8);
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
