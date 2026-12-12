@@ -3,6 +3,7 @@
 #include "rvlabs/simulation/scheduler.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/cpu/multicore.hpp"
+#include "rvlabs/cpu/ooo.hpp"
 
 #include <string>
 #include <utility>
@@ -27,6 +28,15 @@ inline void schedule_multicore_pipeline(Scheduler& scheduler, std::string name,
                                         cycle_t phase_cycles = 0) {
     scheduler.add_clocked_component(std::move(name), period_cycles,
         [&system](cycle_t) { system.tick(); }, phase_cycles);
+}
+
+ // OoOCore advances one microarchitectural cycle for each scheduled tick.
+inline void schedule_ooo_core(Scheduler& scheduler, std::string name,
+                              cpu::OoOCore& core,
+                              cycle_t period_cycles = 1,
+                              cycle_t phase_cycles = 0) {
+    scheduler.add_clocked_component(std::move(name), period_cycles,
+        [&core](cycle_t) { core.tick(); }, phase_cycles);
 }
 
 } // namespace rvlabs::simulation

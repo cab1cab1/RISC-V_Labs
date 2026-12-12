@@ -82,5 +82,20 @@ int main() {
     CHECK(multicore.core(1).read_register(2) == 2U);
     CHECK(multicore_clock.component_tick_counts().at("multicore") == 20U);
 
+
+    // Clock the OoO engine from the same deterministic scheduler.
+    cpu::OoOCore scheduled_ooo({
+        {cpu::OoOpcode::AddImmediate, 1, 0, 0, 4},
+        {cpu::OoOpcode::AddImmediate, 2, 1, 0, 3},
+        {cpu::OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    simulation::Scheduler ooo_clock(1000);
+    simulation::schedule_ooo_core(ooo_clock, "ooo", scheduled_ooo, 2, 0);
+    ooo_clock.run(100);
+    CHECK(scheduled_ooo.halted());
+    CHECK(scheduled_ooo.read_register(1) == 4U);
+    CHECK(scheduled_ooo.read_register(2) == 7U);
+    CHECK(ooo_clock.component_tick_counts().at("ooo") == 50U);
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

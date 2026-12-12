@@ -116,7 +116,8 @@ not yet fully compliant with all F/D corner cases.
 ### Experimental out-of-order integer core
 
 A separate `OoOCore` execution model provides configurable dispatch, issue,
-and retirement widths; physical integer registers and register renaming;
+and retirement widths. It can be clocked as a component by the shared simulation
+scheduler for deterministic co-simulation with in-order and multicore pipelines; physical integer registers and register renaming;
 reservation stations with operand wakeup; variable multiply/divide latency;
 a reorder buffer; and in-order architectural retirement. Independent younger
 operations may complete before older long-latency operations. The micro-op
