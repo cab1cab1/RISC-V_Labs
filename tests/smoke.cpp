@@ -210,6 +210,26 @@ int main() {
     CHECK(csrs.privilege() == cpu::PrivilegeLevel::User);
 
 
+    // Machine timer interrupts are sampled between interpreter instructions.
+    memory::Memory interrupt_program(64);
+    interrupt_program.write32(0x20, 0x00100073U); // EBREAK at the trap vector.
+    cpu::CPU interrupt_core(interrupt_program);
+    constexpr u64 machine_timer_interrupt = u64{1} << 7U;
+    interrupt_core.csrs().write(cpu::CSRFile::MTVEC, 0x20);
+    interrupt_core.csrs().write(cpu::CSRFile::MIE, machine_timer_interrupt);
+    interrupt_core.csrs().write(cpu::CSRFile::MIP, machine_timer_interrupt);
+    interrupt_core.csrs().write(cpu::CSRFile::MSTATUS, u64{1} << 3U);
+    interrupt_core.step();
+    CHECK(interrupt_core.pc() == 0x20);
+    CHECK(interrupt_core.registers().read(1) == 0);
+    CHECK(interrupt_core.csrs().last_trap().valid);
+    CHECK(interrupt_core.csrs().last_trap().interrupt);
+    CHECK(interrupt_core.csrs().last_trap().cause == 7);
+    CHECK(interrupt_core.csrs().read(cpu::CSRFile::MEPC) == 0);
+    CHECK((interrupt_core.csrs().read(cpu::CSRFile::MCAUSE) >> 63U) == 1U);
+    interrupt_core.step();
+    CHECK(interrupt_core.halted());
+
     // Execute a small program: x1=7, x2=35, x3=42, then EBREAK.
     memory::Memory program(64);
     const std::array<u32, 4> words{
