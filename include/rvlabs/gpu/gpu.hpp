@@ -21,6 +21,8 @@ public:
         u64 active_lane_operations = 0;
         u64 memory_operations = 0;
         u64 memory_transactions = 0;
+        u64 global_memory_transactions = 0;
+        u64 shared_memory_transactions = 0;
         u64 memory_bank_conflicts = 0;
         u64 warp_instructions = 0;
         u64 divergent_branches = 0;
