@@ -892,9 +892,11 @@ void OoOCore::complete(const Executing& item) {
             item.operation.opcode == OoOpcode::JumpRegisterAndLink) {
             const u64 target_bytes = (item.operation.value1 +
                 static_cast<u64>(item.operation.immediate)) & ~u64{1};
-            if ((target_bytes & 3U) != 0 || target_bytes / 4U >= program_.size()) {
+            const auto target_it = std::lower_bound(instruction_pcs_.begin(), instruction_pcs_.end(), target_bytes);
+            if ((target_bytes & static_cast<u64>(instruction_alignment_ - 1U)) != 0 ||
+                target_it == instruction_pcs_.end() || *target_it != target_bytes) {
                 entry->fault = true;
-                entry->fault_cause = (target_bytes & 3U) != 0
+                entry->fault_cause = (target_bytes & static_cast<u64>(instruction_alignment_ - 1U)) != 0
                     ? OoOTrapCause::InstructionAddressMisaligned
                     : OoOTrapCause::InstructionAccessFault;
                 entry->fault_value = target_bytes;
@@ -904,17 +906,19 @@ void OoOCore::complete(const Executing& item) {
                 }
                 return;
             }
-            target_index = static_cast<std::size_t>(target_bytes / 4U);
+            target_index = static_cast<std::size_t>(target_it - instruction_pcs_.begin());
         } else {
             const i64 target_bytes = item.operation.branch_target_bytes
                 ? item.operation.immediate : item.operation.immediate * 4;
-            if ((target_bytes & 3) != 0) {
+            if ((static_cast<u64>(target_bytes) & static_cast<u64>(instruction_alignment_ - 1U)) != 0) {
                 entry->fault = true;
                 entry->fault_cause = OoOTrapCause::InstructionAddressMisaligned;
                 entry->fault_value = static_cast<u64>(target_bytes);
                 return;
             }
-            if (target_bytes < 0 || static_cast<u64>(target_bytes / 4) >= program_.size()) {
+            const auto target_it = target_bytes < 0 ? instruction_pcs_.end() :
+                std::lower_bound(instruction_pcs_.begin(), instruction_pcs_.end(), static_cast<u64>(target_bytes));
+            if (target_it == instruction_pcs_.end() || *target_it != static_cast<u64>(target_bytes)) {
                 entry->fault = true;
                 entry->fault_cause = OoOTrapCause::InstructionAccessFault;
                 entry->fault_value = static_cast<u64>(target_bytes);
@@ -922,7 +926,7 @@ void OoOCore::complete(const Executing& item) {
                 entry->has_fault_pc = true;
                 return;
             }
-            target_index = static_cast<std::size_t>(target_bytes / 4);
+            target_index = static_cast<std::size_t>(target_it - instruction_pcs_.begin());
         }
         entry->next_pc = static_cast<u64>(target_index) * 4U;
         recovery_pending_ = true;
@@ -1001,13 +1005,15 @@ void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value
     }
     const address_t target = csrs_.enter_trap(architectural_cause, trap_pc, value);
     flush_speculation();
-    if ((target & 3U) != 0 || target / 4U >= program_.size()) {
+    const auto target_it = std::lower_bound(instruction_pcs_.begin(), instruction_pcs_.end(), target);
+    if ((target & static_cast<u64>(instruction_alignment_ - 1U)) != 0 ||
+        target_it == instruction_pcs_.end() || *target_it != target) {
         pc_ = program_.size();
         architectural_pc_ = target;
         halted_ = true;
         return;
     }
-    pc_ = static_cast<std::size_t>(target / 4U);
+    pc_ = static_cast<std::size_t>(target_it - instruction_pcs_.begin());
     architectural_pc_ = target;
 }
 
@@ -1033,7 +1039,7 @@ void OoOCore::retire() {
         if (entry.opcode == OoOpcode::Mret) {
             try {
                 const u64 target = csrs_.read(CSRFile::MEPC);
-                if ((target & 3U) != 0) {
+                if ((target & static_cast<u64>(instruction_alignment_ - 1U)) != 0) {
                     take_trap(entry, OoOTrapCause::InstructionAddressMisaligned, target);
                     return;
                 }
@@ -1042,19 +1048,19 @@ void OoOCore::retire() {
                 ++stats_.retired;
                 ++count;
                 flush_speculation();
-                if (target / 4U >= program_.size()) {
-                    ReorderEntry fetch_fault{};
-                    fetch_fault.pc = target;
+                const auto return_it = std::lower_bound(instruction_pcs_.begin(), instruction_pcs_.end(), target);
+                if (return_it == instruction_pcs_.end() || *return_it != target) {
                     trap_ = {true, target, OoOTrapCause::InstructionAccessFault, target};
                     const address_t vector = csrs_.enter_trap(TrapCause::InstructionAccessFault, target, target);
-                    if ((vector & 3U) != 0 || vector / 4U >= program_.size()) {
+                    const auto vector_it = std::lower_bound(instruction_pcs_.begin(), instruction_pcs_.end(), vector);
+                    if ((vector & static_cast<u64>(instruction_alignment_ - 1U)) != 0 ||
+                        vector_it == instruction_pcs_.end() || *vector_it != vector) {
                         halted_ = true; pc_ = program_.size(); architectural_pc_ = vector;
                     } else {
-                        pc_ = static_cast<std::size_t>(vector / 4U); architectural_pc_ = vector;
+                        pc_ = static_cast<std::size_t>(vector_it - instruction_pcs_.begin()); architectural_pc_ = vector;
                     }
-                    (void)fetch_fault;
                 } else {
-                    pc_ = static_cast<std::size_t>(target / 4U);
+                    pc_ = static_cast<std::size_t>(return_it - instruction_pcs_.begin());
                     architectural_pc_ = target;
                 }
                 return;
@@ -1203,12 +1209,14 @@ void OoOCore::take_interrupt(u64 cause) {
     else if (cause == 7) trap_cause = OoOTrapCause::MachineTimerInterrupt;
     trap_ = {true, fault_pc, trap_cause, 0, true, cause};
     flush_speculation();
-    if ((target & 3U) != 0 || target / 4U >= program_.size()) {
+    const auto target_it = std::lower_bound(instruction_pcs_.begin(), instruction_pcs_.end(), target);
+    if ((target & static_cast<u64>(instruction_alignment_ - 1U)) != 0 ||
+        target_it == instruction_pcs_.end() || *target_it != target) {
         pc_ = program_.size();
         architectural_pc_ = target;
         halted_ = true;
     } else {
-        pc_ = static_cast<std::size_t>(target / 4U);
+        pc_ = static_cast<std::size_t>(target_it - instruction_pcs_.begin());
         architectural_pc_ = target;
     }
 }
