@@ -42,8 +42,8 @@ int main() {
     CHECK(device.statistics().memory_stall_cycles == 3);
     CHECK(device.cycles() == 5);
     const std::string gpu_chrome_trace = gpu_trace.to_chrome_trace_json();
-    CHECK(gpu_chrome_trace.find("\\\"ph\\\":\\\"X\\\"") != std::string::npos);
-    CHECK(gpu_chrome_trace.find("\\\"dur\\\":3") != std::string::npos);
+    CHECK(gpu_chrome_trace.find("\"ph\":\"X\"") != std::string::npos);
+    CHECK(gpu_chrome_trace.find("\"dur\":3") != std::string::npos);
 
     // Zero latency preserves the previous functional timing behavior.
     gpu::GPU no_latency(1);
