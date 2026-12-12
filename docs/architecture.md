@@ -150,33 +150,51 @@ A separate `MulticorePipelineSystem` advances multiple five-stage in-order cores
 
 ### GPU
 
-- Configurable number of 32-lane warps at construction.
-- Per-lane 32-entry 32-bit register files with immutable register zero.
-- Warp-synchronous 32-bit integer ALU execution across active lanes.
-- Per-warp program counters; each resident warp can issue independently once
-  per simulation cycle.
-- Structured per-lane conditional branches with explicit reconvergence points,
-  a nested divergence stack, and lane-mask restoration.
-- Instruction, warp-issue, active-lane-operation, and divergence counters;
-  inactive lanes are masked.
-- Per-lane 64-bit address registers, shared-memory 32-bit loads/stores,
-  128-byte transaction coalescing, and 32-bank conflict counters.
-- Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
-  shifts, signed/unsigned less-than, load/store, NOP, and HALT.
+The simulator contains a standalone experimental SIMT GPU with configurable
+32-lane warps and compute units. Each lane has a 32-entry 32-bit scalar register
+file, a 32-entry 128-bit vector register file (four 32-bit elements per vector),
+and 64-bit address registers. Register zero is immutable in both register
+files.
 
-This is an experimental SIMT execution foundation, not a complete GPU. It does
-not yet implement predicated instruction variants, a full SIMT stack ABI,
-cache integration or compute-unit timing. Bank conflicts are counted with a
-single-ported 32-bank model. The GPU scheduler can convert each additional
-bank word conflict into a configurable per-warp stall penalty (one cycle per
-conflict by default), and can apply configurable latency to each coalesced
-global-memory transaction. Stalled warps do not issue while other resident
-warps remain eligible. This is a deliberately simple timing model, not a
-complete banked SRAM, cache, or memory-controller implementation.
-Branches use explicit post-dominator/reconvergence instruction indices supplied
-by the program author. Memory transactions are counted by unique 128-byte
-sectors per warp instruction; this is a simple coalescing model, not a detailed
-memory-controller or bank-conflict model.
+The implemented instruction subset includes scalar immediate and integer ALU
+operations, four-element vector add/subtract/multiply, bitwise operations and
+shifts, scalar and vector global-memory loads/stores, scalar and vector
+per-compute-unit shared-memory loads/stores, conditional branches, jumps, NOP,
+and HALT. Per-warp program counters support nested structured divergence and
+reconvergence using explicit post-dominator instruction indices supplied by
+the program author.
+
+Each compute unit owns a private scratchpad allocated for a kernel run. Warps
+are assigned to compute units and admitted in waves. The resident-warp limit is
+constrained by the configured maximum, the scalar register-file capacity, and
+the configured shared-memory allocation per warp. Compute-unit count,
+register-file size, shared-memory capacity, and per-warp shared-memory use are
+configurable. Shared-memory state is not shared between compute units.
+
+Global accesses use the backing `memory::Memory` supplied to `GPU::run`.
+An optional configurable write-through global cache can be enabled. A finite
+global-memory request queue models request capacity and per-cycle issue
+bandwidth; a full queue applies backpressure to issuing warps. Requests remain
+outstanding for the modeled cache/global-memory latency plus bank-conflict
+penalties. Global requests are counted per warp memory instruction, while
+coalesced memory transactions are counted separately as unique 128-byte
+sectors. This is a compact request/latency model, not a detailed DRAM
+controller or sector-level interconnect.
+
+The configurable bank model supports a bank count, ports per bank, and a
+per-conflict stall penalty. The round-robin warp scheduler supports a global
+warp issue width. Statistics include scalar/vector lane operations, global
+and shared transactions, bank conflicts, cache hits/misses/evictions, memory
+queue stalls and depth, request issue/completion, resident-warp cycles,
+active compute-unit cycles, and maximum resident warps. Trace events include
+warp issue, bank conflict, and global-memory request/completion.
+
+This completes the current experimental SIMT architecture milestone, not a
+general-purpose commercial GPU. The model still omits predicated instruction
+variants, warp barriers and atomics, a full SIMT stack ABI, multi-level GPU
+cache hierarchies, a detailed memory controller/interconnect, texture or
+graphics pipelines, and a CUDA-like runtime. Its timing is deterministic and
+configurable, but not a cycle-accurate model of a specific physical GPU.
 
 ### Benchmarks
 
@@ -231,10 +249,11 @@ experimental foundations:
    memory. A separate lockstep multicore five-stage pipeline uses per-core L1
    and shared L2 caches with modeled memory stalls. Neither model is a complete
    RVWMO concurrency simulator or a simultaneous-request interconnect.
-7. GPU timing supports configurable shared-memory bank counts, bank ports,
-   per-conflict penalties, per-transaction global-memory latency, and a
-   configurable round-robin warp issue width. GPU cache hierarchies, queues,
-   and compute-unit occupancy/resource models remain.
+7. The experimental GPU now has 128-bit vector ALU/registers, per-compute-unit
+   shared scratchpads, resource-limited warp residency, an optional global
+   cache, and a finite global-memory request queue with backpressure. Remaining
+   GPU work is deeper memory hierarchy/interconnect modeling, warp
+   synchronization/atomics, predication, and broader instruction coverage.
 8. JSONL tracing, a named-counter profiler, CPU/GPU trace events, and dependency-
    free CPU/GPU microbenchmarks exist. Trace analysis/visualization and a broad
    representative benchmark suite remain.
@@ -249,8 +268,10 @@ experimental foundations:
    recovery, atomic ordering, and stronger LSQ/RVWMO tests.
 4. Unify cache capacity/latency and coherence semantics, then add cycle-aware
    multicore pipelines and deterministic shared-resource arbitration.
-5. Add GPU cache/queue models, compute-unit occupancy, and broader memory-system
-   timing tests.
+5. Extend the GPU beyond its implemented vector/SIMT, per-compute-unit
+   scratchpad, occupancy, global-cache, and request-queue foundation with
+   multi-level caches, a detailed interconnect/controller, synchronization,
+   atomics, and broader conformance workloads.
 6. Expand trace analysis/visualization and representative benchmark workloads.
 
 ## Timing-model rule
