@@ -62,7 +62,6 @@ public:
         const auto rhs = registers_[vs2];
         const u32 mask_bits = registers_[0][0];
         auto destination = registers_[vd];
-        const u32 mask_bits = registers_[0][0];
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (std::size_t i = 0; i < vl_; ++i) {
@@ -83,12 +82,14 @@ public:
         if (tail_agnostic)
             for (std::size_t i = static_cast<std::size_t>(vl_); i < ELEMENT_COUNT; ++i)
                 destination[i] = 0xFFFF'FFFFU;
+        registers_[vd] = destination;
     }
 
     void load32(u8 vd, address_t base, memory::Memory& memory, bool unmasked) {
         require_supported();
         if (vd >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
-        auto& destination = registers_[vd];
+        auto destination = registers_[vd];
+        const u32 mask_bits = registers_[0][0];
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (std::size_t i = 0; i < vl_; ++i) {
