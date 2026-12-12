@@ -63,6 +63,28 @@ int main() {
     CHECK(FPU::classify(0x7FF0000000000000ULL, FpFormat::Binary64) == (1U << 7U));
     CHECK(FPU::classify(0x7FF8000000000000ULL, FpFormat::Binary64) == (1U << 9U));
 
+    const auto signed_half = FPU::to_integer(FPU::box_single(0x3F000000U),
+        FpFormat::Binary32, false, 32);
+    CHECK(signed_half.value == 0U);
+    CHECK((signed_half.flags & 0x01U) != 0);
+    const auto unsigned_negative = FPU::to_integer(FPU::box_single(0xBF800000U),
+        FpFormat::Binary32, true, 32);
+    CHECK(unsigned_negative.value == 0U && (unsigned_negative.flags & 0x10U) != 0);
+    const auto nan_to_i64 = FPU::to_integer(FPU::canonical_nan(FpFormat::Binary64),
+        FpFormat::Binary64, false, 64);
+    CHECK(nan_to_i64.value == static_cast<u64>(INT64_MAX));
+    CHECK((nan_to_i64.flags & 0x10U) != 0);
+    const auto u32_to_single = FPU::from_integer(16777217U,
+        FpFormat::Binary32, true, 32);
+    CHECK(FPU::unbox_single(u32_to_single.value) == 0x4B800000U);
+    CHECK((u32_to_single.flags & 0x01U) != 0);
+    const auto exact_widen = FPU::convert_format(FPU::box_single(0x3FE00000U),
+        FpFormat::Binary32, FpFormat::Binary64);
+    CHECK(exact_widen.value == 0x3FFC000000000000ULL);
+    const auto rounded_narrow = FPU::convert_format(0x3FF199999999999AULL,
+        FpFormat::Binary64, FpFormat::Binary32);
+    CHECK((rounded_narrow.flags & 0x01U) != 0);
+
     const auto divide_by_zero = FPU::execute_with_flags(FpOperation::Divide,
         std::bit_cast<u64>(1.0), std::bit_cast<u64>(0.0), FpFormat::Binary64);
     CHECK((divide_by_zero.flags & 0x08U) != 0); // DZ
