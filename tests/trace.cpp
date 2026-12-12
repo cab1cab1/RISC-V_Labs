@@ -19,8 +19,15 @@ int main() {
     CHECK(json.find("bank\\\"conflict") != std::string::npos);
     CHECK(json.find("\"core\":1") != std::string::npos);
     CHECK(json.find("\"value\":31") != std::string::npos);
+    const std::string chrome = trace.to_chrome_trace_json();
+    CHECK(chrome.find("\"traceEvents\":[") != std::string::npos);
+    CHECK(chrome.find("\"ph\":\"i\"") != std::string::npos);
+    CHECK(chrome.find("\"cat\":\"gpu\"") != std::string::npos);
+    CHECK(chrome.find("\"ts\":2") != std::string::npos);
+    CHECK(chrome.find("bank\\\"conflict") != std::string::npos);
     trace.clear();
     CHECK(trace.empty());
+    CHECK(trace.to_chrome_trace_json() == "{\"traceEvents\":[]}");
 
     simulation::Profiler profiler;
     profiler.add("instructions", 4);

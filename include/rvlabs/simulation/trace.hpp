@@ -23,8 +23,8 @@ struct TraceEvent {
     u64 value = 0;
 };
 
-// Deterministic in-memory event trace with JSON Lines export.
-// Events own their strings, so callers may safely pass temporary labels.
+// Deterministic in-memory event trace with JSON Lines and Chrome Trace Event
+// exports. Chrome timestamps intentionally remain in simulator cycles.
 class TraceRecorder {
 public:
     void record(TraceEvent event) { events_.push_back(std::move(event)); }
@@ -50,6 +50,30 @@ public:
         return output.str();
     }
 
+    // Chrome Trace Event "instant" records can be opened in Perfetto and
+    // chrome://tracing. The timestamp is a cycle count, not wall-clock time.
+    [[nodiscard]] std::string to_chrome_trace_json() const {
+        std::ostringstream output;
+        output << "{\"traceEvents\":[";
+        bool first = true;
+        for (const auto& item : events_) {
+            if (!first) output << ',';
+            first = false;
+            const u32 process = item.core == std::numeric_limits<u32>::max() ? 0U : item.core;
+            const u32 thread = item.unit == std::numeric_limits<u32>::max() ? 0U : item.unit;
+            output << "{\"name\":\"" << escape(item.event)
+                   << "\",\"cat\":\"" << escape(item.component)
+                   << "\",\"ph\":\"i\",\"s\":\"t\",\"ts\":"
+                   << item.cycle << ",\"pid\":" << process
+                   << ",\"tid\":" << thread
+                   << ",\"args\":{\"pc\":" << item.pc
+                   << ",\"address\":" << item.address
+                   << ",\"value\":" << item.value << "}}";
+        }
+        output << "]}";
+        return output.str();
+    }
+
 private:
     std::vector<TraceEvent> events_;
 
@@ -61,15 +85,15 @@ private:
             const auto character = static_cast<unsigned char>(raw_character);
             switch (character) {
             case '"': output += "\\\""; break;
-            case '\\': output += "\\\\"; break;
-            case '\b': output += "\\b"; break;
-            case '\f': output += "\\f"; break;
-            case '\n': output += "\\n"; break;
-            case '\r': output += "\\r"; break;
-            case '\t': output += "\\t"; break;
+            case '\\\\': output += "\\\\\\\\"; break;
+            case '\\b': output += "\\\\b"; break;
+            case '\\f': output += "\\\\f"; break;
+            case '\\n': output += "\\\\n"; break;
+            case '\\r': output += "\\\\r"; break;
+            case '\\t': output += "\\\\t"; break;
             default:
                 if (character < 0x20U) {
-                    output += "\\u00";
+                    output += "\\\\u00";
                     output += hex[(character >> 4U) & 0x0FU];
                     output += hex[character & 0x0FU];
                 } else {
@@ -81,8 +105,6 @@ private:
     }
 };
 
-// Lightweight deterministic profiler. Metric names are sorted in snapshots,
-// which keeps reports stable across platforms and standard-library versions.
 class Profiler {
 public:
     void add(std::string_view metric, u64 amount = 1) {

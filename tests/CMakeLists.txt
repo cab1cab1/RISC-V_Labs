@@ -53,3 +53,7 @@ add_test(NAME rvlabs_multicore COMMAND rvlabs_multicore_test)
 add_executable(rvlabs_gpu_timing_test gpu_timing.cpp)
 target_link_libraries(rvlabs_gpu_timing_test PRIVATE RISCVLabs::Core)
 add_test(NAME rvlabs_gpu_timing COMMAND rvlabs_gpu_timing_test)
+
+add_executable(rvlabs_scheduler_test scheduler.cpp)
+target_link_libraries(rvlabs_scheduler_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_scheduler COMMAND rvlabs_scheduler_test)
