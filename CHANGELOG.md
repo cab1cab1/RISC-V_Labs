@@ -2,6 +2,26 @@
 
 All notable project changes are documented here.
 
+## [Unreleased] - Development branch
+
+### Added
+
+- Expanded the experimental SIMT GPU with per-lane 128-bit vector registers,
+  four-element vector ALU operations, and scalar/vector global-memory access.
+- Added isolated per-compute-unit shared-memory scratchpads and scalar/vector
+  shared-memory instructions.
+- Added resource-limited compute-unit warp residency based on configured warp
+  limits, scalar register-file capacity, and per-warp shared-memory allocation.
+- Added optional global-cache integration and a finite global-memory request
+  queue with issue bandwidth, completion latency, and backpressure.
+- Added GPU counters and trace events for cache behavior, memory queues,
+  occupancy, global/shared transactions, and request completion.
+
+### Validation
+
+- Linux, macOS, and Windows CI builds, CTest suites, and package generation
+  passed for the development branch GPU implementation.
+
 Version 1.0.0 marks the first stable public API/package baseline for the currently
 implemented simulator scope. It does not imply complete ISA coverage or
 cycle-accurate CPU/GPU timing.
