@@ -1,7 +1,9 @@
 #pragma once
 
 #include "rvlabs/cpu/cpu.hpp"
+#include "rvlabs/cpu/pipeline.hpp"
 #include "rvlabs/memory/coherence.hpp"
+#include "rvlabs/memory/cache.hpp"
 
 #include <cstddef>
 #include <memory>
