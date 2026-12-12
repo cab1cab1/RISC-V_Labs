@@ -33,3 +33,11 @@ add_test(NAME rvlabs_rv64c COMMAND rvlabs_rv64c_test)
 add_executable(rvlabs_rv64c_pipeline_test rv64c_pipeline.cpp)
 target_link_libraries(rvlabs_rv64c_pipeline_test PRIVATE RISCVLabs::Core)
 add_test(NAME rvlabs_rv64c_pipeline COMMAND rvlabs_rv64c_pipeline_test)
+
+add_executable(rvlabs_cache_hierarchy_test cache_hierarchy.cpp)
+target_link_libraries(rvlabs_cache_hierarchy_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_cache_hierarchy COMMAND rvlabs_cache_hierarchy_test)
+
+add_executable(rvlabs_multicore_test multicore.cpp)
+target_link_libraries(rvlabs_multicore_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_multicore COMMAND rvlabs_multicore_test)
