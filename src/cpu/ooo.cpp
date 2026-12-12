@@ -1242,8 +1242,8 @@ void OoOCore::retire() {
                     physical_[entry.new_physical].value = old_value;
                     physical_[entry.new_physical].ready = true;
                     for (auto& waiting : stations_) {
-                        if (waiting.source1 == entry.new_physical) { waiting.value1 = old_value; waiting.source1_ready = true; }
-                        if (waiting.source2 == entry.new_physical) { waiting.value2 = old_value; waiting.source2_ready = true; }
+                        if (!waiting.source1_fp && waiting.source1 == entry.new_physical) { waiting.value1 = old_value; waiting.source1_ready = true; }
+                        if (!waiting.source2_fp && waiting.source2 == entry.new_physical) { waiting.value2 = old_value; waiting.source2_ready = true; }
                     }
                 }
             } catch (const Error&) {
@@ -1259,8 +1259,8 @@ void OoOCore::retire() {
                     physical_[entry.new_physical].value = value;
                     physical_[entry.new_physical].ready = true;
                     for (auto& waiting : stations_) {
-                        if (waiting.source1 == entry.new_physical) { waiting.value1 = value; waiting.source1_ready = true; }
-                        if (waiting.source2 == entry.new_physical) { waiting.value2 = value; waiting.source2_ready = true; }
+                        if (!waiting.source1_fp && waiting.source1 == entry.new_physical) { waiting.value1 = value; waiting.source1_ready = true; }
+                        if (!waiting.source2_fp && waiting.source2 == entry.new_physical) { waiting.value2 = value; waiting.source2_ready = true; }
                     }
                 }
             } catch (const Error& error) {
@@ -1286,6 +1286,11 @@ void OoOCore::retire() {
             ++stats_.memory_operations_retired;
         }
         if (entry.halt) { halted_ = true; break; }
+        if (entry.new_fp_physical != no_register) {
+            architectural_fp_[entry.architectural_fp_destination] = fp_physical_[entry.new_fp_physical].value;
+            if (entry.old_fp_physical != no_register)
+                retired_fp_physical_.push_back(entry.old_fp_physical);
+        }
         if (entry.new_physical != no_register) {
             architectural_[entry.architectural_destination] = physical_[entry.new_physical].value;
             if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
