@@ -7,17 +7,18 @@ in C++23. It is intended as an experimental environment for instruction-set
 simulation, microarchitecture, memory systems, parallel execution, and
 hardware performance analysis.
 
-> **Development status:** Experimental CPU and GPU simulator foundations.
-> The CPU includes an RV64I integer subset and RV64M multiply/divide in the
-> interpreter and five-stage pipeline. Separate experimental subsystems provide
-> an out-of-order integer micro-op scheduler, binary32/binary64 arithmetic
-> primitives, and deterministic MESI-style coherent memory with serialized
-> LR/SC and AMOADD semantics. The GPU provides per-warp SIMT execution,
-> divergence/reconvergence, shared-memory operations, transaction coalescing,
-> bank-conflict counters, and configurable bank-conflict stall timing. Trace
-> recording and deterministic profiling primitives are available. These
-> components are not yet a complete RISC-V implementation, integrated OoO or
-> multicore CPU, full GPU, or cycle-accurate system model.
+> **Development status:** Experimental CPU and GPU architecture simulator.
+> The interpreter and five-stage pipeline implement subsets of RV64I/M/A/F/D/C,
+> including machine CSR/trap handling, atomics, FCSR exception flags, and
+> compressed instruction fetch. A separate OoO engine accepts a decoded RV64
+> subset with register renaming, a reorder buffer, load/store queue, CSR/trap,
+> floating-point, and coherent-memory paths. Multicore interpreter execution,
+> MESI-style coherent memory, and a private-L1/shared-L2 cache timing model are
+> available. The SIMT GPU supports divergence/reconvergence, coalesced memory
+> transactions, bank-conflict penalties, and configurable global-memory latency.
+> These are still partial architectural models—not a complete RISC-V ISA,
+> fully integrated OoO or cycle-accurate multicore CPU, full GPU, or cycle-accurate
+> system model.
 
 ## Version
 
@@ -157,6 +158,7 @@ with the generated platform packages attached.
 - [x] Experimental 32-bit SIMT integer instruction execution across resident warps
 - [x] Per-warp program counters and nested structured divergence/reconvergence
 - [x] Per-lane 64-bit address registers, 32-bit memory operations, and simplified 128-byte transaction coalescing
+- [x] Configurable GPU global-memory transaction latency and per-warp memory-stall accounting
 - [x] Automated memory, decoder, CPU-program, scheduler, and GPU bookkeeping tests
 - [x] Cross-platform CI packaging
 - [x] Dependency-free CPU interpreter/pipeline and GPU SIMT microbenchmark target
@@ -169,15 +171,17 @@ with the generated platform packages attached.
 - [x] Integrate machine CSR instructions, ECALL, MRET, illegal-instruction, instruction/data access, and alignment traps into interpreter and pipeline
 - [ ] Cycle-accurate component timing
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
+- [x] Private-L1/shared-L2 cache hierarchy with modeled latency, write-through updates, and peer-L1 invalidation (separate from the MESI-like coherence model)
 - [x] Bimodal branch predictor with branch target buffer and pipeline misprediction recovery
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
 - [x] RV64M integer multiply/divide extension in interpreter and five-stage pipeline
 - [x] RV64A LR/SC and full AMO.W/AMO.D family in the functional interpreter and five-stage pipeline (aq/rl currently use the model's stronger serialized ordering)
-- [x] RV64F/D execution subset in the functional interpreter and five-stage pipeline: FP register files, FLW/FLD/FSW/FSD, binary32/binary64 arithmetic, min/max, sign injection, and comparisons (RNE only; conversions, accrued flags, and other rounding modes remain)
+- [x] RV64F/D execution subset in interpreter and five-stage pipeline: FP registers, FLW/FLD/FSW/FSD, binary32/binary64 arithmetic, min/max, sign injection, comparisons, and accrued FCSR flags (RNE only; conversions and other rounding modes remain)
 - [ ] Complete RV64C support and RVV vector extensions (compressed integer decompression and variable-length fetch are implemented in both CPU engines; remaining C encodings and corner cases are outstanding)
 - [ ] Full integrated RV64 OoO execution (decoded integer subset and experimental ROB/renaming engine exist)
 - [x] OoO load/store queue foundation with in-order store retirement, exact-match store-to-load forwarding, conservative partial-overlap blocking, and FENCE ordering
 - [x] Deterministic round-robin multicore functional CPU execution over coherent shared memory; a cycle-accurate multicore pipeline and full RVWMO model remain
+- [x] OoO loads and retired stores routed through the attached coherent-memory interface, with integration regression coverage
 - [ ] Trace-driven visualization and comprehensive profiling/benchmark suite (JSONL trace, counters, CPU/GPU events, and dependency-free CPU/GPU microbenchmarks exist)
 
 ## Design principles
