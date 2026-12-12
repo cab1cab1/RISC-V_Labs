@@ -77,7 +77,10 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
-    case Opcode::FclassS: case Opcode::FclassD:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
+    case Opcode::FcvtSD: case Opcode::FcvtDS:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
@@ -97,6 +100,9 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
     case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
+    case Opcode::FmvWX: case Opcode::FmvDX:
+    case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+    case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
@@ -111,6 +117,7 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+    case Opcode::FmvWX: case Opcode::FmvDX:
         return false;
     case Opcode::Atomic: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
@@ -137,7 +144,6 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
         return false;
-    case Opcode::FclassS: case Opcode::FclassD: return true;
     case Opcode::Atomic: return true;
     case Opcode::Lui: case Opcode::Auipc: case Opcode::Jal: case Opcode::Jalr:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
@@ -154,6 +160,9 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
     case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci:
+    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+    case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
     case Opcode::Addw: case Opcode::Subw: case Opcode::Sllw: case Opcode::Srlw: case Opcode::Sraw:
         return true;
     default: return false;
@@ -646,6 +655,46 @@ void PipelineCPU::tick() {
             next_ex_mem.address = lhs + imm;
             next_ex_mem.store_value = id_ex_.fp_rhs;
             break;
+        case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
+        case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD: {
+            const bool single = op == Opcode::FcvtWS || op == Opcode::FcvtWUS ||
+                op == Opcode::FcvtLS || op == Opcode::FcvtLUS;
+            const bool unsigned_result = op == Opcode::FcvtWUS || op == Opcode::FcvtLUS ||
+                op == Opcode::FcvtWUD || op == Opcode::FcvtLUD;
+            const unsigned width = (op == Opcode::FcvtWS || op == Opcode::FcvtWUS ||
+                op == Opcode::FcvtWD || op == Opcode::FcvtWUD) ? 32U : 64U;
+            const FpResult converted = FPU::to_integer(id_ex_.fp_lhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FcvtSW: case Opcode::FcvtSWU: case Opcode::FcvtSL: case Opcode::FcvtSLU:
+        case Opcode::FcvtDW: case Opcode::FcvtDWU: case Opcode::FcvtDL: case Opcode::FcvtDLU: {
+            const bool single = op == Opcode::FcvtSW || op == Opcode::FcvtSWU ||
+                op == Opcode::FcvtSL || op == Opcode::FcvtSLU;
+            const bool unsigned_source = op == Opcode::FcvtSWU || op == Opcode::FcvtSLU ||
+                op == Opcode::FcvtDWU || op == Opcode::FcvtDLU;
+            const unsigned width = (op == Opcode::FcvtSW || op == Opcode::FcvtSWU ||
+                op == Opcode::FcvtDW || op == Opcode::FcvtDWU) ? 32U : 64U;
+            const FpResult converted = FPU::from_integer(lhs,
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FcvtSD: case Opcode::FcvtDS: {
+            const FpResult converted = FPU::convert_format(id_ex_.fp_lhs,
+                op == Opcode::FcvtSD ? FpFormat::Binary64 : FpFormat::Binary32,
+                op == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64);
+            result = converted.value;
+            next_ex_mem.fp_flags = converted.flags;
+            break;
+        }
+        case Opcode::FmvXW: result = signed_word(static_cast<u32>(id_ex_.fp_lhs)); break;
+        case Opcode::FmvXD: result = id_ex_.fp_lhs; break;
+        case Opcode::FmvWX: result = FPU::box_single(static_cast<u32>(lhs)); break;
+        case Opcode::FmvDX: result = lhs; break;
         case Opcode::FclassS:
             result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary32);
             break;
