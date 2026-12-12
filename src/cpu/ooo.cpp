@@ -202,7 +202,23 @@ std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u8>& image) {
                 (static_cast<u32>(image[offset + 3U]) << 24U);
             lengths.push_back(4); original.push_back(raw); words.push_back(raw); offset += 4U;
         } else if ((half & 0x1FU) == 0x1FU) {
-            lengths.push_back(2); original.push_back(half); words.push_back(0xFFFFFFFFU); offset += 2U;
+            u8 length = 6U;
+            if ((half & 0x3FU) == 0x1FU) length = 6U;
+            else if ((half & 0x7FU) == 0x3FU) length = 8U;
+            else if ((half & 0x7FU) == 0x7FU) {
+                if (offset + 3U < image.size()) {
+                    const u16 second = static_cast<u16>(image[offset + 2U]) |
+                        (static_cast<u16>(image[offset + 3U]) << 8U);
+                    length = static_cast<u8>(10U + (((second >> 12U) & 7U) * 2U));
+                } else length = 10U;
+            }
+            u32 low_word = half;
+            if (offset + 3U < image.size())
+                low_word |= (static_cast<u32>(image[offset + 2U]) << 16U) |
+                    (static_cast<u32>(image[offset + 3U]) << 24U);
+            lengths.push_back(length); original.push_back(low_word);
+            words.push_back(0xFFFFFFFFU);
+            offset = std::min(image.size(), offset + static_cast<std::size_t>(length));
         } else {
             const auto expanded = RV64CDecompressor::decompress(half);
             lengths.push_back(2); original.push_back(half);
@@ -300,8 +316,8 @@ void OoOCore::reset() {
         const auto& instruction = program_[i];
         const u64 address = instruction.has_pc ? instruction.pc : static_cast<u64>(i) * 4U;
         const u8 length = instruction.has_pc ? instruction.instruction_length : 4U;
-        if (length != 2U && length != 4U)
-            throw Error(ErrorCode::InvalidConfiguration, "OoO instruction length must be 2 or 4 bytes");
+        if (length < 2U || (length & 1U) != 0)
+            throw Error(ErrorCode::InvalidConfiguration, "OoO instruction length must be an even number of bytes");
         if (!instruction_pcs_.empty() && address <= instruction_pcs_.back())
             throw Error(ErrorCode::InvalidConfiguration, "OoO instruction addresses must be strictly increasing");
         instruction_pcs_.push_back(address);
@@ -928,7 +944,7 @@ void OoOCore::complete(const Executing& item) {
             }
             target_index = static_cast<std::size_t>(target_it - instruction_pcs_.begin());
         }
-        entry->next_pc = static_cast<u64>(target_index) * 4U;
+        entry->next_pc = instruction_pcs_[target_index];
         recovery_pending_ = true;
         recovery_sequence_ = entry->sequence;
         recovery_target_ = target_index;
