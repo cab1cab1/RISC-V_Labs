@@ -412,14 +412,37 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
                 }
             }
 
+            cycle_t memory_delay = 0;
+            if (step_stats.memory_transactions != 0 && memory_access_latency_ != 0) {
+                const cycle_t transactions = static_cast<cycle_t>(step_stats.memory_transactions);
+                if (memory_access_latency_ > std::numeric_limits<cycle_t>::max() / transactions)
+                    throw Error(ErrorCode::InvalidConfiguration,
+                        "GPU memory latency overflows the cycle counter");
+                memory_delay = transactions * memory_access_latency_;
+            }
+
+            cycle_t bank_delay = 0;
             if (step_stats.memory_bank_conflicts != 0 && bank_conflict_penalty_ != 0) {
-                const cycle_t conflicts = step_stats.memory_bank_conflicts;
+                const cycle_t conflicts = static_cast<cycle_t>(step_stats.memory_bank_conflicts);
                 if (bank_conflict_penalty_ > std::numeric_limits<cycle_t>::max() / conflicts)
                     throw Error(ErrorCode::InvalidConfiguration,
                         "GPU bank-conflict penalty overflows the cycle counter");
-                warp_stall_cycles_[warp_index] = conflicts * bank_conflict_penalty_;
-                stats_.bank_conflict_stall_cycles += conflicts * bank_conflict_penalty_;
+                bank_delay = conflicts * bank_conflict_penalty_;
             }
+
+            if (memory_delay > std::numeric_limits<cycle_t>::max() - bank_delay ||
+                memory_delay + bank_delay >
+                    std::numeric_limits<cycle_t>::max() - warp_stall_cycles_[warp_index] ||
+                memory_delay > std::numeric_limits<cycle_t>::max() -
+                    stats_.memory_latency_stall_cycles ||
+                bank_delay > std::numeric_limits<cycle_t>::max() -
+                    stats_.bank_conflict_stall_cycles) {
+                throw Error(ErrorCode::InvalidConfiguration,
+                    "GPU memory stall accounting overflows the cycle counter");
+            }
+            warp_stall_cycles_[warp_index] += memory_delay + bank_delay;
+            stats_.memory_latency_stall_cycles += memory_delay;
+            stats_.bank_conflict_stall_cycles += bank_delay;
         }
         if (issued_this_cycle) ++stats_.instructions;
         tick();
