@@ -141,7 +141,9 @@ experimental OoO engine, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
-`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model exposes serialized LR/SC and the AMO.W/AMO.D operation family. Reservations are tracked per core at an aligned 8-byte granule and invalidated by stores overlapping that granule. The functional multicore executor schedules interpreter cores in deterministic round-robin order over this interface. The OoO core can also attach to the same coherent-memory model. This is not a cycle-accurate multicore pipeline, simultaneous-request interconnect, complete RVWMO implementation, or network-on-chip timing model.
+`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model exposes serialized LR/SC and the AMO.W/AMO.D operation family. Reservations are tracked per core at an aligned 8-byte granule and invalidated by stores overlapping that granule. The functional multicore executor schedules interpreter cores in deterministic round-robin order over this interface. The OoO core can also attach to the same coherent-memory model.
+
+A separate `MulticorePipelineSystem` advances multiple five-stage in-order cores once per global tick. Each core uses a private L1 in a shared L1/L2 `CacheHierarchy`, so data-access latency stalls that core while other cores continue to advance. This provides deterministic lockstep pipeline scheduling and cross-core store/load visibility; it is not a simultaneous-request interconnect, a full cache-coherence protocol combined with the MESI model, a complete RVWMO implementation, or a network-on-chip timing model.
 
 ### GPU
 
@@ -222,9 +224,10 @@ experimental foundations:
    instruction families are outstanding. RV64C decompression and variable-length
    fetch are integrated into the interpreter and five-stage pipeline for the
    compressed integer subset; remaining C encodings and corner cases remain.
-6. A deterministic round-robin multicore functional executor runs interpreter
-   cores against shared coherent memory. It is not a cycle-accurate multicore
-   pipeline or a complete RVWMO concurrency simulator.
+6. Deterministic round-robin interpreter cores run against shared coherent
+   memory. A separate lockstep multicore five-stage pipeline uses per-core L1
+   and shared L2 caches with modeled memory stalls. Neither model is a complete
+   RVWMO concurrency simulator or a simultaneous-request interconnect.
 7. GPU timing supports configurable shared-memory bank counts, bank ports,
    per-conflict penalties, per-transaction global-memory latency, and a
    configurable round-robin warp issue width. GPU cache hierarchies, queues,
