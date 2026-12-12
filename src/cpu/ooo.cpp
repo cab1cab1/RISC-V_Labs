@@ -55,7 +55,7 @@ std::vector<OoInstruction> decode_rv64_stream(const std::vector<u32>& words,
         }
         case Opcode::Jalr:
             out.opcode = ins.rd == 0 ? OoOpcode::JumpRegister : OoOpcode::JumpRegisterAndLink;
-            out.link_value = static_cast<u64>((pc + 1U) * 4U);
+            out.link_value = pcs[pc] + lengths[pc];
             break;
         case Opcode::Lui:
             out.opcode = OoOpcode::LoadUpperImmediate;
@@ -112,7 +112,7 @@ std::vector<OoInstruction> decode_rv64_stream(const std::vector<u32>& words,
         case Opcode::Sraiw: out.opcode = OoOpcode::ShiftRightArithmeticImmediateWord; break;
         case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
         case Opcode::Bltu: case Opcode::Bgeu: {
-            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
+            const i64 target_bytes = static_cast<i64>(pcs[pc]) + ins.immediate;
             switch (ins.opcode) {
             case Opcode::Beq: out.opcode = OoOpcode::BranchEqual; break;
             case Opcode::Bne: out.opcode = OoOpcode::BranchNotEqual; break;
@@ -291,6 +291,23 @@ void OoOCore::reset() {
     stats_ = {};
     trap_ = {};
     csrs_.reset();
+    instruction_pcs_.clear();
+    instruction_lengths_.clear();
+    instruction_pcs_.reserve(program_.size());
+    instruction_lengths_.reserve(program_.size());
+    instruction_alignment_ = 4;
+    for (std::size_t i = 0; i < program_.size(); ++i) {
+        const auto& instruction = program_[i];
+        const u64 address = instruction.has_pc ? instruction.pc : static_cast<u64>(i) * 4U;
+        const u8 length = instruction.has_pc ? instruction.instruction_length : 4U;
+        if (length != 2U && length != 4U)
+            throw Error(ErrorCode::InvalidConfiguration, "OoO instruction length must be 2 or 4 bytes");
+        if (!instruction_pcs_.empty() && address <= instruction_pcs_.back())
+            throw Error(ErrorCode::InvalidConfiguration, "OoO instruction addresses must be strictly increasing");
+        instruction_pcs_.push_back(address);
+        instruction_lengths_.push_back(length);
+        if (instruction.compressed_mode) instruction_alignment_ = 2;
+    }
 
     // Physical register zero is the immutable architectural x0.
     physical_[0] = {0, true};
@@ -356,8 +373,8 @@ void OoOCore::dispatch() {
 
         ReorderEntry reorder{};
         reorder.sequence = next_sequence_++;
-        reorder.pc = static_cast<u64>(pc_) * 4U;
-        reorder.next_pc = static_cast<u64>(pc_ + 1U) * 4U;
+        reorder.pc = instruction_pcs_[pc_];
+        reorder.next_pc = instruction_pcs_[pc_] + instruction_lengths_[pc_];
         reorder.halt = instruction.opcode == OoOpcode::Halt;
         reorder.complete = reorder.halt;
         ReservationEntry station{};
