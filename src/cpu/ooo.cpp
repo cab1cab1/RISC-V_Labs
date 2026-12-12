@@ -472,6 +472,7 @@ void OoOCore::dispatch() {
         station.rob_index = reorder.sequence;
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
+        station.memory_width = instruction.memory_width;
         station.link_value = instruction.link_value;
         station.branch_target_bytes = instruction.branch_target_bytes;
         station.source1_fp = instruction.fp_source1;
@@ -615,7 +616,8 @@ void OoOCore::issue() {
                 continue;
             }
         }
-        if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store || it->opcode == OoOpcode::Fence) &&
+        if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store ||
+             it->opcode == OoOpcode::FpLoad || it->opcode == OoOpcode::FpStore || it->opcode == OoOpcode::Fence) &&
             !memory_issue_allowed(*it)) { ++stats_.load_queue_stalls; ++it; continue; }
         const bool is_branch = it->opcode == OoOpcode::BranchEqual || it->opcode == OoOpcode::BranchNotEqual ||
             it->opcode == OoOpcode::BranchLessThan || it->opcode == OoOpcode::BranchGreaterEqual ||
@@ -673,7 +675,8 @@ void OoOCore::issue() {
             ++stats_.issued;
             continue;
         }
-        if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store) {
+        if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store ||
+            it->opcode == OoOpcode::FpLoad || it->opcode == OoOpcode::FpStore) {
             const auto queue = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
                 [&](const LoadStoreEntry& entry) { return entry.sequence == it->rob_index; });
             if (queue == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO LSQ entry missing");
@@ -700,10 +703,12 @@ void OoOCore::issue() {
             }
             rob_entry->memory_width = queue->width;
             rob_entry->store_value = queue->data;
-            if (it->opcode == OoOpcode::Load) {
+            if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::FpLoad) {
                 u64 value = 0;
                 try {
                     value = execute_load(*it);
+                    if (it->opcode == OoOpcode::FpLoad && queue->width == 4U)
+                        value = FPU::box_single(static_cast<u32>(value));
                 } catch (const Error& error) {
                     if (error.code() != ErrorCode::OutOfBounds) throw;
                     rob_entry->fault = true;
@@ -717,17 +722,21 @@ void OoOCore::issue() {
                     continue;
                 }
                 if (it->destination != no_register) {
-                    physical_[it->destination].value = value;
-                    physical_[it->destination].ready = true;
+                    auto& destination = it->destination_fp
+                        ? fp_physical_[it->destination] : physical_[it->destination];
+                    destination.value = value;
+                    destination.ready = true;
                 }
                 rob_entry->result = value;
                 rob_entry->complete = true;
                 ++stats_.completed;
                 for (auto& waiting : stations_) {
-                    if (waiting.source1 == it->destination && it->destination != no_register) {
+                    if (waiting.source1 == it->destination && waiting.source1_fp == it->destination_fp &&
+                        it->destination != no_register) {
                         waiting.value1 = value; waiting.source1_ready = true;
                     }
-                    if (waiting.source2 == it->destination && it->destination != no_register) {
+                    if (waiting.source2 == it->destination && waiting.source2_fp == it->destination_fp &&
+                        it->destination != no_register) {
                         waiting.value2 = value; waiting.source2_ready = true;
                     }
                 }
