@@ -516,8 +516,12 @@ void CPU::step() {
             case Opcode::FleS: case Opcode::FleD: operation = FpOperation::LessEqual; break;
             default: break;
             }
-            result = FPU::execute(operation, fp_registers_[ins.rs1], fp_registers_[ins.rs2],
+            const FpResult fp_result = FPU::execute_with_flags(operation,
+                fp_registers_[ins.rs1], fp_registers_[ins.rs2],
                 single ? FpFormat::Binary32 : FpFormat::Binary64);
+            result = fp_result.value;
+            if (fp_result.flags != 0)
+                csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | fp_result.flags);
             const bool compare = operation == FpOperation::Equal ||
                 operation == FpOperation::LessThan || operation == FpOperation::LessEqual;
             if (compare) write_rd = true;
