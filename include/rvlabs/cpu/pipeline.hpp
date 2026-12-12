@@ -93,6 +93,7 @@ private:
     address_t fetch_pc_ = 0;
     bool halted_ = false;
     bool stop_fetch_ = false;
+    bool interrupt_draining_ = false;
     Statistics stats_{};
     simulation::TraceRecorder* trace_ = nullptr;
     Latch if_id_{};

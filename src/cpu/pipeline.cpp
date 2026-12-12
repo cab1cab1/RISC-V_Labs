@@ -48,6 +48,7 @@ void PipelineCPU::set_entry_point(address_t pc) {
     fetch_pc_ = pc;
     halted_ = false;
     stop_fetch_ = false;
+    interrupt_draining_ = false;
 }
 
 void PipelineCPU::reset() {
@@ -56,6 +57,7 @@ void PipelineCPU::reset() {
     fetch_pc_ = 0;
     halted_ = false;
     stop_fetch_ = false;
+    interrupt_draining_ = false;
     predictor_.reset();
     csrs_.reset();
     stats_ = {};
@@ -289,6 +291,34 @@ void PipelineCPU::tick() {
         ++stats_.retired;
     }
     csrs_.set_counters(stats_.cycles, stats_.retired);
+
+    // Machine interrupts are accepted only at an architectural instruction
+    // boundary. Stop fetching as soon as one is observed, then let every older
+    // instruction (including a variable-latency MEM operation) retire before
+    // recording mepc and redirecting to the handler.
+    u64 interrupt_cause = 0;
+    if (!halted_ && !interrupt_draining_ &&
+        csrs_.pending_interrupt(interrupt_cause)) {
+        interrupt_draining_ = true;
+        stop_fetch_ = true;
+    }
+    if (halted_) {
+        interrupt_draining_ = false;
+    } else if (interrupt_draining_ && !if_id_.valid && !id_ex_.valid &&
+               !ex_mem_.valid && !pending_mem_wb_.valid &&
+               memory_wait_cycles_ == 0) {
+        if (csrs_.pending_interrupt(interrupt_cause)) {
+            fetch_pc_ = csrs_.enter_interrupt(interrupt_cause, fetch_pc_);
+            ++stats_.traps;
+            if (trace_ != nullptr) {
+                trace_->record({stats_.cycles, "cpu", "interrupt",
+                    std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                    csrs_.read(CSRFile::MEPC), 0, csrs_.read(CSRFile::MCAUSE)});
+            }
+        }
+        interrupt_draining_ = false;
+        stop_fetch_ = false;
+    }
 
     // A variable-latency data access freezes the pipeline behind MEM.
     if (memory_wait_cycles_ != 0) {
