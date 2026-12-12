@@ -169,6 +169,7 @@ with the generated platform packages attached.
 - [x] Pipeline execution for the implemented RV64I integer subset (differential coverage)
 - [x] Machine CSR file, privilege checks, trap entry/return, and vectored interrupt address calculation (standalone subsystem)
 - [x] Integrate machine CSR instructions, ECALL, MRET, illegal-instruction, instruction/data access, and alignment traps into interpreter and pipeline
+- [x] Machine-level software/timer/external interrupt selection and instruction-boundary delivery in the functional interpreter (in-order pipeline delivery remains outstanding)
 - [ ] Cycle-accurate component timing
 - [x] Standalone configurable cache model (direct-mapped / set-associative / fully-associative; LRU / FIFO / deterministic random; write-through, no-write-allocate)
 - [x] Private-L1/shared-L2 cache hierarchy with modeled latency, write-through updates, and peer-L1 invalidation (separate from the MESI-like coherence model)
