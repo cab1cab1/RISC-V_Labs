@@ -115,6 +115,12 @@ Instruction Decoder::decode(u32 raw) const {
         else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
         break;
     case 0x53: {
+        // FCLASS.S / FCLASS.D are integer-destination operations.
+        if ((out.funct7 == 0x70U || out.funct7 == 0x71U) &&
+            out.funct3 == 1U && out.rs2 == 0U) {
+            out.opcode = out.funct7 == 0x70U ? Opcode::FclassS : Opcode::FclassD;
+            break;
+        }
         const bool is_single = out.funct7 == 0x00 || out.funct7 == 0x04 ||
             out.funct7 == 0x08 || out.funct7 == 0x0C || out.funct7 == 0x10 ||
             out.funct7 == 0x14 || out.funct7 == 0x50;
@@ -498,6 +504,14 @@ void CPU::step() {
         case Opcode::Sllw: result = sext32(static_cast<u32>(a) << (b & 31U)); write_rd = true; break;
         case Opcode::Srlw: result = sext32(static_cast<u32>(a) >> (b & 31U)); write_rd = true; break;
         case Opcode::Sraw: result = sext32(std::bit_cast<u32>(std::bit_cast<std::int32_t>(static_cast<u32>(a)) >> (b & 31U))); write_rd = true; break;
+        case Opcode::FclassS:
+            result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary32);
+            write_rd = true;
+            break;
+        case Opcode::FclassD:
+            result = FPU::classify(fp_registers_[ins.rs1], FpFormat::Binary64);
+            write_rd = true;
+            break;
         case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
         case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
         case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
