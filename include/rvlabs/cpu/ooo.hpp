@@ -48,6 +48,10 @@ struct OoInstruction {
     bool csr_immediate = false;
     bool branch_target_bytes = false;
     u32 raw = 0;
+    u64 pc = 0;
+    u8 instruction_length = 4;
+    bool has_pc = false;
+    bool compressed_mode = false;
 };
 
 enum class OoOTrapCause : u64 {
@@ -113,6 +117,8 @@ public:
 
     // Decode a raw 32-bit RV64 program into the supported OoO micro-op subset.
     [[nodiscard]] static std::vector<OoInstruction> decode_rv64(const std::vector<u32>& program);
+    // Decode a little-endian byte image containing mixed 16-bit RV64C and 32-bit instructions.
+    [[nodiscard]] static std::vector<OoInstruction> decode_rv64c(const std::vector<u8>& image);
 
     void reset();
     void tick();
@@ -125,7 +131,7 @@ public:
     [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
     [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
-    [[nodiscard]] u64 pc() const noexcept { return static_cast<u64>(pc_) * 4U; }
+    [[nodiscard]] u64 pc() const noexcept { return architectural_pc_; }
     [[nodiscard]] std::size_t reorder_buffer_size() const noexcept { return rob_.size(); }
     [[nodiscard]] std::size_t reservation_station_size() const noexcept { return stations_.size(); }
 
@@ -191,6 +197,9 @@ private:
     };
 
     std::vector<OoInstruction> program_;
+    std::vector<u64> instruction_pcs_;
+    std::vector<u8> instruction_lengths_;
+    u8 instruction_alignment_ = 4;
     OoOConfig config_;
     memory::Memory* memory_ = nullptr;
     memory::CoherentMemory* coherent_ = nullptr;
