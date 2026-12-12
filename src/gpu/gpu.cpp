@@ -354,6 +354,10 @@ void GPU::reset() {
     cycles_ = 0;
     stats_ = {};
     warp_stall_cycles_.assign(warps_.size(), 0);
+    resident_warps_.assign(warps_.size(), false);
+    compute_unit_resident_counts_.assign(compute_unit_count_, 0);
+    next_warp_for_compute_unit_.assign(compute_unit_count_, 0);
+    outstanding_memory_requests_.clear();
     next_warp_ = 0;
     for (auto& current_warp : warps_) current_warp.reset();
 }
@@ -369,6 +373,90 @@ void GPU::set_shared_memory_bank_ports(std::size_t ports) {
 void GPU::set_warp_issue_width(std::size_t width) {
     if (width == 0) throw Error(ErrorCode::InvalidConfiguration, "GPU warp issue width must be non-zero");
     warp_issue_width_ = width;
+}
+void GPU::set_compute_unit_count(std::size_t count) {
+    if (count == 0) throw Error(ErrorCode::InvalidConfiguration, "GPU must have at least one compute unit");
+    compute_unit_count_ = count;
+}
+void GPU::set_max_resident_warps_per_compute_unit(std::size_t count) {
+    if (count == 0) throw Error(ErrorCode::InvalidConfiguration, "Compute units must support at least one resident warp");
+    max_resident_warps_per_compute_unit_ = count;
+}
+void GPU::set_register_file_registers_per_compute_unit(std::size_t count) {
+    if (count < Warp::SIZE * Lane::REGISTER_COUNT)
+        throw Error(ErrorCode::InvalidConfiguration, "Register file must hold at least one complete warp");
+    register_file_registers_per_compute_unit_ = count;
+}
+void GPU::set_shared_memory_capacity_per_compute_unit(std::size_t bytes) {
+    shared_memory_capacity_per_compute_unit_ = bytes;
+    if (shared_memory_per_warp_ > bytes)
+        throw Error(ErrorCode::InvalidConfiguration, "Per-warp shared-memory allocation exceeds compute-unit capacity");
+}
+void GPU::set_shared_memory_per_warp(std::size_t bytes) {
+    if (bytes > shared_memory_capacity_per_compute_unit_)
+        throw Error(ErrorCode::InvalidConfiguration, "Per-warp shared-memory allocation exceeds compute-unit capacity");
+    shared_memory_per_warp_ = bytes;
+}
+void GPU::set_memory_request_queue_capacity(std::size_t requests) {
+    if (requests == 0) throw Error(ErrorCode::InvalidConfiguration, "GPU memory request queue must have non-zero capacity");
+    memory_request_queue_capacity_ = requests;
+}
+void GPU::set_memory_request_issue_width(std::size_t requests_per_cycle) {
+    if (requests_per_cycle == 0)
+        throw Error(ErrorCode::InvalidConfiguration, "GPU memory request issue width must be non-zero");
+    memory_request_issue_width_ = requests_per_cycle;
+}
+void GPU::enable_global_cache(memory::CacheConfig config, memory::CachePolicy policy,
+                              memory::ReplacementPolicy replacement) {
+    global_cache_config_ = config;
+    global_cache_policy_ = policy;
+    global_cache_replacement_ = replacement;
+    global_cache_enabled_ = true;
+}
+
+std::size_t GPU::resident_warp_limit_per_compute_unit() const {
+    constexpr std::size_t registers_per_warp = Warp::SIZE * Lane::REGISTER_COUNT;
+    std::size_t limit = std::min(max_resident_warps_per_compute_unit_,
+        register_file_registers_per_compute_unit_ / registers_per_warp);
+    if (shared_memory_per_warp_ != 0)
+        limit = std::min(limit, shared_memory_capacity_per_compute_unit_ / shared_memory_per_warp_);
+    return limit;
+}
+
+std::size_t GPU::memory_transaction_count(const Warp& current_warp,
+                                          const Instruction& instruction) const {
+    if (instruction.opcode != Opcode::Load32 && instruction.opcode != Opcode::Store32)
+        return 0;
+    std::set<address_t> sectors;
+    const auto mask = current_warp.active_mask();
+    for (std::size_t lane_index = 0; lane_index < Warp::SIZE; ++lane_index) {
+        if (!mask.test(lane_index)) continue;
+        const address_t address = current_warp.lane(lane_index).read_address_register(instruction.rs1) +
+            static_cast<address_t>(instruction.immediate);
+        sectors.insert(address / 128U);
+    }
+    return sectors.size();
+}
+
+void GPU::refill_compute_units() {
+    const std::size_t limit = resident_warp_limit_per_compute_unit();
+    for (std::size_t cu = 0; cu < compute_unit_count_; ++cu) {
+        for (std::size_t index = cu; index < warps_.size(); index += compute_unit_count_) {
+            if (resident_warps_[index] && warps_[index].complete()) {
+                resident_warps_[index] = false;
+                --compute_unit_resident_counts_[cu];
+            }
+        }
+        while (compute_unit_resident_counts_[cu] < limit &&
+               next_warp_for_compute_unit_[cu] < warps_.size()) {
+            const std::size_t index = next_warp_for_compute_unit_[cu];
+            next_warp_for_compute_unit_[cu] += compute_unit_count_;
+            if (warps_[index].complete()) continue;
+            resident_warps_[index] = true;
+            ++compute_unit_resident_counts_[cu];
+            ++stats_.warp_launches;
+        }
+    }
 }
 
 void GPU::tick() { ++cycles_; }
@@ -387,29 +475,93 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
     cycles_ = 0;
     stats_ = {};
     warp_stall_cycles_.assign(warps_.size(), 0);
+    resident_warps_.assign(warps_.size(), false);
+    compute_unit_resident_counts_.assign(compute_unit_count_, 0);
+    next_warp_for_compute_unit_.assign(compute_unit_count_, 0);
+    outstanding_memory_requests_.clear();
+    next_warp_ = 0;
+    if (resident_warp_limit_per_compute_unit() == 0)
+        throw Error(ErrorCode::InvalidConfiguration, "GPU resource configuration cannot admit a resident warp");
+
+    std::unique_ptr<memory::Cache> global_cache;
+    if (global_cache_enabled_) {
+        if (memory == nullptr)
+            throw Error(ErrorCode::IllegalOperation, "GPU global cache requires a backing memory");
+        global_cache = std::make_unique<memory::Cache>(*memory, global_cache_config_,
+            global_cache_policy_, global_cache_replacement_);
+    }
+
     for (auto& current_warp : warps_) current_warp.begin_program();
+    const std::size_t initial_limit = resident_warp_limit_per_compute_unit();
+    for (std::size_t cu = 0; cu < compute_unit_count_; ++cu) {
+        for (std::size_t slot = 0; slot < initial_limit; ++slot) {
+            const std::size_t index = cu + slot * compute_unit_count_;
+            if (index >= warps_.size()) break;
+            resident_warps_[index] = true;
+            ++compute_unit_resident_counts_[cu];
+            ++stats_.warp_launches;
+        }
+        next_warp_for_compute_unit_[cu] = cu + initial_limit * compute_unit_count_;
+    }
 
     while (!warps_.empty() && !std::all_of(warps_.begin(), warps_.end(),
         [](const Warp& current) { return current.complete(); })) {
         if (max_cycles != 0 && cycles_ >= max_cycles)
             throw Error(ErrorCode::SimulationError, "GPU cycle limit reached before program completion");
 
+        refill_compute_units();
+        u64 completed_this_cycle = 0;
+        outstanding_memory_requests_.erase(
+            std::remove_if(outstanding_memory_requests_.begin(), outstanding_memory_requests_.end(),
+                [&](const auto& request) {
+                    if (request.first > cycles_) return false;
+                    ++completed_this_cycle;
+                    if (trace_ != nullptr)
+                        trace_->record({cycles_, "gpu", "global_memory_complete",
+                            std::numeric_limits<u32>::max(), static_cast<u32>(request.second), 0, 0, 1});
+                    return true;
+                }), outstanding_memory_requests_.end());
+        stats_.memory_requests_completed += completed_this_cycle;
+
+        u64 resident_this_cycle = 0;
+        u64 active_compute_units = 0;
+        for (const std::size_t count : compute_unit_resident_counts_) {
+            resident_this_cycle += count;
+            if (count != 0) ++active_compute_units;
+        }
+        stats_.resident_warp_cycles += resident_this_cycle;
+        stats_.compute_unit_active_cycles += active_compute_units;
+        stats_.max_resident_warps = std::max(stats_.max_resident_warps, resident_this_cycle);
+
         bool issued_this_cycle = false;
         std::size_t issued_warps = 0;
+        std::size_t memory_requests_issued_this_cycle = 0;
         const std::size_t issue_limit = warp_issue_width_ == 0 ? warps_.size() : warp_issue_width_;
         const std::size_t start_warp = next_warp_;
         for (std::size_t offset = 0; offset < warps_.size() && issued_warps < issue_limit; ++offset) {
             const std::size_t warp_index = (start_warp + offset) % warps_.size();
             auto& current_warp = warps_[warp_index];
-            if (current_warp.complete()) continue;
+            if (!resident_warps_[warp_index] || current_warp.complete()) continue;
             if (warp_stall_cycles_[warp_index] != 0) {
                 --warp_stall_cycles_[warp_index];
                 ++stats_.memory_stall_cycles;
                 continue;
             }
+
             const u32 instruction_pc = current_warp.program_counter();
+            std::size_t requested_transactions = 0;
+            if (instruction_pc < program.size())
+                requested_transactions = memory_transaction_count(current_warp, program[instruction_pc]);
+            if (requested_transactions != 0 &&
+                (outstanding_memory_requests_.size() >= memory_request_queue_capacity_ ||
+                 memory_requests_issued_this_cycle >= memory_request_issue_width_)) {
+                ++stats_.memory_queue_stall_cycles;
+                continue;
+            }
+
             Warp::StepStatistics step_stats{};
-            const bool issued = current_warp.step(program, memory, step_stats, shared_memory_banks_, shared_memory_bank_ports_);
+            const bool issued = current_warp.step(program, memory, step_stats,
+                shared_memory_banks_, shared_memory_bank_ports_, global_cache.get());
             if (!issued) continue;
             issued_this_cycle = true;
             ++issued_warps;
@@ -433,12 +585,16 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             }
 
             cycle_t memory_delay = 0;
-            if (step_stats.memory_transactions != 0 && memory_access_latency_ != 0) {
-                const cycle_t transactions = static_cast<cycle_t>(step_stats.memory_transactions);
-                if (memory_access_latency_ > std::numeric_limits<cycle_t>::max() / transactions)
-                    throw Error(ErrorCode::InvalidConfiguration,
-                        "GPU memory latency overflows the cycle counter");
-                memory_delay = transactions * memory_access_latency_;
+            if (step_stats.memory_transactions != 0) {
+                if (global_cache != nullptr) {
+                    memory_delay = step_stats.memory_access_latency;
+                } else if (memory_access_latency_ != 0) {
+                    const cycle_t transactions = static_cast<cycle_t>(step_stats.memory_transactions);
+                    if (memory_access_latency_ > std::numeric_limits<cycle_t>::max() / transactions)
+                        throw Error(ErrorCode::InvalidConfiguration,
+                            "GPU memory latency overflows the cycle counter");
+                    memory_delay = transactions * memory_access_latency_;
+                }
             }
 
             cycle_t bank_delay = 0;
@@ -463,9 +619,31 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             warp_stall_cycles_[warp_index] += memory_delay + bank_delay;
             stats_.memory_latency_stall_cycles += memory_delay;
             stats_.bank_conflict_stall_cycles += bank_delay;
+
+            if (step_stats.memory_transactions != 0) {
+                const cycle_t request_latency = std::max<cycle_t>(1, memory_delay + bank_delay);
+                if (request_latency > std::numeric_limits<cycle_t>::max() - cycles_ - 1U)
+                    throw Error(ErrorCode::InvalidConfiguration, "GPU request completion cycle overflows");
+                outstanding_memory_requests_.push_back({cycles_ + 1U + request_latency, warp_index});
+                ++memory_requests_issued_this_cycle;
+                ++stats_.memory_requests_issued;
+                stats_.max_memory_queue_depth = std::max<u64>(stats_.max_memory_queue_depth,
+                    outstanding_memory_requests_.size());
+                if (trace_ != nullptr)
+                    trace_->record({cycles_ + 1U, "gpu", "global_memory_request",
+                        std::numeric_limits<u32>::max(), static_cast<u32>(warp_index),
+                        instruction_pc, 0, step_stats.memory_transactions});
+            }
         }
         if (issued_this_cycle) ++stats_.instructions;
         tick();
+    }
+
+    if (global_cache != nullptr) {
+        const auto& cache_stats = global_cache->statistics();
+        stats_.global_cache_hits = cache_stats.hits;
+        stats_.global_cache_misses = cache_stats.misses;
+        stats_.global_cache_evictions = cache_stats.evictions;
     }
 }
 
