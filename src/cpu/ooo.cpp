@@ -39,11 +39,8 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         switch (ins.opcode) {
         case Opcode::Jal: {
             const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
-            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
-                static_cast<u64>(target_bytes / 4) >= program.size())
-                throw Error(ErrorCode::InvalidInstruction, "OoO JAL target is outside the encoded program");
             out.opcode = ins.rd == 0 ? OoOpcode::Jump : OoOpcode::JumpAndLink;
-            out.immediate = target_bytes / 4;
+            out.immediate = target_bytes;
             out.link_value = static_cast<u64>((pc + 1U) * 4U);
             break;
         }
@@ -107,9 +104,6 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
         case Opcode::Bltu: case Opcode::Bgeu: {
             const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
-            if (target_bytes < 0 || (target_bytes & 3) != 0 ||
-                static_cast<u64>(target_bytes / 4) >= program.size())
-                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the encoded program");
             switch (ins.opcode) {
             case Opcode::Beq: out.opcode = OoOpcode::BranchEqual; break;
             case Opcode::Bne: out.opcode = OoOpcode::BranchNotEqual; break;
@@ -119,7 +113,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
             case Opcode::Bgeu: out.opcode = OoOpcode::BranchGreaterEqualUnsigned; break;
             default: break;
             }
-            out.immediate = target_bytes / 4;
+            out.immediate = target_bytes;
             break;
         }
         case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
@@ -335,12 +329,7 @@ void OoOCore::dispatch() {
             instruction.opcode == OoOpcode::BranchLessThan || instruction.opcode == OoOpcode::BranchGreaterEqual ||
             instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
             instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned;
-        if (reorder.branch) {
-            if (instruction.opcode != OoOpcode::JumpRegister && instruction.opcode != OoOpcode::JumpRegisterAndLink &&
-                (instruction.immediate < 0 || static_cast<u64>(instruction.immediate) >= program_.size()))
-                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the program");
-            reorder.rename_checkpoint = rename_map_;
-        }
+        if (reorder.branch) reorder.rename_checkpoint = rename_map_;
 
         if (instruction.opcode != OoOpcode::Halt) {
             if (instruction.rs1 >= architectural_registers ||
@@ -843,7 +832,20 @@ void OoOCore::complete(const Executing& item) {
             }
             target_index = static_cast<std::size_t>(target_bytes / 4U);
         } else {
-            target_index = static_cast<std::size_t>(item.operation.immediate);
+            const i64 target_bytes = item.operation.immediate;
+            if ((target_bytes & 3) != 0) {
+                entry->fault = true;
+                entry->fault_cause = OoOTrapCause::InstructionAddressMisaligned;
+                entry->fault_value = static_cast<u64>(target_bytes);
+                return;
+            }
+            if (target_bytes < 0 || static_cast<u64>(target_bytes / 4) >= program_.size()) {
+                entry->fault = true;
+                entry->fault_cause = OoOTrapCause::InstructionAccessFault;
+                entry->fault_value = static_cast<u64>(target_bytes);
+                return;
+            }
+            target_index = static_cast<std::size_t>(target_bytes / 4);
         }
         entry->next_pc = static_cast<u64>(target_index) * 4U;
         recovery_pending_ = true;
@@ -987,6 +989,7 @@ void OoOCore::retire() {
             entry.opcode == OoOpcode::CsrReadClear || entry.opcode == OoOpcode::CsrReadWriteImmediate ||
             entry.opcode == OoOpcode::CsrReadSetImmediate || entry.opcode == OoOpcode::CsrReadClearImmediate) {
             try {
+                csrs_.set_counters(stats_.cycles, stats_.retired);
                 const u16 address = entry.csr_address;
                 const u64 old_value = csrs_.read(address);
                 const u64 source = entry.csr_source;
@@ -1056,6 +1059,7 @@ void OoOCore::retire() {
         architectural_pc_ = entry.next_pc;
         ++stats_.retired;
         ++count;
+        csrs_.set_counters(stats_.cycles, stats_.retired);
         u64 interrupt_cause = 0;
         if (!halted_ && csrs_.pending_interrupt(interrupt_cause)) {
             take_interrupt(interrupt_cause);
