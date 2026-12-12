@@ -605,6 +605,38 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | 0x03U;
     };
+    const auto encode_fp_load = [](int immediate, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x07U;
+    };
+    const auto encode_fp_store = [](int immediate, int rs2, int rs1, int funct3) {
+        const rvlabs::u32 value = static_cast<rvlabs::u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | 0x27U;
+    };
+    rvlabs::memory::Memory fp_memory(1024);
+    fp_memory.write32(256, 0x3FC00000U);
+    fp_memory.write64(264, 0x4000000000000000ULL);
+    const std::vector<rvlabs::u32> fp_memory_program{
+        encode_i_raw(256, 0, 0, 8),
+        encode_fp_load(0, 8, 2, 1),   // FLW f1,0(x8)
+        encode_fp_store(4, 1, 8, 2),  // FSW f1,4(x8)
+        encode_fp_load(8, 8, 3, 2),   // FLD f2,8(x8)
+        encode_fp_store(16, 2, 8, 3), // FSD f2,16(x8)
+        0x00100073U
+    };
+    OoOCore fp_memory_core(OoOCore::decode_rv64(fp_memory_program), fp_memory);
+    fp_memory_core.run(300);
+    CHECK(fp_memory_core.read_fp_register(1) == FPU::box_single(0x3FC00000U));
+    CHECK(fp_memory_core.read_fp_register(2) == 0x4000000000000000ULL);
+    CHECK(fp_memory.read32(260) == 0x3FC00000U);
+    CHECK(fp_memory.read64(272) == 0x4000000000000000ULL);
+
     const std::vector<rvlabs::u32> decoded_memory_program{
         encode_i_raw(320, 0, 0, 1),
         encode_i_raw(55, 0, 0, 2),
