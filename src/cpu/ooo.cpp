@@ -831,6 +831,10 @@ void OoOCore::complete(const Executing& item) {
                     ? OoOTrapCause::InstructionAddressMisaligned
                     : OoOTrapCause::InstructionAccessFault;
                 entry->fault_value = target_bytes;
+                if (entry->fault_cause == OoOTrapCause::InstructionAccessFault) {
+                    entry->fault_pc = target_bytes;
+                    entry->has_fault_pc = true;
+                }
                 return;
             }
             target_index = static_cast<std::size_t>(target_bytes / 4U);
@@ -911,7 +915,8 @@ void OoOCore::flush_speculation() {
 }
 
 void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value) {
-    trap_ = {true, entry.pc, cause, value};
+    const u64 trap_pc = entry.has_fault_pc ? entry.fault_pc : entry.pc;
+    trap_ = {true, trap_pc, cause, value};
     TrapCause architectural_cause = TrapCause::IllegalInstruction;
     switch (cause) {
     case OoOTrapCause::InstructionAddressMisaligned: architectural_cause = TrapCause::InstructionAddressMisaligned; break;
@@ -925,7 +930,7 @@ void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value
     case OoOTrapCause::EnvironmentCallFromUser: architectural_cause = TrapCause::EnvironmentCallFromUser; break;
     case OoOTrapCause::EnvironmentCallFromMachine: architectural_cause = TrapCause::EnvironmentCallFromMachine; break;
     }
-    const address_t target = csrs_.enter_trap(architectural_cause, entry.pc, value);
+    const address_t target = csrs_.enter_trap(architectural_cause, trap_pc, value);
     flush_speculation();
     if ((target & 3U) != 0 || target / 4U >= program_.size()) {
         pc_ = program_.size();
