@@ -278,9 +278,26 @@ FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, uns
 FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination) {
     if (source == destination) return {value, 0};
     if (source == FpFormat::Binary32 && destination == FpFormat::Binary64) {
-        const float input = std::bit_cast<float>(unbox_single(value));
+        const u32 bits = unbox_single(value);
+        const bool nan = (bits & 0x7F800000U) == 0x7F800000U &&
+            (bits & 0x007FFFFFU) != 0;
+        if (nan) {
+            const bool signaling = (bits & 0x00400000U) == 0;
+            return {canonical_nan(FpFormat::Binary64),
+                static_cast<u8>(signaling ? 0x10U : 0U)};
+        }
+        const float input = std::bit_cast<float>(bits);
         return {std::bit_cast<u64>(static_cast<double>(input)), 0};
     }
+
+    const bool nan = (value & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL &&
+        (value & 0x000FFFFFFFFFFFFFULL) != 0;
+    if (nan) {
+        const bool signaling = (value & 0x0008000000000000ULL) == 0;
+        return {canonical_nan(FpFormat::Binary32),
+            static_cast<u8>(signaling ? 0x10U : 0U)};
+    }
+
     const double input = std::bit_cast<double>(value);
     std::fenv_t environment{};
     (void)std::fegetenv(&environment);

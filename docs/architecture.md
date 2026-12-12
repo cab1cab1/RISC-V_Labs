@@ -106,9 +106,7 @@ floating-point operations and stores until older FP results reach writeback.
 The FPU helper canonicalizes NaN results and implements signed-zero behavior
 for minimum/maximum.
 
-This is a deliberately partial F/D implementation. Arithmetic currently uses
-RNE; conversions, dynamic rounding modes, fused operations, and remaining F/D
-instruction families are not implemented. IEEE exception flags are captured by
+This is a deliberately partial F/D implementation. Arithmetic and conversions currently use RNE; RTZ, RDN, RUP, RMM, dynamic rounding-mode selection, fused operations, and remaining F/D instruction families are not implemented. IEEE exception flags are captured by
 the FPU and accrued into FCSR/FFLAGS at architectural retirement in the
 interpreter, in-order pipeline, and supported OoO path. The implementation is
 not yet fully compliant with all F/D corner cases.
@@ -135,7 +133,7 @@ still reference them.
 
 The OoO core consumes an explicit micro-op program or a decoded RV64 instruction
 subset, including supported CSR operations, ECALL/MRET trap transitions,
-partial F/D arithmetic with precise accrued flags, and RV64A operations when
+partial F/D arithmetic, FCLASS/FMV, FCVT conversions, and precise accrued flags, and RV64A operations when
 attached to coherent memory. Loads and retired stores use the attached
 `CoherentMemory` interface rather than bypassing it through flat backing memory.
 JAL/JALR link destinations are retained across branch recovery. It does not yet

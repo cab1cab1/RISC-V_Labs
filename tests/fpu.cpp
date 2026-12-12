@@ -3,6 +3,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -72,7 +73,7 @@ int main() {
     CHECK(unsigned_negative.value == 0U && (unsigned_negative.flags & 0x10U) != 0);
     const auto nan_to_i64 = FPU::to_integer(FPU::canonical_nan(FpFormat::Binary64),
         FpFormat::Binary64, false, 64);
-    CHECK(nan_to_i64.value == static_cast<u64>(INT64_MAX));
+    CHECK(nan_to_i64.value == static_cast<u64>(std::numeric_limits<std::int64_t>::max()));
     CHECK((nan_to_i64.flags & 0x10U) != 0);
     const auto u32_to_single = FPU::from_integer(16777217U,
         FpFormat::Binary32, true, 32);
@@ -84,6 +85,18 @@ int main() {
     const auto rounded_narrow = FPU::convert_format(0x3FF199999999999AULL,
         FpFormat::Binary64, FpFormat::Binary32);
     CHECK((rounded_narrow.flags & 0x01U) != 0);
+    const auto quiet_nan_widen = FPU::convert_format(0x7FC00000U | 0xFFFFFFFF00000000ULL,
+        FpFormat::Binary32, FpFormat::Binary64);
+    CHECK(quiet_nan_widen.value == FPU::canonical_nan(FpFormat::Binary64));
+    CHECK(quiet_nan_widen.flags == 0U);
+    const auto signaling_nan_widen = FPU::convert_format(
+        0xFFFFFFFF7F800001ULL, FpFormat::Binary32, FpFormat::Binary64);
+    CHECK(signaling_nan_widen.value == FPU::canonical_nan(FpFormat::Binary64));
+    CHECK((signaling_nan_widen.flags & 0x10U) != 0);
+    const auto signaling_nan_narrow = FPU::convert_format(
+        0x7FF0000000000001ULL, FpFormat::Binary64, FpFormat::Binary32);
+    CHECK(signaling_nan_narrow.value == FPU::canonical_nan(FpFormat::Binary32));
+    CHECK((signaling_nan_narrow.flags & 0x10U) != 0);
 
     const auto divide_by_zero = FPU::execute_with_flags(FpOperation::Divide,
         std::bit_cast<u64>(1.0), std::bit_cast<u64>(0.0), FpFormat::Binary64);
