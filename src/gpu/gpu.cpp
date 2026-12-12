@@ -386,7 +386,8 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             instruction.opcode == Opcode::VectorShiftLeft ||
             instruction.opcode == Opcode::VectorShiftRightLogical ||
             instruction.opcode == Opcode::VectorShiftRightArithmetic ||
-            instruction.opcode == Opcode::StoreVector128;
+            instruction.opcode == Opcode::StoreVector128 ||
+            instruction.opcode == Opcode::StoreSharedVector128;
         if (uses_vector_registers) {
             vector_lhs = current.read_vector_register(instruction.rs1);
             vector_rhs = current.read_vector_register(instruction.rs2);
