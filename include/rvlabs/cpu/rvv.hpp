@@ -86,6 +86,36 @@ public:
     }
 
     template <typename Read32>
+    void execute_scalar(Operation operation, u8 vd, u8 vs2, u32 scalar, bool unmasked) {
+        require_supported();
+        if (vd >= REGISTER_COUNT || vs2 >= REGISTER_COUNT)
+            throw std::out_of_range("RVV register index out of range");
+        const auto source = registers_[vs2];
+        const u32 mask_bits = registers_[0][0];
+        auto destination = registers_[vd];
+        const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
+        const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
+        for (std::size_t i = 0; i < vl_; ++i) {
+            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            if (!active) {
+                if (mask_agnostic) destination[i] = 0xFFFF'FFFFU;
+                continue;
+            }
+            switch (operation) {
+            case Operation::Add: destination[i] = source[i] + scalar; break;
+            case Operation::Subtract: destination[i] = source[i] - scalar; break;
+            case Operation::Multiply: destination[i] = source[i] * scalar; break;
+            case Operation::BitAnd: destination[i] = source[i] & scalar; break;
+            case Operation::BitOr: destination[i] = source[i] | scalar; break;
+            case Operation::BitXor: destination[i] = source[i] ^ scalar; break;
+            }
+        }
+        if (tail_agnostic)
+            for (std::size_t i = static_cast<std::size_t>(vl_); i < ELEMENT_COUNT; ++i)
+                destination[i] = 0xFFFF'FFFFU;
+        registers_[vd] = destination;
+    }
+
     void load32(u8 vd, address_t base, Read32&& read32, bool unmasked) {
         require_supported();
         if (vd >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");

@@ -17,6 +17,12 @@ using rvlabs::u32;
         ((vs2 & 31U) << 20U) | ((vs1 & 31U) << 15U) |
         ((vd & 31U) << 7U) | 0x57U;
 }
+[[nodiscard]] constexpr u32 vector_vx(unsigned funct6, unsigned vm, unsigned vs2,
+                                      unsigned rs1, unsigned vd) {
+    return ((funct6 & 0x3FU) << 26U) | ((vm & 1U) << 25U) |
+        ((vs2 & 31U) << 20U) | ((rs1 & 31U) << 15U) |
+        (4U << 12U) | ((vd & 31U) << 7U) | 0x57U;
+}
 [[nodiscard]] constexpr u32 vle32(unsigned vd, unsigned rs1, unsigned vm = 1) {
     return ((vm & 1U) << 25U) | ((rs1 & 31U) << 15U) |
         (6U << 12U) | ((vd & 31U) << 7U) | 0x07U;
@@ -53,6 +59,20 @@ int main() {
     if (loaded != std::array<u32, 4>{100U, 200U, 300U, 400U}) return 3;
     if (memory.read32(64) != 100U || memory.read32(68) != 200U ||
         memory.read32(72) != 300U || memory.read32(76) != 400U) return 4;
+
+    // Vector-scalar arithmetic uses the scalar integer register as vs1.
+    memory::Memory scalar_memory(128);
+    scalar_memory.write32(0, 0x00300093U); // ADDI x1,x0,3
+    scalar_memory.write32(4, 0x00400113U); // ADDI x2,x0,4
+    scalar_memory.write32(8, vsetvli(3, 2, 0x10));
+    scalar_memory.write32(12, vector_vx(0x00, 1, 1, 1, 4)); // VADD.VX v4,v1,x1
+    scalar_memory.write32(16, vector_vx(0x0B, 1, 4, 1, 5)); // VXOR.VX v5,v4,x1
+    scalar_memory.write32(20, 0x00100073U);
+    cpu::CPU scalar_processor(scalar_memory);
+    scalar_processor.vector_unit().write(1, {1U, 2U, 3U, 4U});
+    scalar_processor.run(20);
+    if (scalar_processor.vector_unit().read(4) != std::array<u32, 4>{4U, 5U, 6U, 7U}) return 10;
+    if (scalar_processor.vector_unit().read(5) != std::array<u32, 4>{7U, 6U, 5U, 4U}) return 11;
 
     // Unsupported SEW configurations set vill and force vl=0.
     memory::Memory invalid_memory(32);

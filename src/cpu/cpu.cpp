@@ -338,15 +338,27 @@ Instruction Decoder::decode(u32 raw) const {
             out.immediate = static_cast<i64>(bits(raw, 30, 20));
             break;
         }
-        if (out.funct3 != 0) break;
-        switch (bits(raw, 31, 26)) {
-        case 0x00: out.opcode = Opcode::VaddVV; break;
-        case 0x02: out.opcode = Opcode::VsubVV; break;
-        case 0x25: out.opcode = Opcode::VmulVV; break;
-        case 0x09: out.opcode = Opcode::VandVV; break;
-        case 0x0A: out.opcode = Opcode::VorVV; break;
-        case 0x0B: out.opcode = Opcode::VxorVV; break;
-        default: break;
+        const u8 funct6 = static_cast<u8>(bits(raw, 31, 26));
+        if (out.funct3 == 0) {
+            switch (funct6) {
+            case 0x00: out.opcode = Opcode::VaddVV; break;
+            case 0x02: out.opcode = Opcode::VsubVV; break;
+            case 0x25: out.opcode = Opcode::VmulVV; break;
+            case 0x09: out.opcode = Opcode::VandVV; break;
+            case 0x0A: out.opcode = Opcode::VorVV; break;
+            case 0x0B: out.opcode = Opcode::VxorVV; break;
+            default: break;
+            }
+        } else if (out.funct3 == 4) {
+            switch (funct6) {
+            case 0x00: out.opcode = Opcode::VaddVX; break;
+            case 0x02: out.opcode = Opcode::VsubVX; break;
+            case 0x25: out.opcode = Opcode::VmulVX; break;
+            case 0x09: out.opcode = Opcode::VandVX; break;
+            case 0x0A: out.opcode = Opcode::VorVX; break;
+            case 0x0B: out.opcode = Opcode::VxorVX; break;
+            default: break;
+            }
         }
         break;
     }
@@ -730,7 +742,9 @@ void CPU::step() {
             break;
         }
         case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
-        case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV: {
+        case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
+        case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX: {
             RVVUnit::Operation operation = RVVUnit::Operation::Add;
             switch (ins.opcode) {
             case Opcode::VsubVV: operation = RVVUnit::Operation::Subtract; break;
@@ -740,8 +754,15 @@ void CPU::step() {
             case Opcode::VxorVV: operation = RVVUnit::Operation::BitXor; break;
             default: break;
             }
-            vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
-                ((ins.raw >> 25U) & 1U) != 0);
+            if (ins.opcode == Opcode::VaddVX || ins.opcode == Opcode::VsubVX ||
+                ins.opcode == Opcode::VmulVX || ins.opcode == Opcode::VandVX ||
+                ins.opcode == Opcode::VorVX || ins.opcode == Opcode::VxorVX) {
+                vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
+                    static_cast<u32>(a), ((ins.raw >> 25U) & 1U) != 0);
+            } else {
+                vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
+                    ((ins.raw >> 25U) & 1U) != 0);
+            }
             break;
         }
         case Opcode::Vle32:
