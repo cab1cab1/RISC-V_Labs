@@ -151,6 +151,10 @@ int main() {
     shared_gpu.run(shared_program, 8);
     CHECK(shared_gpu.warp(0).lane(0).read_register(3) == 111U);
     CHECK(shared_gpu.warp(1).lane(0).read_register(3) == 222U);
+    std::cerr << "shared stats: instructions=" << shared_gpu.statistics().warp_instructions
+              << " memory_ops=" << shared_gpu.statistics().memory_operations
+              << " memory_tx=" << shared_gpu.statistics().memory_transactions
+              << " shared_tx=" << shared_gpu.statistics().shared_memory_transactions << "\\n";
     CHECK(shared_gpu.statistics().shared_memory_transactions == 2);
     CHECK(shared_gpu.statistics().global_memory_transactions == 0);
     CHECK(shared_gpu.statistics().memory_requests_issued == 0);
