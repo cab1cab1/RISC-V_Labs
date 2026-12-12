@@ -995,13 +995,22 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
 }
 
 void OoOCore::complete(const Executing& item) {
-    u64 result = evaluate(item.operation.opcode, item.operation.value1,
-        item.operation.value2, item.operation.immediate);
+void OoOCore::complete(const Executing& item) {
+    u64 result = 0;
+    if (item.operation.opcode == OoOpcode::FpArithmetic) {
+        result = FPU::execute(static_cast<FpOperation>(item.operation.immediate),
+            item.operation.value1, item.operation.value2,
+            item.operation.memory_width == 4U ? FpFormat::Binary32 : FpFormat::Binary64);
+    } else {
+        result = evaluate(item.operation.opcode, item.operation.value1,
+            item.operation.value2, item.operation.immediate);
+    }
     if (item.operation.opcode == OoOpcode::JumpAndLink ||
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;
     if (item.operation.destination != no_register) {
-        auto& destination = physical_[item.operation.destination];
+        auto& destination = item.operation.destination_fp
+            ? fp_physical_[item.operation.destination] : physical_[item.operation.destination];
         destination.value = result;
         destination.ready = true;
     }
@@ -1071,12 +1080,12 @@ void OoOCore::complete(const Executing& item) {
     // Wake dependent reservation-station operands from the physical register.
     for (auto& station : stations_) {
         if (station.source1 == item.operation.destination &&
-            item.operation.destination != no_register) {
+            station.source1_fp == item.operation.destination_fp && item.operation.destination != no_register) {
             station.value1 = result;
             station.source1_ready = true;
         }
         if (station.source2 == item.operation.destination &&
-            item.operation.destination != no_register) {
+            station.source2_fp == item.operation.destination_fp && item.operation.destination != no_register) {
             station.value2 = result;
             station.source2_ready = true;
         }
