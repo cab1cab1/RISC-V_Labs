@@ -487,7 +487,10 @@ void OoOCore::dispatch() {
             instruction.opcode == OoOpcode::CsrReadSetImmediate || instruction.opcode == OoOpcode::CsrReadClearImmediate)
             reorder.csr_address = static_cast<u16>(instruction.immediate);
         reorder.atomic_operation = static_cast<u8>(instruction.immediate);
-        reorder.memory_width = instruction.memory_width;
+        if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+            instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore ||
+            instruction.opcode == OoOpcode::Atomic)
+            reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
             instruction.opcode == OoOpcode::JumpRegister || instruction.opcode == OoOpcode::JumpRegisterAndLink ||
             instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
