@@ -11,6 +11,14 @@ using rvlabs::u32;
     return ((vtype & 0x7FFU) << 20U) | ((rs1 & 31U) << 15U) |
         (7U << 12U) | ((rd & 31U) << 7U) | 0x57U;
 }
+[[nodiscard]] constexpr u32 vsetivli(unsigned rd, unsigned avl, unsigned vtype) {
+    return (3U << 30U) | ((vtype & 0x3FFU) << 20U) |
+        ((avl & 31U) << 15U) | (7U << 12U) | ((rd & 31U) << 7U) | 0x57U;
+}
+[[nodiscard]] constexpr u32 vsetvl(unsigned rd, unsigned rs1, unsigned rs2) {
+    return (0x40U << 25U) | ((rs2 & 31U) << 20U) |
+        ((rs1 & 31U) << 15U) | (7U << 12U) | ((rd & 31U) << 7U) | 0x57U;
+}
 [[nodiscard]] constexpr u32 vector_rr(unsigned funct6, unsigned vm, unsigned vs2,
                                        unsigned vs1, unsigned vd) {
     return ((funct6 & 0x3FU) << 26U) | ((vm & 1U) << 25U) |
@@ -75,6 +83,24 @@ int main() {
     if (scalar_processor.vector_unit().read(4) != std::array<u32, 4>{4U, 5U, 6U, 7U}) return 10;
     if (scalar_processor.vector_unit().read(5) != std::array<u32, 4>{7U, 6U, 5U, 4U}) return 11;
     if (scalar_processor.vector_unit().read(6) != std::array<u32, 4>{0xFFFF'FFFEU, 0xFFFF'FFFFU, 0U, 1U}) return 12;
+
+    // VSETIVLI takes AVL from its five-bit immediate; VSETVL reads vtype
+    // from an integer register. Both select the same bounded e32 geometry.
+    memory::Memory immediate_config_memory(64);
+    immediate_config_memory.write32(0, vsetivli(3, 4, 0x10));
+    immediate_config_memory.write32(4, 0x00100073U);
+    cpu::CPU immediate_config(immediate_config_memory);
+    immediate_config.run(4);
+    if (immediate_config.vector_unit().vl() != 4U || immediate_config.vector_unit().vill()) return 13;
+
+    memory::Memory register_config_memory(64);
+    register_config_memory.write32(0, 0x00400093U); // ADDI x1,x0,4
+    register_config_memory.write32(4, 0x01000113U); // ADDI x2,x0,16 (e32 vtype)
+    register_config_memory.write32(8, vsetvl(3, 1, 2));
+    register_config_memory.write32(12, 0x00100073U);
+    cpu::CPU register_config(register_config_memory);
+    register_config.run(8);
+    if (register_config.vector_unit().vl() != 4U || register_config.vector_unit().vill()) return 14;
 
     // Unsupported SEW configurations set vill and force vl=0.
     memory::Memory invalid_memory(32);

@@ -333,9 +333,16 @@ Instruction Decoder::decode(u32 raw) const {
         }
         break;
     case 0x57: {
-        if (out.funct3 == 7 && bits(raw, 31, 31) == 0) {
-            out.opcode = Opcode::Vsetvli;
-            out.immediate = static_cast<i64>(bits(raw, 30, 20));
+        if (out.funct3 == 7) {
+            if (bits(raw, 31, 31) == 0) {
+                out.opcode = Opcode::Vsetvli;
+                out.immediate = static_cast<i64>(bits(raw, 30, 20));
+            } else if (bits(raw, 31, 30) == 3U) {
+                out.opcode = Opcode::Vsetivli;
+                out.immediate = static_cast<i64>(bits(raw, 29, 20));
+            } else if (bits(raw, 31, 25) == 0x40U) {
+                out.opcode = Opcode::Vsetvl;
+            }
             break;
         }
         const u8 funct6 = static_cast<u8>(bits(raw, 31, 26));
@@ -733,14 +740,21 @@ void CPU::step() {
             write_rd = true;
             break;
         }
-        case Opcode::Vsetvli: {
+        case Opcode::Vsetvli:
+        case Opcode::Vsetvl: {
             const u64 avl = ins.rs1 == 0
                 ? (ins.rd == 0 ? vector_unit_.vl() : std::numeric_limits<u64>::max())
                 : a;
-            result = vector_unit_.configure(avl, static_cast<u16>(ins.immediate));
+            const u16 type = ins.opcode == Opcode::Vsetvl
+                ? static_cast<u16>(b) : static_cast<u16>(ins.immediate);
+            result = vector_unit_.configure(avl, type);
             write_rd = true;
             break;
         }
+        case Opcode::Vsetivli:
+            result = vector_unit_.configure(ins.rs1, static_cast<u16>(ins.immediate));
+            write_rd = true;
+            break;
         case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
         case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
         case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
