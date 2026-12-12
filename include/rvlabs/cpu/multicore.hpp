@@ -45,4 +45,40 @@ private:
     Statistics stats_{};
 };
 
+
+ // Lockstep system wrapper for multiple independent five-stage pipelines.
+// Each core advances once per global tick and shares a private-L1/shared-L2
+// hierarchy. This models deterministic inter-core ordering, not RVWMO.
+class MulticorePipelineSystem {
+public:
+    struct Statistics {
+        cycle_t cycles = 0;
+        u64 instructions = 0;
+        u64 core_idle_slots = 0;
+    };
+
+    MulticorePipelineSystem(memory::Memory& memory, std::size_t core_count,
+                            memory::CacheConfig l1_config = {},
+                            memory::CacheConfig l2_config = {},
+                            cycle_t memory_latency = 100);
+
+    void set_entry_point(std::size_t core_id, address_t pc);
+    void tick();
+    void run(cycle_t max_cycles = 0);
+
+    [[nodiscard]] std::size_t core_count() const noexcept { return cores_.size(); }
+    [[nodiscard]] bool halted() const noexcept;
+    [[nodiscard]] PipelineCPU& core(std::size_t core_id);
+    [[nodiscard]] const PipelineCPU& core(std::size_t core_id) const;
+    [[nodiscard]] memory::CacheHierarchy& cache_hierarchy() noexcept { return hierarchy_; }
+    [[nodiscard]] const memory::CacheHierarchy& cache_hierarchy() const noexcept { return hierarchy_; }
+    [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
+
+private:
+    memory::Memory& memory_;
+    memory::CacheHierarchy hierarchy_;
+    std::vector<std::unique_ptr<PipelineCPU>> cores_;
+    Statistics stats_{};
+};
+
 } // namespace rvlabs::cpu
