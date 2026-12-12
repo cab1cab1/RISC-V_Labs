@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/ooo.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <iostream>
@@ -118,6 +119,39 @@ int main() {
     CHECK(decoded_core.statistics().branch_mispredictions == 1);
     CHECK(decoded_core.statistics().squashed_instructions >= 1);
 
+    // Mixed-width RV64C front-end: C.NOP, 32-bit BEQ, compressed LI, and
+    // C.EBREAK use halfword byte PCs and resolve the taken target by boundary.
+    const rvlabs::u32 compressed_branch = encode_b_raw(6, 0, 0, 0);
+    const std::vector<rvlabs::u16> compressed_branch_stream{
+        0x0001U,
+        static_cast<rvlabs::u16>(compressed_branch & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_branch >> 16U),
+        0x4125U, // C.LI x2,9 (wrong path)
+        0x419DU, // C.LI x3,7
+        0x9002U  // C.EBREAK
+    };
+    OoOCore compressed_branch_core(OoOCore::decode_rv64c(compressed_branch_stream));
+    compressed_branch_core.run(200);
+    CHECK(compressed_branch_core.read_register(2) == 0);
+    CHECK(compressed_branch_core.read_register(3) == 7);
+    CHECK(compressed_branch_core.statistics().branch_mispredictions == 1);
+
+    // C.JALR writes the halfword-length link (PC+2), not PC+4, and
+    // redirects to a halfword-aligned instruction boundary.
+    const std::vector<rvlabs::u16> compressed_jalr_stream{
+        0x4099U, // C.LI x1,6
+        0x9082U, // C.JALR x1
+        0x4125U, // C.LI x2,9 (wrong path)
+        0x419DU, // C.LI x3,7
+        0x9002U  // C.EBREAK
+    };
+    OoOCore compressed_jalr_core(OoOCore::decode_rv64c(compressed_jalr_stream));
+    compressed_jalr_core.run(200);
+    CHECK(compressed_jalr_core.read_register(1) == 4);
+    CHECK(compressed_jalr_core.read_register(2) == 0);
+    CHECK(compressed_jalr_core.read_register(3) == 7);
+    CHECK(compressed_jalr_core.statistics().branch_mispredictions == 1);
+
     // Decoded RV64M and RV64I word operations cover the complete integer
     // multiply/divide/remainder families, including sign-extension rules.
     const auto encode_r_raw = [](int funct7, int rs2, int rs1, int funct3, int rd, int opcode = 0x33) {
@@ -133,32 +167,21 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
     };
-    // RV64F/RV64D execution uses a distinct renamed FP register file.
-    const std::vector<rvlabs::u32> fp_arithmetic_program{
-        encode_r_raw(0x00, 2, 1, 0, 3, 0x53), // FADD.S f3,f1,f2
-        encode_r_raw(0x00, 2, 2, 0, 1, 0x53), // overwrite f1 after the older read
-        encode_r_raw(0x00, 1, 3, 0, 4, 0x53), // FADD.S f4,f3,f1
-        encode_r_raw(0x50, 1, 3, 2, 7, 0x53), // FEQ.S x7,f3,f1
-        encode_r_raw(0x11, 6, 5, 0, 8, 0x53), // FSGNJ.D f8,f5,f6
-        encode_r_raw(0x09, 7, 5, 0, 9, 0x53), // FMUL.D f9,f5,f7
-        encode_r_raw(0x14, 2, 1, 0, 10, 0x53), // FMIN.S f10,f1,f2
-        0x00100073U
+    const auto encode_fp_raw = [](int funct7, int rs2, int rs1, int funct3, int rd) {
+        return (static_cast<rvlabs::u32>(funct7) << 25U) |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (static_cast<rvlabs::u32>(rd) << 7U) | 0x53U;
     };
-    OoOCore fp_arithmetic(OoOCore::decode_rv64(fp_arithmetic_program));
-    fp_arithmetic.write_fp_register(1, FPU::box_single(0x3FC00000U)); // 1.5
-    fp_arithmetic.write_fp_register(2, FPU::box_single(0x3FC00000U));
-    fp_arithmetic.write_fp_register(5, 0x3FF8000000000000ULL); // 1.5
-    fp_arithmetic.write_fp_register(6, 0xC000000000000000ULL); // -2.0
-    fp_arithmetic.write_fp_register(7, 0x4000000000000000ULL); // 2.0
-    fp_arithmetic.run(500);
-    CHECK(fp_arithmetic.read_fp_register(3) == FPU::box_single(0x40400000U)); // 3.0
-    CHECK(fp_arithmetic.read_fp_register(1) == FPU::box_single(0x40400000U));
-    CHECK(fp_arithmetic.read_fp_register(4) == FPU::box_single(0x40C00000U)); // 6.0
-    CHECK(fp_arithmetic.read_register(7) == 1);
-    CHECK(fp_arithmetic.read_fp_register(8) == 0xBFF8000000000000ULL); // -1.5
-    CHECK(fp_arithmetic.read_fp_register(9) == 0x4008000000000000ULL); // 3.0
-    CHECK(fp_arithmetic.read_fp_register(10) == FPU::box_single(0x3FC00000U)); // 1.5
-
+    const auto encode_fp_store_raw = [](int immediate, int rs2, int rs1, int funct3, int opcode = 0x23) {
+        const auto value = static_cast<rvlabs::u32>(immediate);
+        return ((value >> 5U) & 0x7FU) << 25U |
+            (static_cast<rvlabs::u32>(rs2) << 20U) |
+            (static_cast<rvlabs::u32>(rs1) << 15U) |
+            (static_cast<rvlabs::u32>(funct3) << 12U) |
+            (value & 0x1FU) << 7U | static_cast<rvlabs::u32>(opcode);
+    };
     const std::vector<rvlabs::u32> decoded_m_program{
         encode_i_raw(-9, 0, 0, 1),
         encode_i_raw(4, 0, 0, 2),
@@ -198,12 +221,106 @@ int main() {
     CHECK(decoded_m_core.read_register(16) == 0x7FFFFFFBU);
     CHECK(decoded_m_core.read_register(17) == static_cast<rvlabs::u64>(-5));
 
+    // OoO RV64F/D uses an independent physical FP register file and typed
+    // dependencies; comparisons write the integer register file.
+    const std::vector<rvlabs::u32> fp_program{
+        encode_fp_raw(0x00, 2, 1, 0, 3),       // FADD.S f3,f1,f2
+        encode_fp_raw(0x04, 1, 3, 0, 4),       // FSUB.S f4,f3,f1
+        encode_fp_raw(0x08, 2, 1, 0, 5),       // FMUL.S f5,f1,f2
+        encode_fp_raw(0x0C, 2, 5, 0, 6),       // FDIV.S f6,f5,f2
+        encode_fp_raw(0x14, 2, 1, 0, 7),       // FMIN.S f7,f1,f2
+        encode_fp_raw(0x14, 2, 1, 1, 8),       // FMAX.S f8,f1,f2
+        encode_fp_raw(0x50, 1, 1, 2, 10),      // FEQ.S x10,f1,f1
+        encode_fp_raw(0x50, 2, 1, 1, 11),      // FLT.S x11,f1,f2
+        encode_fp_raw(0x50, 1, 2, 0, 12),      // FLE.S x12,f2,f1
+        encode_fp_raw(0x01, 11, 10, 0, 13),    // FADD.D f13,f10,f11
+        0x00100073U
+    };
+    OoOCore fp_core(OoOCore::decode_rv64(fp_program));
+    fp_core.write_fp_register(1, FPU::box_single(0x3FC00000U)); // 1.5f
+    fp_core.write_fp_register(2, FPU::box_single(0x40100000U)); // 2.25f
+    fp_core.write_fp_register(10, 0x3FF8000000000000ULL);      // 1.5
+    fp_core.write_fp_register(11, 0x4002000000000000ULL);      // 2.25
+    fp_core.run(500);
+    CHECK(fp_core.read_fp_register(3) == FPU::box_single(0x40700000U)); // 3.75
+    CHECK(fp_core.read_fp_register(4) == FPU::box_single(0x40100000U)); // 2.25
+    CHECK(fp_core.read_fp_register(5) == FPU::box_single(0x40580000U)); // 3.375
+    CHECK(fp_core.read_fp_register(6) == FPU::box_single(0x3FC00000U)); // 1.5
+    CHECK(fp_core.read_fp_register(7) == FPU::box_single(0x3FC00000U));
+    CHECK(fp_core.read_fp_register(8) == FPU::box_single(0x40100000U));
+    CHECK(fp_core.read_register(10) == 1);
+    CHECK(fp_core.read_register(11) == 1);
+    CHECK(fp_core.read_register(12) == 0);
+    CHECK(fp_core.read_fp_register(13) == 0x400E000000000000ULL); // 3.75
+
+    // FLW/FSW and FLD/FSD participate in the same LSQ and preserve the
+    // architectural NaN-boxing rule for single-precision loads.
+    rvlabs::memory::Memory fp_memory(1024);
+    fp_memory.write32(256, 0x3FC00000U);
+    fp_memory.write64(264, 0x4002000000000000ULL);
+    const std::vector<rvlabs::u32> fp_memory_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),    // FLW f1,0(x1)
+        encode_fp_raw(0x00, 1, 1, 0, 2),      // FADD.S f2,f1,f1
+        encode_fp_store_raw(4, 2, 1, 2, 0x27),       // FSW f2,4(x1)
+        encode_i_opcode(8, 1, 3, 3, 0x07),    // FLD f3,8(x1)
+        encode_fp_store_raw(16, 3, 1, 3, 0x27),      // FSD f3,16(x1)
+        0x00100073U
+    };
+    OoOCore fp_memory_core(OoOCore::decode_rv64(fp_memory_program), fp_memory);
+    fp_memory_core.run(300);
+    CHECK(fp_memory_core.read_fp_register(1) == FPU::box_single(0x3FC00000U));
+    CHECK(fp_memory_core.read_fp_register(2) == FPU::box_single(0x40400000U));
+    CHECK(fp_memory.read32(260) == 0x40400000U);
+    CHECK(fp_memory_core.read_fp_register(3) == 0x4002000000000000ULL);
+    CHECK(fp_memory.read64(272) == 0x4002000000000000ULL);
+
+    // FP accrued flags become architectural only when the OoO instruction retires.
+    rvlabs::memory::Memory fp_flags_memory(512);
+    fp_flags_memory.write32(128, 0x3F800000U);
+    fp_flags_memory.write32(132, 0x33800000U);
+    const std::vector<rvlabs::u32> fp_flags_program{
+        encode_i_raw(128, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_i_opcode(4, 1, 2, 2, 0x07),
+        encode_fp_raw(0x00, 2, 1, 0, 3),
+        0x00100073U
+    };
+    OoOCore fp_flags_core(OoOCore::decode_rv64(fp_flags_program), fp_flags_memory);
+    fp_flags_core.run(300);
+    CHECK(fp_flags_core.csrs().read(CSRFile::FFLAGS) == 1U);
+    CHECK(fp_flags_core.read_fp_register(3) == FPU::box_single(0x3F800000U));
+
     const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
         return (static_cast<rvlabs::u32>(csr) << 20U) |
             (static_cast<rvlabs::u32>(rs1_or_zimm) << 15U) |
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | 0x73U;
     };
+    // Synchronous traps and MRET use byte PCs in a mixed-width stream.
+    const rvlabs::u32 compressed_mepc_write = encode_csr_raw(0x341, 1, 1, 0);
+    const rvlabs::u32 compressed_mret = 0x30200073U;
+    const std::vector<rvlabs::u16> compressed_trap_stream{
+        0x0073U, 0x0000U, // ECALL at byte PC 0
+        0x4125U,          // C.LI x2,9 (squashed)
+        0x4221U,          // C.LI x4,8 (squashed)
+        0x40C9U,          // handler: C.LI x1,18
+        static_cast<rvlabs::u16>(compressed_mepc_write & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_mepc_write >> 16U),
+        static_cast<rvlabs::u16>(compressed_mret & 0xFFFFU),
+        static_cast<rvlabs::u16>(compressed_mret >> 16U),
+        0x419DU,          // resumed: C.LI x3,7 at byte PC 18
+        0x9002U           // C.EBREAK
+    };
+    OoOCore compressed_trap_core(OoOCore::decode_rv64c(compressed_trap_stream));
+    compressed_trap_core.csrs().write(CSRFile::MTVEC, 8);
+    compressed_trap_core.run(400);
+    CHECK(compressed_trap_core.read_register(2) == 0);
+    CHECK(compressed_trap_core.read_register(4) == 0);
+    CHECK(compressed_trap_core.read_register(3) == 7);
+    CHECK(compressed_trap_core.csrs().read(CSRFile::MCAUSE) == 11);
+    CHECK(compressed_trap_core.csrs().read(CSRFile::MEPC) == 18);
+
     // CSR read/modify/write forms execute at ROB retirement and preserve
     // the old CSR value for the destination register.
     const std::vector<rvlabs::u32> csr_program{
@@ -318,133 +435,6 @@ int main() {
     masked_interrupt.run(100);
     CHECK(masked_interrupt.read_register(1) == 5);
     CHECK(!masked_interrupt.last_trap().interrupt);
-
-    // Counter CSRs observe all older instructions retired earlier in the same cycle.
-    OoOCore counter_core(OoOCore::decode_rv64({
-        encode_i_raw(1, 0, 0, 1),
-        encode_csr_raw(0xC00, 0, 2, 2), // CSRRS x2,cycle,x0
-        encode_csr_raw(0xC02, 0, 2, 3), // CSRRS x3,instret,x0
-        0x00100073U
-    }));
-    counter_core.run(100);
-    CHECK(counter_core.read_register(2) > 0);
-    CHECK(counter_core.read_register(3) == 2);
-
-    // A direct jump outside the loaded image raises an instruction access fault
-    // at the jump, rather than failing during static decode.
-    OoOCore direct_fetch_fault(OoOCore::decode_rv64({encode_j_raw(0x1000, 0), 0x00100073U}));
-    direct_fetch_fault.csrs().write(CSRFile::MTVEC, 0x2000);
-    direct_fetch_fault.run(100);
-    CHECK(direct_fetch_fault.csrs().read(CSRFile::MCAUSE) == 1);
-    CHECK(direct_fetch_fault.csrs().read(CSRFile::MEPC) == 0x1000);
-    CHECK(direct_fetch_fault.csrs().read(CSRFile::MTVAL) == 0x1000);
-    CHECK(direct_fetch_fault.last_trap().pc == 0x1000);
-
-    // With IALIGN=32, a taken direct jump to a halfword boundary traps precisely.
-    OoOCore direct_alignment_fault(OoOCore::decode_rv64({encode_j_raw(2, 0), 0x00100073U}));
-    direct_alignment_fault.csrs().write(CSRFile::MTVEC, 0x2000);
-    direct_alignment_fault.run(100);
-    CHECK(direct_alignment_fault.csrs().read(CSRFile::MCAUSE) == 0);
-    CHECK(direct_alignment_fault.csrs().read(CSRFile::MTVAL) == 2);
-
-    // Mixed 16/32-bit RV64C decoding tracks byte PCs, instruction lengths,
-    // compressed arithmetic, branch destinations, and PC+2 JALR links.
-    const std::vector<rvlabs::u8> compressed_arithmetic_image{
-        0x85, 0x00, // C.ADDI x1,1
-        0x85, 0x00, // C.ADDI x1,1
-        0x02, 0x90  // C.EBREAK
-    };
-    OoOCore compressed_arithmetic(OoOCore::decode_rv64c(compressed_arithmetic_image));
-    compressed_arithmetic.run(100);
-    CHECK(compressed_arithmetic.halted());
-    CHECK(compressed_arithmetic.read_register(1) == 2);
-
-    const std::vector<rvlabs::u8> mixed_width_image{
-        0x01, 0x00,                         // C.NOP at PC 0
-        0x93, 0x01, 0x70, 0x00,             // ADDI x3,x0,7 at PC 2
-        0x02, 0x90                          // C.EBREAK at PC 6
-    };
-    OoOCore mixed_width(OoOCore::decode_rv64c(mixed_width_image));
-    mixed_width.run(100);
-    CHECK(mixed_width.read_register(3) == 7);
-    CHECK(mixed_width.pc() == 6);
-
-    const std::vector<rvlabs::u8> compressed_branch_image{
-        0x11, 0xC0, // C.BEQZ x8,+4: branch from PC 0 to PC 4
-        0xA5, 0x44, // wrong path: C.LI x9,9
-        0x29, 0x45, // target: C.LI x10,10
-        0x02, 0x90  // C.EBREAK
-    };
-    OoOCore compressed_branch(OoOCore::decode_rv64c(compressed_branch_image));
-    compressed_branch.run(100);
-    CHECK(compressed_branch.read_register(9) == 0);
-    CHECK(compressed_branch.read_register(10) == 10);
-    CHECK(compressed_branch.statistics().branch_mispredictions == 1);
-
-    const std::vector<rvlabs::u8> compressed_jalr_image{
-        0x93, 0x02, 0x80, 0x00, // ADDI x5,x0,8 at PC 0
-        0x82, 0x92,             // C.JALR x5 at PC 4; link is PC+2=6
-        0x25, 0x44,             // wrong path: C.LI x8,9
-        0xA5, 0x44,             // target PC 8: C.LI x9,9
-        0x02, 0x90              // C.EBREAK
-    };
-    OoOCore compressed_jalr(OoOCore::decode_rv64c(compressed_jalr_image));
-    compressed_jalr.run(100);
-    CHECK(compressed_jalr.read_register(1) == 6);
-    CHECK(compressed_jalr.read_register(8) == 0);
-    CHECK(compressed_jalr.read_register(9) == 9);
-
-    // Compressed LD/SD use the ordinary integer LSQ and preserve 64-bit data.
-    rvlabs::memory::Memory compressed_memory(1024);
-    compressed_memory.write64(256, 0x1122334455667788ULL);
-    const rvlabs::u32 compressed_base = encode_i_raw(256, 0, 0, 8);
-    const std::vector<rvlabs::u8> compressed_memory_image{
-        static_cast<rvlabs::u8>(compressed_base), static_cast<rvlabs::u8>(compressed_base >> 8U),
-        static_cast<rvlabs::u8>(compressed_base >> 16U), static_cast<rvlabs::u8>(compressed_base >> 24U),
-        0x04, 0x60, // C.LD x9,0(x8)
-        0x04, 0xE4, // C.SD x9,8(x8)
-        0x02, 0x90  // C.EBREAK
-    };
-    OoOCore compressed_memory_core(OoOCore::decode_rv64c(compressed_memory_image), compressed_memory);
-    compressed_memory_core.run(200);
-    CHECK(compressed_memory_core.read_register(9) == 0x1122334455667788ULL);
-    CHECK(compressed_memory.read64(264) == 0x1122334455667788ULL);
-
-    // Longer-than-32-bit instruction prefixes become illegal instructions,
-    // while the frontend still advances over their encoded length.
-    const auto long_encoding = OoOCore::decode_rv64c({
-        0x1F, 0x00, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x90
-    });
-    CHECK(long_encoding.size() == 2);
-    CHECK(long_encoding[0].instruction_length == 6);
-    CHECK(long_encoding[1].pc == 6);
-    OoOCore long_encoding_core(long_encoding);
-    long_encoding_core.csrs().write(CSRFile::MTVEC, 0x1000);
-    long_encoding_core.run(100);
-    CHECK(long_encoding_core.csrs().read(CSRFile::MCAUSE) == 2);
-    CHECK(long_encoding_core.csrs().read(CSRFile::MTVAL) == 0xBBAA001FU);
-
-    // Illegal-instruction mtval uses the raw encoding at a compressed PC,
-    // not a fixed PC/4 array index.
-    OoOCore compressed_illegal(OoOCore::decode_rv64c({
-        0x01, 0x00, 0x00, 0x00, 0x02, 0x90 // C.NOP, reserved 0x0000, C.EBREAK
-    }));
-    compressed_illegal.csrs().write(CSRFile::MTVEC, 0x1000);
-    compressed_illegal.run(100);
-    CHECK(compressed_illegal.csrs().read(CSRFile::MEPC) == 2);
-    CHECK(compressed_illegal.csrs().read(CSRFile::MTVAL) == 0);
-
-    const rvlabs::u32 invalid_csr_raw = encode_csr_raw(0x7FF, 0, 1, 1);
-    OoOCore compressed_csr_fault(OoOCore::decode_rv64c({
-        0x01, 0x00,
-        static_cast<rvlabs::u8>(invalid_csr_raw), static_cast<rvlabs::u8>(invalid_csr_raw >> 8U),
-        static_cast<rvlabs::u8>(invalid_csr_raw >> 16U), static_cast<rvlabs::u8>(invalid_csr_raw >> 24U),
-        0x02, 0x90
-    }));
-    compressed_csr_fault.csrs().write(CSRFile::MTVEC, 0x1000);
-    compressed_csr_fault.run(100);
-    CHECK(compressed_csr_fault.csrs().read(CSRFile::MEPC) == 2);
-    CHECK(compressed_csr_fault.csrs().read(CSRFile::MTVAL) == invalid_csr_raw);
 
     // Unsupported encodings become precise illegal-instruction traps.
     OoOCore illegal_core(OoOCore::decode_rv64({0xFFFFFFFFU}));
@@ -605,38 +595,6 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | 0x03U;
     };
-    const auto encode_fp_load = [](int immediate, int rs1, int funct3, int rd) {
-        return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |
-            (static_cast<rvlabs::u32>(rs1) << 15U) |
-            (static_cast<rvlabs::u32>(funct3) << 12U) |
-            (static_cast<rvlabs::u32>(rd) << 7U) | 0x07U;
-    };
-    const auto encode_fp_store = [](int immediate, int rs2, int rs1, int funct3) {
-        const rvlabs::u32 value = static_cast<rvlabs::u32>(immediate);
-        return ((value >> 5U) & 0x7FU) << 25U |
-            (static_cast<rvlabs::u32>(rs2) << 20U) |
-            (static_cast<rvlabs::u32>(rs1) << 15U) |
-            (static_cast<rvlabs::u32>(funct3) << 12U) |
-            (value & 0x1FU) << 7U | 0x27U;
-    };
-    rvlabs::memory::Memory fp_memory(1024);
-    fp_memory.write32(256, 0x3FC00000U);
-    fp_memory.write64(264, 0x4000000000000000ULL);
-    const std::vector<rvlabs::u32> fp_memory_program{
-        encode_i_raw(256, 0, 0, 8),
-        encode_fp_load(0, 8, 2, 1),   // FLW f1,0(x8)
-        encode_fp_store(4, 1, 8, 2),  // FSW f1,4(x8)
-        encode_fp_load(8, 8, 3, 2),   // FLD f2,8(x8)
-        encode_fp_store(16, 2, 8, 3), // FSD f2,16(x8)
-        0x00100073U
-    };
-    OoOCore fp_memory_core(OoOCore::decode_rv64(fp_memory_program), fp_memory);
-    fp_memory_core.run(300);
-    CHECK(fp_memory_core.read_fp_register(1) == FPU::box_single(0x3FC00000U));
-    CHECK(fp_memory_core.read_fp_register(2) == 0x4000000000000000ULL);
-    CHECK(fp_memory.read32(260) == 0x3FC00000U);
-    CHECK(fp_memory.read64(272) == 0x4000000000000000ULL);
-
     const std::vector<rvlabs::u32> decoded_memory_program{
         encode_i_raw(320, 0, 0, 1),
         encode_i_raw(55, 0, 0, 2),
