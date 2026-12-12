@@ -123,7 +123,9 @@ cmake --build build-bench --config Release --target rvlabs_bench --parallel
 ```
 
 These are reproducible simulator workloads, not claims about physical CPU/GPU
-hardware performance. CI compiles the benchmark target on each supported OS.
+hardware performance. Workloads cover the interpreter, five-stage pipeline,
+experimental OoO core, and SIMT GPU. CI compiles the benchmark target on each
+supported OS.
 
 Create a local package:
 

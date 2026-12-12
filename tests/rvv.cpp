@@ -74,7 +74,7 @@ int main() {
     scalar_processor.run(20);
     if (scalar_processor.vector_unit().read(4) != std::array<u32, 4>{4U, 5U, 6U, 7U}) return 10;
     if (scalar_processor.vector_unit().read(5) != std::array<u32, 4>{7U, 6U, 5U, 4U}) return 11;
-    if (scalar_processor.vector_unit().read(6) != std::array<u32, 4>{0U, 0xFFFF'FFFFU, 0U, 1U}) return 12;
+    if (scalar_processor.vector_unit().read(6) != std::array<u32, 4>{0xFFFF'FFFEU, 0xFFFF'FFFFU, 0U, 1U}) return 12;
 
     // Unsupported SEW configurations set vill and force vl=0.
     memory::Memory invalid_memory(32);

@@ -201,7 +201,8 @@ configurable, but not a cycle-accurate model of a specific physical GPU.
 ### Benchmarks
 
 An optional `rvlabs_bench` target runs fixed-size workloads through the
-functional CPU interpreter, five-stage pipeline, and eight-warp SIMT engine.
+functional CPU interpreter, five-stage pipeline, experimental OoO core, and
+eight-warp SIMT engine.
 It reports host elapsed time alongside simulated cycles and operation counts.
 The benchmark is dependency-free and is built with
 `RVLABS_BUILD_BENCHMARKS=ON`. Results are useful for regression tracking within
@@ -213,7 +214,8 @@ the same environment; they are not cross-machine hardware performance claims.
 - Deterministic tick callbacks, invoked in registration order after the
   clock advances.
 - Cycle count and basic statistics container.
-- Deterministic in-memory `TraceRecorder` events with JSON Lines export.
+- Deterministic in-memory `TraceRecorder` events with JSON Lines and Chrome Trace
+Event export, including instant events and duration-based complete events.
 - A small named-counter `Profiler` with stable, sorted snapshots.
 - Pipeline retirement, memory access, cache-wait, trap, and control-redirect events, plus GPU warp-issue and bank-conflict events, can be written to a caller-owned trace recorder.
 
