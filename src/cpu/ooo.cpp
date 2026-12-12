@@ -1109,6 +1109,8 @@ void OoOCore::flush_speculation() {
     load_store_queue_.clear();
     retired_physical_.clear();
     free_physical_.clear();
+    retired_fp_physical_.clear();
+    free_fp_physical_.clear();
     rename_map_.fill(0);
     physical_.assign(config_.physical_registers, {});
     physical_[0] = {0, true};
@@ -1118,6 +1120,14 @@ void OoOCore::flush_speculation() {
     }
     for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
         free_physical_.push_back(i);
+    fp_rename_map_.fill(0);
+    fp_physical_.assign(config_.physical_registers, {});
+    for (std::size_t i = 0; i < architectural_registers; ++i) {
+        fp_rename_map_[i] = i;
+        fp_physical_[i] = {architectural_fp_[i], true};
+    }
+    for (std::size_t i = architectural_registers; i < fp_physical_.size(); ++i)
+        free_fp_physical_.push_back(i);
     recovery_pending_ = false;
     recovery_sequence_ = recovery_target_ = 0;
     halt_dispatched_ = false;
@@ -1297,14 +1307,21 @@ void OoOCore::reclaim_physical_registers() {
         const auto physical = *it;
         const bool referenced = std::any_of(stations_.begin(), stations_.end(),
             [physical](const ReservationEntry& station) {
-                return station.source1 == physical || station.source2 == physical;
+                return (!station.source1_fp && station.source1 == physical) ||
+                    (!station.source2_fp && station.source2 == physical);
             });
-        if (!referenced) {
-            free_physical_.push_back(physical);
-            it = retired_physical_.erase(it);
-        } else {
-            ++it;
-        }
+        if (!referenced) { free_physical_.push_back(physical); it = retired_physical_.erase(it); }
+        else ++it;
+    }
+    for (auto it = retired_fp_physical_.begin(); it != retired_fp_physical_.end();) {
+        const auto physical = *it;
+        const bool referenced = std::any_of(stations_.begin(), stations_.end(),
+            [physical](const ReservationEntry& station) {
+                return (station.source1_fp && station.source1 == physical) ||
+                    (station.source2_fp && station.source2 == physical);
+            });
+        if (!referenced) { free_fp_physical_.push_back(physical); it = retired_fp_physical_.erase(it); }
+        else ++it;
     }
 }
 
@@ -1316,14 +1333,18 @@ void OoOCore::recover_branch() {
     if (branch == rob_.end())
         throw Error(ErrorCode::SimulationError, "OoO branch recovery lost its ROB entry");
     rename_map_ = branch->rename_checkpoint;
-    // A link-register write belongs to the branch itself, not the squashed
-    // younger path, so preserve its renamed destination across recovery.
+    fp_rename_map_ = branch->fp_rename_checkpoint;
+    // Link-register writes belong to the branch itself, not the squashed path.
     if (branch->new_physical != no_register)
         rename_map_[branch->architectural_destination] = branch->new_physical;
+    if (branch->new_fp_physical != no_register)
+        fp_rename_map_[branch->architectural_fp_destination] = branch->new_fp_physical;
     const auto first_younger = std::next(branch);
     for (auto it = first_younger; it != rob_.end(); ++it) {
         if (it->new_physical != no_register)
             free_physical_.push_back(it->new_physical);
+        if (it->new_fp_physical != no_register)
+            free_fp_physical_.push_back(it->new_fp_physical);
         ++stats_.squashed_instructions;
     }
     rob_.erase(first_younger, rob_.end());
