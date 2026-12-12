@@ -130,5 +130,31 @@ int main() {
     CHECK(vector_gpu.statistics().memory_operations == 256);
     CHECK(vector_gpu.statistics().memory_transactions == 8);
 
+    // Compute units own isolated shared-memory scratchpads.
+    gpu::GPU shared_gpu(2);
+    shared_gpu.set_compute_unit_count(2);
+    shared_gpu.set_max_resident_warps_per_compute_unit(1);
+    shared_gpu.set_shared_memory_capacity_per_compute_unit(256);
+    shared_gpu.set_shared_memory_per_warp(256);
+    for (std::size_t warp = 0; warp < shared_gpu.warp_count(); ++warp) {
+        for (std::size_t lane = 0; lane < gpu::Warp::SIZE; ++lane) {
+            auto& thread = shared_gpu.warp(warp).lane(lane);
+            thread.write_address_register(1, 0);
+            thread.write_register(2, warp == 0 ? 111U : 222U);
+        }
+    }
+    const std::vector<gpu::Instruction> shared_program{
+        {gpu::Opcode::StoreShared32, 0, 1, 2, 0},
+        {gpu::Opcode::LoadShared32, 3, 1, 0, 0},
+        {gpu::Opcode::Halt, 0, 0, 0, 0}
+    };
+    shared_gpu.run(shared_program, 8);
+    CHECK(shared_gpu.warp(0).lane(0).read_register(3) == 111U);
+    CHECK(shared_gpu.warp(1).lane(0).read_register(3) == 222U);
+    CHECK(shared_gpu.statistics().shared_memory_transactions == 2);
+    CHECK(shared_gpu.statistics().global_memory_transactions == 0);
+    CHECK(shared_gpu.statistics().memory_requests_issued == 0);
+    CHECK(shared_gpu.statistics().memory_operations == 64);
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
