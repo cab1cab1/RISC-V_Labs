@@ -1,5 +1,6 @@
 #include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/cpu/decoder.hpp"
+#include "rvlabs/cpu/rv64c.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
@@ -12,21 +13,28 @@
 
 namespace rvlabs::cpu {
 
-std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program) {
+namespace {
+std::vector<OoInstruction> decode_rv64_stream(const std::vector<u32>& words,
+    const std::vector<u32>& original, const std::vector<u64>& pcs,
+    const std::vector<u8>& lengths, bool compressed_mode) {
     Decoder decoder;
     std::vector<OoInstruction> decoded;
-    decoded.reserve(program.size());
-    for (std::size_t pc = 0; pc < program.size(); ++pc) {
-        if (program[pc] == 0x0000100FU) {
+    decoded.reserve(words.size());
+    for (std::size_t pc = 0; pc < words.size(); ++pc) {
+        if (words[pc] == 0x0000100FU) {
             OoInstruction fence_i{};
             fence_i.opcode = OoOpcode::Fence;
-            fence_i.raw = program[pc];
+            fence_i.raw = original[pc];
+            fence_i.pc = pcs[pc]; fence_i.instruction_length = lengths[pc];
+            fence_i.has_pc = true; fence_i.compressed_mode = compressed_mode;
             decoded.push_back(fence_i); // No modeled I-cache: serializing no-op.
             continue;
         }
-        const Instruction ins = decoder.decode(program[pc]);
+        const Instruction ins = decoder.decode(words[pc]);
         OoInstruction out{};
-        out.raw = program[pc];
+        out.raw = original[pc];
+        out.pc = pcs[pc]; out.instruction_length = lengths[pc];
+        out.has_pc = true; out.compressed_mode = compressed_mode;
         if (!ins.valid()) {
             out.opcode = OoOpcode::Illegal;
             decoded.push_back(out);
@@ -38,11 +46,11 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         out.immediate = ins.immediate;
         switch (ins.opcode) {
         case Opcode::Jal: {
-            const i64 target_bytes = static_cast<i64>(pc * 4U) + ins.immediate;
+            const i64 target_bytes = static_cast<i64>(pcs[pc]) + ins.immediate;
             out.opcode = ins.rd == 0 ? OoOpcode::Jump : OoOpcode::JumpAndLink;
             out.immediate = target_bytes;
             out.branch_target_bytes = true;
-            out.link_value = static_cast<u64>((pc + 1U) * 4U);
+            out.link_value = pcs[pc] + lengths[pc];
             break;
         }
         case Opcode::Jalr:
@@ -55,7 +63,7 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Auipc:
             out.opcode = OoOpcode::AddUpperImmediate;
             out.immediate = static_cast<i64>(
-                static_cast<u64>(pc * 4U) + static_cast<u64>(ins.immediate));
+                pcs[pc] + static_cast<u64>(ins.immediate));
             break;
         case Opcode::Addi: out.opcode = OoOpcode::AddImmediate; break;
         case Opcode::Andi: out.opcode = OoOpcode::AndImmediate; break;
@@ -160,6 +168,48 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         decoded.push_back(out);
     }
     return decoded;
+}
+
+} // namespace
+
+std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program) {
+    std::vector<u64> pcs(program.size());
+    std::vector<u8> lengths(program.size(), 4);
+    for (std::size_t i = 0; i < program.size(); ++i) pcs[i] = static_cast<u64>(i) * 4U;
+    return decode_rv64_stream(program, program, pcs, lengths, false);
+}
+
+std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u8>& image) {
+    std::vector<u32> words, original;
+    std::vector<u64> pcs;
+    std::vector<u8> lengths;
+    for (std::size_t offset = 0; offset < image.size();) {
+        const u64 pc = static_cast<u64>(offset);
+        if (offset + 1U >= image.size()) {
+            pcs.push_back(pc); lengths.push_back(2); original.push_back(image[offset]);
+            words.push_back(0xFFFFFFFFU); offset += 1U; continue;
+        }
+        const u16 half = static_cast<u16>(image[offset]) |
+            (static_cast<u16>(image[offset + 1U]) << 8U);
+        pcs.push_back(pc);
+        if (RV64CDecompressor::is_32bit_prefix(half)) {
+            if (offset + 3U >= image.size()) {
+                lengths.push_back(2); original.push_back(half); words.push_back(0xFFFFFFFFU);
+                offset += 2U; continue;
+            }
+            const u32 raw = static_cast<u32>(half) |
+                (static_cast<u32>(image[offset + 2U]) << 16U) |
+                (static_cast<u32>(image[offset + 3U]) << 24U);
+            lengths.push_back(4); original.push_back(raw); words.push_back(raw); offset += 4U;
+        } else if ((half & 0x1FU) == 0x1FU) {
+            lengths.push_back(2); original.push_back(half); words.push_back(0xFFFFFFFFU); offset += 2U;
+        } else {
+            const auto expanded = RV64CDecompressor::decompress(half);
+            lengths.push_back(2); original.push_back(half);
+            words.push_back(expanded.value_or(0xFFFFFFFFU)); offset += 2U;
+        }
+    }
+    return decode_rv64_stream(words, original, pcs, lengths, true);
 }
 
 OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
