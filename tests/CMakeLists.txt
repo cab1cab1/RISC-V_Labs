@@ -41,3 +41,7 @@ add_test(NAME rvlabs_cache_hierarchy COMMAND rvlabs_cache_hierarchy_test)
 add_executable(rvlabs_multicore_test multicore.cpp)
 target_link_libraries(rvlabs_multicore_test PRIVATE RISCVLabs::Core)
 add_test(NAME rvlabs_multicore COMMAND rvlabs_multicore_test)
+
+add_executable(rvlabs_gpu_timing_test gpu_timing.cpp)
+target_link_libraries(rvlabs_gpu_timing_test PRIVATE RISCVLabs::Core)
+add_test(NAME rvlabs_gpu_timing COMMAND rvlabs_gpu_timing_test)
