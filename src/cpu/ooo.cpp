@@ -1034,6 +1034,11 @@ void OoOCore::take_trap(const ReorderEntry& entry, OoOTrapCause cause, u64 value
 }
 
 void OoOCore::retire() {
+    const auto raw_instruction_at = [&](u64 address) -> u32 {
+        const auto it = std::lower_bound(instruction_pcs_.begin(), instruction_pcs_.end(), address);
+        if (it == instruction_pcs_.end() || *it != address) return 0;
+        return program_[static_cast<std::size_t>(it - instruction_pcs_.begin())].raw;
+    };
     std::size_t count = 0;
     while (!rob_.empty() && count < config_.commit_width && rob_.front().complete) {
         const auto entry = rob_.front();
@@ -1042,8 +1047,7 @@ void OoOCore::retire() {
             return;
         }
         if (entry.opcode == OoOpcode::Illegal) {
-            take_trap(entry, OoOTrapCause::IllegalInstruction, entry.pc == std::numeric_limits<u64>::max() ? 0 :
-                static_cast<u64>(program_[static_cast<std::size_t>(entry.pc / 4U)].raw));
+            take_trap(entry, OoOTrapCause::IllegalInstruction, entry.pc == std::numeric_limits<u64>::max() ? 0 : static_cast<u64>(raw_instruction_at(entry.pc)));
             return;
         }
         if (entry.opcode == OoOpcode::Ecall) {
@@ -1113,7 +1117,7 @@ void OoOCore::retire() {
                     }
                 }
             } catch (const Error&) {
-                const u32 raw = program_[static_cast<std::size_t>(entry.pc / 4U)].raw;
+                const u32 raw = raw_instruction_at(entry.pc);
                 take_trap(entry, OoOTrapCause::IllegalInstruction, raw);
                 return;
             }
