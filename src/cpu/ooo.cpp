@@ -1,6 +1,7 @@
 #include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/rv64c.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
@@ -126,6 +127,50 @@ std::vector<OoInstruction> decode_rv64_stream(const std::vector<u32>& words,
             out.branch_target_bytes = true;
             break;
         }
+        case Opcode::Flw: case Opcode::Fld:
+            out.opcode = OoOpcode::FpLoad;
+            out.memory_width = ins.opcode == Opcode::Flw ? 4U : 8U;
+            out.unsigned_load = true;
+            out.fp_destination = true;
+            break;
+        case Opcode::Fsw: case Opcode::Fsd:
+            out.opcode = OoOpcode::FpStore;
+            out.memory_width = ins.opcode == Opcode::Fsw ? 4U : 8U;
+            out.fp_source2 = true;
+            break;
+        case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+        case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+        case Opcode::FsgnjxS: case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD:
+        case Opcode::FdivD: case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD:
+        case Opcode::FsgnjnD: case Opcode::FsgnjxD: {
+            out.opcode = OoOpcode::FpArithmetic;
+            out.fp_source1 = out.fp_source2 = out.fp_destination = true;
+            const bool single = ins.opcode == Opcode::FaddS || ins.opcode == Opcode::FsubS ||
+                ins.opcode == Opcode::FmulS || ins.opcode == Opcode::FdivS ||
+                ins.opcode == Opcode::FminS || ins.opcode == Opcode::FmaxS ||
+                ins.opcode == Opcode::FsgnjS || ins.opcode == Opcode::FsgnjnS || ins.opcode == Opcode::FsgnjxS;
+            out.memory_width = single ? 4U : 8U;
+            switch (ins.opcode) {
+            case Opcode::FsubS: case Opcode::FsubD: out.immediate = static_cast<i64>(FpOperation::Subtract); break;
+            case Opcode::FmulS: case Opcode::FmulD: out.immediate = static_cast<i64>(FpOperation::Multiply); break;
+            case Opcode::FdivS: case Opcode::FdivD: out.immediate = static_cast<i64>(FpOperation::Divide); break;
+            case Opcode::FminS: case Opcode::FminD: out.immediate = static_cast<i64>(FpOperation::Minimum); break;
+            case Opcode::FmaxS: case Opcode::FmaxD: out.immediate = static_cast<i64>(FpOperation::Maximum); break;
+            case Opcode::FsgnjS: case Opcode::FsgnjD: out.immediate = static_cast<i64>(FpOperation::SignInject); break;
+            case Opcode::FsgnjnS: case Opcode::FsgnjnD: out.immediate = static_cast<i64>(FpOperation::SignInjectNegate); break;
+            case Opcode::FsgnjxS: case Opcode::FsgnjxD: out.immediate = static_cast<i64>(FpOperation::SignInjectXor); break;
+            default: out.immediate = static_cast<i64>(FpOperation::Add); break;
+            }
+            break;
+        }
+        case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+        case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+            out.opcode = OoOpcode::FpArithmetic;
+            out.fp_source1 = out.fp_source2 = true; // Result is an integer register.
+            out.memory_width = (ins.opcode == Opcode::FeqS || ins.opcode == Opcode::FltS || ins.opcode == Opcode::FleS) ? 4U : 8U;
+            out.immediate = static_cast<i64>(ins.opcode == Opcode::FeqS || ins.opcode == Opcode::FeqD ? FpOperation::Equal :
+                ins.opcode == Opcode::FltS || ins.opcode == Opcode::FltD ? FpOperation::LessThan : FpOperation::LessEqual);
+            break;
         case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
         case Opcode::Csrrs: out.opcode = OoOpcode::CsrReadSet; break;
         case Opcode::Csrrc: out.opcode = OoOpcode::CsrReadClear; break;
@@ -231,7 +276,8 @@ std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u8>& image) {
 OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
     : program_(std::move(program)), config_(config) {
     if (std::any_of(program_.begin(), program_.end(), [](const OoInstruction& ins) {
-        return ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store;
+        return ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store ||
+            ins.opcode == OoOpcode::FpLoad || ins.opcode == OoOpcode::FpStore;
     })) throw Error(ErrorCode::InvalidConfiguration, "Memory instructions require the OoO memory constructor");
     if (config_.physical_registers <= architectural_registers ||
         config_.reorder_buffer_entries == 0 ||
@@ -346,10 +392,14 @@ u64 OoOCore::read_register(u8 index) const {
     return index == 0 ? 0 : architectural_[index];
 }
 
-cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
+cycle_t OoOCore::latency(OoOpcode opcode, i64 immediate) const noexcept {
     if (opcode == OoOpcode::Mul || opcode == OoOpcode::MulHigh ||
         opcode == OoOpcode::MulHighSignedUnsigned || opcode == OoOpcode::MulHighUnsigned ||
         opcode == OoOpcode::MultiplyWord) return config_.multiply_latency;
+    if (opcode == OoOpcode::FpArithmetic && immediate == static_cast<i64>(FpOperation::Multiply))
+        return config_.multiply_latency;
+    if (opcode == OoOpcode::FpArithmetic && immediate == static_cast<i64>(FpOperation::Divide))
+        return config_.divide_latency;
     if (opcode == OoOpcode::Div || opcode == OoOpcode::DivUnsigned ||
         opcode == OoOpcode::Remainder || opcode == OoOpcode::RemainderUnsigned ||
         opcode == OoOpcode::DivideWord || opcode == OoOpcode::DivideWordUnsigned ||
@@ -645,7 +695,7 @@ void OoOCore::issue() {
             ++issued; ++stats_.issued;
             continue;
         }
-        executing_.push_back({*it, latency(it->opcode)});
+        executing_.push_back({*it, latency(it->opcode, it->immediate)});
         it = stations_.erase(it);
         ++issued;
         ++stats_.issued;
@@ -872,7 +922,8 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
     case OoOpcode::Jump: case OoOpcode::JumpAndLink:
     case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
-    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence:
+    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::FpLoad: case OoOpcode::FpStore:
+    case OoOpcode::FpArithmetic: case OoOpcode::Fence:
     case OoOpcode::Atomic: case OoOpcode::CsrReadWrite: case OoOpcode::CsrReadSet:
     case OoOpcode::CsrReadClear: case OoOpcode::CsrReadWriteImmediate:
     case OoOpcode::CsrReadSetImmediate: case OoOpcode::CsrReadClearImmediate:
