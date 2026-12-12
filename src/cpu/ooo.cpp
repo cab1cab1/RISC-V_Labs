@@ -303,6 +303,9 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoO
             instruction.memory_width != 1 && instruction.memory_width != 2 &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+        if ((instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Floating-point memory width must be 4 or 8 bytes");
         if (instruction.opcode == OoOpcode::Atomic)
             throw Error(ErrorCode::InvalidConfiguration,
                 "OoO RV64A instructions require the coherent-memory constructor");
@@ -322,10 +325,14 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory,
         config_.multiply_latency == 0 || config_.divide_latency == 0)
         throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
     for (const auto& instruction : program_) {
-        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
+        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+             instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
             instruction.memory_width != 1 && instruction.memory_width != 2 &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+        if ((instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Floating-point memory width must be 4 or 8 bytes");
         if (instruction.opcode == OoOpcode::Atomic &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO atomic access width");
