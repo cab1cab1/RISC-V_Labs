@@ -38,12 +38,14 @@ int main() {
 
     // Warm a peer's private L1, then verify a remote write invalidates it.
     CHECK(hierarchy.read32(1, 64).value == 0x12345678U);
-    hierarchy.write32(0, 64, 0xA5A55A5AU);
+    const cycle_t peer_write_latency = hierarchy.write32(0, 64, 0xA5A55A5AU);
+    CHECK(peer_write_latency > 0);
     CHECK(hierarchy.read32(1, 64).value == 0xA5A55A5AU);
     CHECK(hierarchy.statistics().l1_invalidations >= 1);
 
     // Cross-line accesses must be split and reconstructed little-endian.
-    hierarchy.write32(0, 127, 0xDEADBEEFU);
+    const cycle_t cross_line_write_latency = hierarchy.write32(0, 127, 0xDEADBEEFU);
+    CHECK(cross_line_write_latency > 0);
     CHECK(hierarchy.read32(0, 127).value == 0xDEADBEEFU);
     CHECK(hierarchy.statistics().reads >= 5);
     CHECK(hierarchy.statistics().writes >= 3);
