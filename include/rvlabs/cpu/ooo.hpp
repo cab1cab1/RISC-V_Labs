@@ -46,6 +46,7 @@ struct OoInstruction {
     bool unsigned_load = false;
     u64 link_value = 0;
     bool csr_immediate = false;
+    bool branch_target_bytes = false;
     u32 raw = 0;
 };
 
@@ -171,6 +172,7 @@ private:
         u64 link_value = 0;
         bool source1_ready = true;
         bool source2_ready = true;
+        bool branch_target_bytes = false;
     };
     struct LoadStoreEntry {
         std::size_t sequence = 0;
