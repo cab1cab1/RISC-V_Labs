@@ -1,5 +1,6 @@
 #include "rvlabs/gpu/gpu.hpp"
 #include "rvlabs/common/errors.hpp"
+#include "rvlabs/memory/cache.hpp"
 
 #include <bit>
 #include <algorithm>
@@ -83,7 +84,8 @@ void Warp::retire_lanes(const ActiveMask& mask) noexcept {
 }
 
 bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
-                StepStatistics& statistics, std::size_t bank_count, std::size_t bank_ports) {
+                StepStatistics& statistics, std::size_t bank_count, std::size_t bank_ports,
+                memory::Cache* global_cache) {
     statistics = {};
     if (complete()) return false;
 
@@ -172,7 +174,8 @@ bool Warp::step(const std::vector<Instruction>& program, memory::Memory* memory,
     const ActiveMask executing_mask = active_mask_;
     statistics.active_lane_operations = execute(
         instruction, memory, statistics.memory_operations,
-        statistics.memory_transactions, statistics.memory_bank_conflicts, bank_count, bank_ports);
+        statistics.memory_transactions, statistics.memory_bank_conflicts, bank_count, bank_ports,
+        global_cache, statistics.memory_access_latency);
     ++program_counter_;
     if (instruction.opcode == Opcode::Halt) {
         retire_lanes(executing_mask);
@@ -200,6 +203,15 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
 u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
                   u64& memory_operations, u64& memory_transactions,
                   u64& memory_bank_conflicts, std::size_t bank_count, std::size_t bank_ports) {
+    cycle_t ignored_latency = 0;
+    return execute(instruction, memory, memory_operations, memory_transactions,
+        memory_bank_conflicts, bank_count, bank_ports, nullptr, ignored_latency);
+}
+
+u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
+                  u64& memory_operations, u64& memory_transactions,
+                  u64& memory_bank_conflicts, std::size_t bank_count, std::size_t bank_ports,
+                  memory::Cache* global_cache, cycle_t& memory_access_latency) {
     const auto valid_register = [](u8 index) { return index < Lane::REGISTER_COUNT; };
     switch (instruction.opcode) {
     case Opcode::MoveImmediate:
@@ -248,7 +260,8 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             const address_t address = lanes_[index].read_address_register(instruction.rs1) +
                 static_cast<address_t>(instruction.immediate);
             // Preflight every active lane before mutating memory or registers.
-            (void)memory->read32(address);
+            if (global_cache != nullptr) global_cache->validate(address, sizeof(u32));
+            else (void)memory->read32(address);
             addresses[index] = address;
             sectors.insert(address / 128U);
             bank_words[static_cast<std::size_t>((address / 4U) % bank_count)].insert(address / 4U);
@@ -307,11 +320,18 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
             break;
         case Opcode::SetLessThanUnsigned: result = lhs < rhs ? 1U : 0U; break;
         case Opcode::Load32:
-            result = memory->read32(addresses[index]);
+            if (global_cache != nullptr) {
+                const auto access = global_cache->read32(addresses[index]);
+                result = access.value;
+                memory_access_latency = std::max(memory_access_latency, access.latency);
+            } else result = memory->read32(addresses[index]);
             ++memory_operations;
             break;
         case Opcode::Store32:
-            memory->write32(addresses[index], rhs);
+            if (global_cache != nullptr)
+                memory_access_latency = std::max(memory_access_latency,
+                    global_cache->write32(addresses[index], rhs));
+            else memory->write32(addresses[index], rhs);
             writes_result = false;
             ++memory_operations;
             break;
