@@ -85,7 +85,6 @@ public:
         registers_[vd] = destination;
     }
 
-    template <typename Read32>
     void execute_scalar(Operation operation, u8 vd, u8 vs2, u32 scalar, bool unmasked) {
         require_supported();
         if (vd >= REGISTER_COUNT || vs2 >= REGISTER_COUNT)
@@ -116,6 +115,7 @@ public:
         registers_[vd] = destination;
     }
 
+    template <typename Read32>
     void load32(u8 vd, address_t base, Read32&& read32, bool unmasked) {
         require_supported();
         if (vd >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
