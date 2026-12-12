@@ -525,15 +525,19 @@ std::size_t GPU::resident_warp_limit_per_compute_unit() const {
 
 std::size_t GPU::memory_transaction_count(const Warp& current_warp,
                                           const Instruction& instruction) const {
-    if (instruction.opcode != Opcode::Load32 && instruction.opcode != Opcode::Store32)
-        return 0;
+    const bool vector_memory = instruction.opcode == Opcode::LoadVector128 ||
+        instruction.opcode == Opcode::StoreVector128;
+    if (instruction.opcode != Opcode::Load32 && instruction.opcode != Opcode::Store32 &&
+        !vector_memory) return 0;
     std::set<address_t> sectors;
     const auto mask = current_warp.active_mask();
     for (std::size_t lane_index = 0; lane_index < Warp::SIZE; ++lane_index) {
         if (!mask.test(lane_index)) continue;
-        const address_t address = current_warp.lane(lane_index).read_address_register(instruction.rs1) +
+        const address_t base = current_warp.lane(lane_index).read_address_register(instruction.rs1) +
             static_cast<address_t>(instruction.immediate);
-        sectors.insert(address / 128U);
+        const std::size_t words = vector_memory ? Vector128::LANE_COUNT : 1U;
+        for (std::size_t element = 0; element < words; ++element)
+            sectors.insert((base + static_cast<address_t>(element * sizeof(u32))) / 128U);
     }
     return sectors.size();
 }
@@ -721,7 +725,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             stats_.bank_conflict_stall_cycles += bank_delay;
 
             if (step_stats.memory_transactions != 0) {
-                const cycle_t request_latency = std::max<cycle_t>(1, memory_delay + bank_delay);
+                const cycle_t request_latency = memory_delay + bank_delay;
                 if (request_latency > std::numeric_limits<cycle_t>::max() - cycles_ - 1U)
                     throw Error(ErrorCode::InvalidConfiguration, "GPU request completion cycle overflows");
                 outstanding_memory_requests_.push_back({cycles_ + 1U + request_latency, warp_index});
