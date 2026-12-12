@@ -1,6 +1,7 @@
 #include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/cpu/decoder.hpp"
 #include "rvlabs/cpu/rv64c.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 #include "rvlabs/common/errors.hpp"
 
 #include <algorithm>
@@ -126,6 +127,50 @@ std::vector<OoInstruction> decode_rv64_stream(const std::vector<u32>& words,
             out.branch_target_bytes = true;
             break;
         }
+        case Opcode::Flw: case Opcode::Fld:
+            out.opcode = OoOpcode::FpLoad;
+            out.memory_width = ins.opcode == Opcode::Flw ? 4U : 8U;
+            out.unsigned_load = true;
+            out.fp_destination = true;
+            break;
+        case Opcode::Fsw: case Opcode::Fsd:
+            out.opcode = OoOpcode::FpStore;
+            out.memory_width = ins.opcode == Opcode::Fsw ? 4U : 8U;
+            out.fp_source2 = true;
+            break;
+        case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
+        case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
+        case Opcode::FsgnjxS: case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD:
+        case Opcode::FdivD: case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD:
+        case Opcode::FsgnjnD: case Opcode::FsgnjxD: {
+            out.opcode = OoOpcode::FpArithmetic;
+            out.fp_source1 = out.fp_source2 = out.fp_destination = true;
+            const bool single = ins.opcode == Opcode::FaddS || ins.opcode == Opcode::FsubS ||
+                ins.opcode == Opcode::FmulS || ins.opcode == Opcode::FdivS ||
+                ins.opcode == Opcode::FminS || ins.opcode == Opcode::FmaxS ||
+                ins.opcode == Opcode::FsgnjS || ins.opcode == Opcode::FsgnjnS || ins.opcode == Opcode::FsgnjxS;
+            out.memory_width = single ? 4U : 8U;
+            switch (ins.opcode) {
+            case Opcode::FsubS: case Opcode::FsubD: out.immediate = static_cast<i64>(FpOperation::Subtract); break;
+            case Opcode::FmulS: case Opcode::FmulD: out.immediate = static_cast<i64>(FpOperation::Multiply); break;
+            case Opcode::FdivS: case Opcode::FdivD: out.immediate = static_cast<i64>(FpOperation::Divide); break;
+            case Opcode::FminS: case Opcode::FminD: out.immediate = static_cast<i64>(FpOperation::Minimum); break;
+            case Opcode::FmaxS: case Opcode::FmaxD: out.immediate = static_cast<i64>(FpOperation::Maximum); break;
+            case Opcode::FsgnjS: case Opcode::FsgnjD: out.immediate = static_cast<i64>(FpOperation::SignInject); break;
+            case Opcode::FsgnjnS: case Opcode::FsgnjnD: out.immediate = static_cast<i64>(FpOperation::SignInjectNegate); break;
+            case Opcode::FsgnjxS: case Opcode::FsgnjxD: out.immediate = static_cast<i64>(FpOperation::SignInjectXor); break;
+            default: out.immediate = static_cast<i64>(FpOperation::Add); break;
+            }
+            break;
+        }
+        case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
+        case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
+            out.opcode = OoOpcode::FpArithmetic;
+            out.fp_source1 = out.fp_source2 = true; // Result is an integer register.
+            out.memory_width = (ins.opcode == Opcode::FeqS || ins.opcode == Opcode::FltS || ins.opcode == Opcode::FleS) ? 4U : 8U;
+            out.immediate = static_cast<i64>(ins.opcode == Opcode::FeqS || ins.opcode == Opcode::FeqD ? FpOperation::Equal :
+                ins.opcode == Opcode::FltS || ins.opcode == Opcode::FltD ? FpOperation::LessThan : FpOperation::LessEqual);
+            break;
         case Opcode::Csrrw: out.opcode = OoOpcode::CsrReadWrite; break;
         case Opcode::Csrrs: out.opcode = OoOpcode::CsrReadSet; break;
         case Opcode::Csrrc: out.opcode = OoOpcode::CsrReadClear; break;
@@ -231,7 +276,8 @@ std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u8>& image) {
 OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
     : program_(std::move(program)), config_(config) {
     if (std::any_of(program_.begin(), program_.end(), [](const OoInstruction& ins) {
-        return ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store;
+        return ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store ||
+            ins.opcode == OoOpcode::FpLoad || ins.opcode == OoOpcode::FpStore;
     })) throw Error(ErrorCode::InvalidConfiguration, "Memory instructions require the OoO memory constructor");
     if (config_.physical_registers <= architectural_registers ||
         config_.reorder_buffer_entries == 0 ||
@@ -252,10 +298,14 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoO
         config_.multiply_latency == 0 || config_.divide_latency == 0)
         throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
     for (const auto& instruction : program_) {
-        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
+        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+             instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
             instruction.memory_width != 1 && instruction.memory_width != 2 &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+        if ((instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Floating-point memory width must be 4 or 8 bytes");
         if (instruction.opcode == OoOpcode::Atomic)
             throw Error(ErrorCode::InvalidConfiguration,
                 "OoO RV64A instructions require the coherent-memory constructor");
@@ -275,10 +325,14 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory,
         config_.multiply_latency == 0 || config_.divide_latency == 0)
         throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
     for (const auto& instruction : program_) {
-        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
+        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+             instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
             instruction.memory_width != 1 && instruction.memory_width != 2 &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
+        if ((instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
+            instruction.memory_width != 4 && instruction.memory_width != 8)
+            throw Error(ErrorCode::InvalidConfiguration, "Floating-point memory width must be 4 or 8 bytes");
         if (instruction.opcode == OoOpcode::Atomic &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO atomic access width");
@@ -291,11 +345,16 @@ void OoOCore::reset() {
     physical_.assign(config_.physical_registers, {});
     free_physical_.clear();
     retired_physical_.clear();
+    fp_rename_map_.fill(0);
+    fp_physical_.assign(config_.physical_registers, {});
+    free_fp_physical_.clear();
+    retired_fp_physical_.clear();
     rob_.clear();
     stations_.clear();
     executing_.clear();
     load_store_queue_.clear();
     architectural_.fill(0);
+    architectural_fp_.fill(0);
     pc_ = 0;
     architectural_pc_ = 0;
     next_sequence_ = 0;
@@ -333,6 +392,12 @@ void OoOCore::reset() {
     }
     for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
         free_physical_.push_back(i);
+    for (std::size_t i = 0; i < architectural_registers; ++i) {
+        fp_rename_map_[i] = i;
+        fp_physical_[i] = {architectural_fp_[i], true};
+    }
+    for (std::size_t i = architectural_registers; i < fp_physical_.size(); ++i)
+        free_fp_physical_.push_back(i);
 }
 
 bool OoOCore::drained() const noexcept {
@@ -346,10 +411,29 @@ u64 OoOCore::read_register(u8 index) const {
     return index == 0 ? 0 : architectural_[index];
 }
 
-cycle_t OoOCore::latency(OoOpcode opcode) const noexcept {
+u64 OoOCore::read_fp_register(u8 index) const {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Floating-point register index out of range");
+    return architectural_fp_[index];
+}
+
+void OoOCore::write_fp_register(u8 index, u64 value) {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Floating-point register index out of range");
+    architectural_fp_[index] = value;
+    const auto physical = fp_rename_map_[index];
+    fp_physical_[physical].value = value;
+    fp_physical_[physical].ready = true;
+}
+
+cycle_t OoOCore::latency(OoOpcode opcode, i64 immediate) const noexcept {
     if (opcode == OoOpcode::Mul || opcode == OoOpcode::MulHigh ||
         opcode == OoOpcode::MulHighSignedUnsigned || opcode == OoOpcode::MulHighUnsigned ||
         opcode == OoOpcode::MultiplyWord) return config_.multiply_latency;
+    if (opcode == OoOpcode::FpArithmetic && immediate == static_cast<i64>(FpOperation::Multiply))
+        return config_.multiply_latency;
+    if (opcode == OoOpcode::FpArithmetic && immediate == static_cast<i64>(FpOperation::Divide))
+        return config_.divide_latency;
     if (opcode == OoOpcode::Div || opcode == OoOpcode::DivUnsigned ||
         opcode == OoOpcode::Remainder || opcode == OoOpcode::RemainderUnsigned ||
         opcode == OoOpcode::DivideWord || opcode == OoOpcode::DivideWordUnsigned ||
@@ -362,16 +446,14 @@ bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
     if (rob_.size() >= config_.reorder_buffer_entries ||
         stations_.size() >= config_.reservation_station_entries)
         return false;
-    const bool writes_rd = instruction.opcode == OoOpcode::CsrReadWrite ||
-        instruction.opcode == OoOpcode::CsrReadSet || instruction.opcode == OoOpcode::CsrReadClear ||
-        instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
-        instruction.opcode == OoOpcode::CsrReadSetImmediate ||
-        instruction.opcode == OoOpcode::CsrReadClearImmediate ||
-        (instruction.opcode != OoOpcode::Halt && instruction.opcode != OoOpcode::Store &&
-         instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
-         instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal &&
-         instruction.rd != 0);
-    return !writes_rd || !free_physical_.empty();
+    const bool writes_fp = instruction.fp_destination;
+    const bool writes_rd = !writes_fp && instruction.rd != 0 &&
+        instruction.opcode != OoOpcode::Halt && instruction.opcode != OoOpcode::Store &&
+        instruction.opcode != OoOpcode::FpStore && instruction.opcode != OoOpcode::Fence &&
+        instruction.opcode != OoOpcode::Ecall && instruction.opcode != OoOpcode::Mret &&
+        instruction.opcode != OoOpcode::Illegal;
+    return (!writes_rd || !free_physical_.empty()) &&
+        (!writes_fp || !free_fp_physical_.empty());
 }
 
 void OoOCore::dispatch() {
@@ -397,9 +479,13 @@ void OoOCore::dispatch() {
         station.rob_index = reorder.sequence;
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
+        station.memory_width = instruction.memory_width;
         station.link_value = instruction.link_value;
         station.branch_target_bytes = instruction.branch_target_bytes;
-        reorder.store = instruction.opcode == OoOpcode::Store;
+        station.source1_fp = instruction.fp_source1;
+        station.source2_fp = instruction.fp_source2;
+        station.destination_fp = instruction.fp_destination;
+        reorder.store = instruction.opcode == OoOpcode::Store || instruction.opcode == OoOpcode::FpStore;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.atomic = instruction.opcode == OoOpcode::Atomic;
         reorder.opcode = instruction.opcode;
@@ -408,14 +494,20 @@ void OoOCore::dispatch() {
             instruction.opcode == OoOpcode::CsrReadSetImmediate || instruction.opcode == OoOpcode::CsrReadClearImmediate)
             reorder.csr_address = static_cast<u16>(instruction.immediate);
         reorder.atomic_operation = static_cast<u8>(instruction.immediate);
-        reorder.memory_width = instruction.memory_width;
+        if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+            instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore ||
+            instruction.opcode == OoOpcode::Atomic)
+            reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
             instruction.opcode == OoOpcode::JumpRegister || instruction.opcode == OoOpcode::JumpRegisterAndLink ||
             instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
             instruction.opcode == OoOpcode::BranchLessThan || instruction.opcode == OoOpcode::BranchGreaterEqual ||
             instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
             instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned;
-        if (reorder.branch) reorder.rename_checkpoint = rename_map_;
+        if (reorder.branch) {
+            reorder.rename_checkpoint = rename_map_;
+            reorder.fp_rename_checkpoint = fp_rename_map_;
+        }
 
         if (instruction.opcode != OoOpcode::Halt) {
             if (instruction.rs1 >= architectural_registers ||
@@ -428,7 +520,11 @@ void OoOCore::dispatch() {
                 instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
                 instruction.opcode == OoOpcode::CsrReadSetImmediate ||
                 instruction.opcode == OoOpcode::CsrReadClearImmediate;
-            if (csr_operation && instruction.csr_immediate) {
+            if (instruction.fp_source1) {
+                station.source1 = fp_rename_map_[instruction.rs1];
+                station.source1_ready = fp_physical_[station.source1].ready;
+                station.value1 = fp_physical_[station.source1].value;
+            } else if (csr_operation && instruction.csr_immediate) {
                 station.value1 = instruction.rs1; // zimm is encoded in the rs1 field.
             } else if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
@@ -439,7 +535,11 @@ void OoOCore::dispatch() {
                 station.source1_ready = physical_[station.source1].ready;
                 station.value1 = physical_[station.source1].value;
             }
-            if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::AndImmediate &&
+            if (instruction.fp_source2) {
+                station.source2 = fp_rename_map_[instruction.rs2];
+                station.source2_ready = fp_physical_[station.source2].ready;
+                station.value2 = fp_physical_[station.source2].value;
+            } else if (instruction.opcode != OoOpcode::AddImmediate && instruction.opcode != OoOpcode::AndImmediate &&
                 instruction.opcode != OoOpcode::OrImmediate && instruction.opcode != OoOpcode::XorImmediate &&
                 instruction.opcode != OoOpcode::ShiftLeftImmediate &&
                 instruction.opcode != OoOpcode::ShiftRightLogicalImmediate &&
@@ -450,7 +550,7 @@ void OoOCore::dispatch() {
                 instruction.opcode != OoOpcode::ShiftLeftImmediateWord &&
                 instruction.opcode != OoOpcode::ShiftRightLogicalImmediateWord &&
                 instruction.opcode != OoOpcode::ShiftRightArithmeticImmediateWord &&
-                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Jump &&
+                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::FpLoad && instruction.opcode != OoOpcode::Jump &&
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
                 instruction.opcode != OoOpcode::AddUpperImmediate &&
                 instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
@@ -462,16 +562,29 @@ void OoOCore::dispatch() {
                 station.value2 = physical_[station.source2].value;
             }
 
-            if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) {
+            if (instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+                instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) {
                 if (!memory_) throw Error(ErrorCode::InvalidConfiguration, "OoO memory instruction has no memory");
-                load_store_queue_.push_back({reorder.sequence, instruction.opcode == OoOpcode::Store,
-                    false, 0, instruction.memory_width, 0, instruction.unsigned_load});
-                if (instruction.opcode == OoOpcode::Store) ++stats_.store_queue_entries;
+                const bool store = instruction.opcode == OoOpcode::Store || instruction.opcode == OoOpcode::FpStore;
+                load_store_queue_.push_back({reorder.sequence, store,
+                    false, 0, instruction.memory_width, 0, instruction.unsigned_load || instruction.opcode == OoOpcode::FpLoad});
+                if (store) ++stats_.store_queue_entries;
             }
-            const bool writes_rd = instruction.rd != 0 && instruction.opcode != OoOpcode::Store &&
+            const bool writes_rd = !instruction.fp_destination && instruction.rd != 0 &&
+                instruction.opcode != OoOpcode::Store && instruction.opcode != OoOpcode::FpStore &&
                 instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
                 instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal;
-            if (writes_rd) {
+            if (instruction.fp_destination) {
+                reorder.fp_destination = true;
+                reorder.architectural_fp_destination = instruction.rd;
+                reorder.old_fp_physical = fp_rename_map_[instruction.rd];
+                reorder.new_fp_physical = free_fp_physical_.front();
+                free_fp_physical_.pop_front();
+                fp_rename_map_[instruction.rd] = reorder.new_fp_physical;
+                fp_physical_[reorder.new_fp_physical].ready = false;
+                fp_physical_[reorder.new_fp_physical].value = 0;
+                station.destination = reorder.new_fp_physical;
+            } else if (writes_rd) {
                 reorder.architectural_destination = instruction.rd;
                 reorder.old_physical = rename_map_[instruction.rd];
                 reorder.new_physical = free_physical_.front();
@@ -513,7 +626,8 @@ void OoOCore::issue() {
                 continue;
             }
         }
-        if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store || it->opcode == OoOpcode::Fence) &&
+        if ((it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store ||
+             it->opcode == OoOpcode::FpLoad || it->opcode == OoOpcode::FpStore || it->opcode == OoOpcode::Fence) &&
             !memory_issue_allowed(*it)) { ++stats_.load_queue_stalls; ++it; continue; }
         const bool is_branch = it->opcode == OoOpcode::BranchEqual || it->opcode == OoOpcode::BranchNotEqual ||
             it->opcode == OoOpcode::BranchLessThan || it->opcode == OoOpcode::BranchGreaterEqual ||
@@ -571,7 +685,8 @@ void OoOCore::issue() {
             ++stats_.issued;
             continue;
         }
-        if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store) {
+        if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::Store ||
+            it->opcode == OoOpcode::FpLoad || it->opcode == OoOpcode::FpStore) {
             const auto queue = std::find_if(load_store_queue_.begin(), load_store_queue_.end(),
                 [&](const LoadStoreEntry& entry) { return entry.sequence == it->rob_index; });
             if (queue == load_store_queue_.end()) throw Error(ErrorCode::SimulationError, "OoO LSQ entry missing");
@@ -598,10 +713,12 @@ void OoOCore::issue() {
             }
             rob_entry->memory_width = queue->width;
             rob_entry->store_value = queue->data;
-            if (it->opcode == OoOpcode::Load) {
+            if (it->opcode == OoOpcode::Load || it->opcode == OoOpcode::FpLoad) {
                 u64 value = 0;
                 try {
                     value = execute_load(*it);
+                    if (it->opcode == OoOpcode::FpLoad && queue->width == 4U)
+                        value = FPU::box_single(static_cast<u32>(value));
                 } catch (const Error& error) {
                     if (error.code() != ErrorCode::OutOfBounds) throw;
                     rob_entry->fault = true;
@@ -615,17 +732,21 @@ void OoOCore::issue() {
                     continue;
                 }
                 if (it->destination != no_register) {
-                    physical_[it->destination].value = value;
-                    physical_[it->destination].ready = true;
+                    auto& destination = it->destination_fp
+                        ? fp_physical_[it->destination] : physical_[it->destination];
+                    destination.value = value;
+                    destination.ready = true;
                 }
                 rob_entry->result = value;
                 rob_entry->complete = true;
                 ++stats_.completed;
                 for (auto& waiting : stations_) {
-                    if (waiting.source1 == it->destination && it->destination != no_register) {
+                    if (waiting.source1 == it->destination && waiting.source1_fp == it->destination_fp &&
+                        it->destination != no_register) {
                         waiting.value1 = value; waiting.source1_ready = true;
                     }
-                    if (waiting.source2 == it->destination && it->destination != no_register) {
+                    if (waiting.source2 == it->destination && waiting.source2_fp == it->destination_fp &&
+                        it->destination != no_register) {
                         waiting.value2 = value; waiting.source2_ready = true;
                     }
                 }
@@ -645,7 +766,7 @@ void OoOCore::issue() {
             ++issued; ++stats_.issued;
             continue;
         }
-        executing_.push_back({*it, latency(it->opcode)});
+        executing_.push_back({*it, latency(it->opcode, it->immediate)});
         it = stations_.erase(it);
         ++issued;
         ++stats_.issued;
@@ -872,7 +993,8 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
     case OoOpcode::BranchGreaterEqualUnsigned: return lhs >= rhs ? 1U : 0U;
     case OoOpcode::Jump: case OoOpcode::JumpAndLink:
     case OoOpcode::JumpRegister: case OoOpcode::JumpRegisterAndLink: return 1U;
-    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::Fence:
+    case OoOpcode::Load: case OoOpcode::Store: case OoOpcode::FpLoad: case OoOpcode::FpStore:
+    case OoOpcode::FpArithmetic: case OoOpcode::Fence:
     case OoOpcode::Atomic: case OoOpcode::CsrReadWrite: case OoOpcode::CsrReadSet:
     case OoOpcode::CsrReadClear: case OoOpcode::CsrReadWriteImmediate:
     case OoOpcode::CsrReadSetImmediate: case OoOpcode::CsrReadClearImmediate:
@@ -883,13 +1005,21 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate) {
 }
 
 void OoOCore::complete(const Executing& item) {
-    u64 result = evaluate(item.operation.opcode, item.operation.value1,
-        item.operation.value2, item.operation.immediate);
+    u64 result = 0;
+    if (item.operation.opcode == OoOpcode::FpArithmetic) {
+        result = FPU::execute(static_cast<FpOperation>(item.operation.immediate),
+            item.operation.value1, item.operation.value2,
+            item.operation.memory_width == 4U ? FpFormat::Binary32 : FpFormat::Binary64);
+    } else {
+        result = evaluate(item.operation.opcode, item.operation.value1,
+            item.operation.value2, item.operation.immediate);
+    }
     if (item.operation.opcode == OoOpcode::JumpAndLink ||
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;
     if (item.operation.destination != no_register) {
-        auto& destination = physical_[item.operation.destination];
+        auto& destination = item.operation.destination_fp
+            ? fp_physical_[item.operation.destination] : physical_[item.operation.destination];
         destination.value = result;
         destination.ready = true;
     }
@@ -959,12 +1089,12 @@ void OoOCore::complete(const Executing& item) {
     // Wake dependent reservation-station operands from the physical register.
     for (auto& station : stations_) {
         if (station.source1 == item.operation.destination &&
-            item.operation.destination != no_register) {
+            station.source1_fp == item.operation.destination_fp && item.operation.destination != no_register) {
             station.value1 = result;
             station.source1_ready = true;
         }
         if (station.source2 == item.operation.destination &&
-            item.operation.destination != no_register) {
+            station.source2_fp == item.operation.destination_fp && item.operation.destination != no_register) {
             station.value2 = result;
             station.source2_ready = true;
         }
@@ -989,6 +1119,8 @@ void OoOCore::flush_speculation() {
     load_store_queue_.clear();
     retired_physical_.clear();
     free_physical_.clear();
+    retired_fp_physical_.clear();
+    free_fp_physical_.clear();
     rename_map_.fill(0);
     physical_.assign(config_.physical_registers, {});
     physical_[0] = {0, true};
@@ -998,6 +1130,14 @@ void OoOCore::flush_speculation() {
     }
     for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
         free_physical_.push_back(i);
+    fp_rename_map_.fill(0);
+    fp_physical_.assign(config_.physical_registers, {});
+    for (std::size_t i = 0; i < architectural_registers; ++i) {
+        fp_rename_map_[i] = i;
+        fp_physical_[i] = {architectural_fp_[i], true};
+    }
+    for (std::size_t i = architectural_registers; i < fp_physical_.size(); ++i)
+        free_fp_physical_.push_back(i);
     recovery_pending_ = false;
     recovery_sequence_ = recovery_target_ = 0;
     halt_dispatched_ = false;
@@ -1112,8 +1252,8 @@ void OoOCore::retire() {
                     physical_[entry.new_physical].value = old_value;
                     physical_[entry.new_physical].ready = true;
                     for (auto& waiting : stations_) {
-                        if (waiting.source1 == entry.new_physical) { waiting.value1 = old_value; waiting.source1_ready = true; }
-                        if (waiting.source2 == entry.new_physical) { waiting.value2 = old_value; waiting.source2_ready = true; }
+                        if (!waiting.source1_fp && waiting.source1 == entry.new_physical) { waiting.value1 = old_value; waiting.source1_ready = true; }
+                        if (!waiting.source2_fp && waiting.source2 == entry.new_physical) { waiting.value2 = old_value; waiting.source2_ready = true; }
                     }
                 }
             } catch (const Error&) {
@@ -1129,8 +1269,8 @@ void OoOCore::retire() {
                     physical_[entry.new_physical].value = value;
                     physical_[entry.new_physical].ready = true;
                     for (auto& waiting : stations_) {
-                        if (waiting.source1 == entry.new_physical) { waiting.value1 = value; waiting.source1_ready = true; }
-                        if (waiting.source2 == entry.new_physical) { waiting.value2 = value; waiting.source2_ready = true; }
+                        if (!waiting.source1_fp && waiting.source1 == entry.new_physical) { waiting.value1 = value; waiting.source1_ready = true; }
+                        if (!waiting.source2_fp && waiting.source2 == entry.new_physical) { waiting.value2 = value; waiting.source2_ready = true; }
                     }
                 }
             } catch (const Error& error) {
@@ -1156,6 +1296,11 @@ void OoOCore::retire() {
             ++stats_.memory_operations_retired;
         }
         if (entry.halt) { halted_ = true; break; }
+        if (entry.new_fp_physical != no_register) {
+            architectural_fp_[entry.architectural_fp_destination] = fp_physical_[entry.new_fp_physical].value;
+            if (entry.old_fp_physical != no_register)
+                retired_fp_physical_.push_back(entry.old_fp_physical);
+        }
         if (entry.new_physical != no_register) {
             architectural_[entry.architectural_destination] = physical_[entry.new_physical].value;
             if (entry.old_physical != 0) retired_physical_.push_back(entry.old_physical);
@@ -1177,14 +1322,21 @@ void OoOCore::reclaim_physical_registers() {
         const auto physical = *it;
         const bool referenced = std::any_of(stations_.begin(), stations_.end(),
             [physical](const ReservationEntry& station) {
-                return station.source1 == physical || station.source2 == physical;
+                return (!station.source1_fp && station.source1 == physical) ||
+                    (!station.source2_fp && station.source2 == physical);
             });
-        if (!referenced) {
-            free_physical_.push_back(physical);
-            it = retired_physical_.erase(it);
-        } else {
-            ++it;
-        }
+        if (!referenced) { free_physical_.push_back(physical); it = retired_physical_.erase(it); }
+        else ++it;
+    }
+    for (auto it = retired_fp_physical_.begin(); it != retired_fp_physical_.end();) {
+        const auto physical = *it;
+        const bool referenced = std::any_of(stations_.begin(), stations_.end(),
+            [physical](const ReservationEntry& station) {
+                return (station.source1_fp && station.source1 == physical) ||
+                    (station.source2_fp && station.source2 == physical);
+            });
+        if (!referenced) { free_fp_physical_.push_back(physical); it = retired_fp_physical_.erase(it); }
+        else ++it;
     }
 }
 
@@ -1196,14 +1348,18 @@ void OoOCore::recover_branch() {
     if (branch == rob_.end())
         throw Error(ErrorCode::SimulationError, "OoO branch recovery lost its ROB entry");
     rename_map_ = branch->rename_checkpoint;
-    // A link-register write belongs to the branch itself, not the squashed
-    // younger path, so preserve its renamed destination across recovery.
+    fp_rename_map_ = branch->fp_rename_checkpoint;
+    // Link-register writes belong to the branch itself, not the squashed path.
     if (branch->new_physical != no_register)
         rename_map_[branch->architectural_destination] = branch->new_physical;
+    if (branch->new_fp_physical != no_register)
+        fp_rename_map_[branch->architectural_fp_destination] = branch->new_fp_physical;
     const auto first_younger = std::next(branch);
     for (auto it = first_younger; it != rob_.end(); ++it) {
         if (it->new_physical != no_register)
             free_physical_.push_back(it->new_physical);
+        if (it->new_fp_physical != no_register)
+            free_fp_physical_.push_back(it->new_fp_physical);
         ++stats_.squashed_instructions;
     }
     rob_.erase(first_younger, rob_.end());

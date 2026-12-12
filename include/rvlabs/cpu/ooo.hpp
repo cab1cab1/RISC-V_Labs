@@ -4,6 +4,7 @@
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/memory/coherence.hpp"
 #include "rvlabs/cpu/csr.hpp"
+#include "rvlabs/cpu/fpu.hpp"
 
 #include <array>
 #include <cstddef>
@@ -33,7 +34,8 @@ enum class OoOpcode : u8 {
     BranchLessThanUnsigned, BranchGreaterEqualUnsigned,
     Jump, JumpAndLink, JumpRegister, JumpRegisterAndLink, Halt, Load, Store, Fence, Atomic,
     CsrReadWrite, CsrReadSet, CsrReadClear, CsrReadWriteImmediate,
-    CsrReadSetImmediate, CsrReadClearImmediate, Ecall, Mret, Illegal
+    CsrReadSetImmediate, CsrReadClearImmediate, Ecall, Mret, Illegal,
+    FpArithmetic, FpLoad, FpStore
 };
 
 struct OoInstruction {
@@ -52,6 +54,9 @@ struct OoInstruction {
     u8 instruction_length = 4;
     bool has_pc = false;
     bool compressed_mode = false;
+    bool fp_destination = false;
+    bool fp_source1 = false;
+    bool fp_source2 = false;
 };
 
 enum class OoOTrapCause : u64 {
@@ -127,6 +132,8 @@ public:
     [[nodiscard]] bool halted() const noexcept { return halted_; }
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] u64 read_register(u8 index) const;
+    [[nodiscard]] u64 read_fp_register(u8 index) const;
+    void write_fp_register(u8 index, u64 value);
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
     [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
@@ -166,6 +173,11 @@ private:
         u64 store_value = 0;
         u8 memory_width = 0;
         std::array<std::size_t, architectural_registers> rename_checkpoint{};
+        u8 architectural_fp_destination = 0;
+        std::size_t new_fp_physical = no_register;
+        std::size_t old_fp_physical = no_register;
+        bool fp_destination = false;
+        std::array<std::size_t, architectural_registers> fp_rename_checkpoint{};
         u64 result = 0;
     };
     struct ReservationEntry {
@@ -177,10 +189,14 @@ private:
         u64 value1 = 0;
         u64 value2 = 0;
         i64 immediate = 0;
+        u8 memory_width = 0;
         u64 link_value = 0;
         bool source1_ready = true;
         bool source2_ready = true;
         bool branch_target_bytes = false;
+        bool source1_fp = false;
+        bool source2_fp = false;
+        bool destination_fp = false;
     };
     struct LoadStoreEntry {
         std::size_t sequence = 0;
@@ -206,6 +222,10 @@ private:
     std::size_t core_id_ = 0;
     std::array<std::size_t, architectural_registers> rename_map_{};
     std::vector<PhysicalRegister> physical_;
+    std::array<std::size_t, architectural_registers> fp_rename_map_{};
+    std::vector<PhysicalRegister> fp_physical_;
+    std::deque<std::size_t> free_fp_physical_;
+    std::deque<std::size_t> retired_fp_physical_;
     std::deque<std::size_t> free_physical_;
     std::deque<std::size_t> retired_physical_;
     std::deque<ReorderEntry> rob_;
@@ -213,6 +233,7 @@ private:
     std::vector<Executing> executing_;
     std::deque<LoadStoreEntry> load_store_queue_;
     std::array<u64, architectural_registers> architectural_{};
+    std::array<u64, architectural_registers> architectural_fp_{};
     std::size_t pc_ = 0;
     u64 architectural_pc_ = 0;
     std::size_t next_sequence_ = 0;
@@ -225,7 +246,7 @@ private:
     OoOTrap trap_{};
     CSRFile csrs_{};
 
-    [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
+    [[nodiscard]] cycle_t latency(OoOpcode opcode, i64 immediate = 0) const noexcept;
     [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
     void dispatch();
     void issue();
