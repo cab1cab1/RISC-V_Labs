@@ -51,6 +51,18 @@ int main() {
     CHECK(FPU::execute(FpOperation::Divide, 0, 0, FpFormat::Binary64) ==
         FPU::canonical_nan(FpFormat::Binary64));
 
+    // FCLASS.S / FCLASS.D category masks, including subnormal and signaling NaN.
+    CHECK(FPU::classify(FPU::box_single(0xFF800000U), FpFormat::Binary32) == (1U << 0U));
+    CHECK(FPU::classify(FPU::box_single(0xBF800000U), FpFormat::Binary32) == (1U << 1U));
+    CHECK(FPU::classify(FPU::box_single(0x80000001U), FpFormat::Binary32) == (1U << 2U));
+    CHECK(FPU::classify(FPU::box_single(0x7F800000U), FpFormat::Binary32) == (1U << 7U));
+    CHECK(FPU::classify(FPU::box_single(0x7F800001U), FpFormat::Binary32) == (1U << 8U));
+    CHECK(FPU::classify(FPU::box_single(0x7FC00000U), FpFormat::Binary32) == (1U << 9U));
+    CHECK(FPU::classify(0xFFF0000000000000ULL, FpFormat::Binary64) == (1U << 0U));
+    CHECK(FPU::classify(0x0000000000000001ULL, FpFormat::Binary64) == (1U << 5U));
+    CHECK(FPU::classify(0x7FF0000000000000ULL, FpFormat::Binary64) == (1U << 7U));
+    CHECK(FPU::classify(0x7FF8000000000000ULL, FpFormat::Binary64) == (1U << 9U));
+
     const auto divide_by_zero = FPU::execute_with_flags(FpOperation::Divide,
         std::bit_cast<u64>(1.0), std::bit_cast<u64>(0.0), FpFormat::Binary64);
     CHECK((divide_by_zero.flags & 0x08U) != 0); // DZ
