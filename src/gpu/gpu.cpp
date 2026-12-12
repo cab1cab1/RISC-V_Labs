@@ -263,7 +263,7 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
         if (!valid_register(instruction.rd) || !valid_register(instruction.rs1))
             throw DecodeError("Invalid register in GPU load instruction");
         if (memory == nullptr)
-            throw Error(ErrorCode::IllegalOperation, "GPU load requires shared memory");
+            throw Error(ErrorCode::IllegalOperation, "GPU load requires global memory");
         break;
     case Opcode::Store32:
         if (!valid_register(instruction.rs1) || !valid_register(instruction.rs2))
@@ -275,7 +275,7 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
         if (!valid_register(instruction.rd) || !valid_register(instruction.rs1))
             throw DecodeError("Invalid register in GPU vector load instruction");
         if (memory == nullptr)
-            throw Error(ErrorCode::IllegalOperation, "GPU vector load requires shared memory");
+            throw Error(ErrorCode::IllegalOperation, "GPU vector load requires global memory");
         break;
     case Opcode::StoreVector128:
         if (!valid_register(instruction.rs1) || !valid_register(instruction.rs2))
@@ -658,6 +658,11 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             global_cache_policy_, global_cache_replacement_);
     }
 
+    std::vector<std::unique_ptr<memory::Memory>> shared_memories;
+    shared_memories.reserve(compute_unit_count_);
+    for (std::size_t cu = 0; cu < compute_unit_count_; ++cu)
+        shared_memories.push_back(std::make_unique<memory::Memory>(shared_memory_capacity_per_compute_unit_));
+
     for (auto& current_warp : warps_) current_warp.begin_program();
     const std::size_t initial_limit = resident_warp_limit_per_compute_unit();
     for (std::size_t cu = 0; cu < compute_unit_count_; ++cu) {
@@ -728,7 +733,8 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
 
             Warp::StepStatistics step_stats{};
             const bool issued = current_warp.step(program, memory, step_stats,
-                shared_memory_banks_, shared_memory_bank_ports_, global_cache.get());
+                shared_memory_banks_, shared_memory_bank_ports_, global_cache.get(),
+                shared_memories[warp_index % compute_unit_count_].get());
             if (!issued) continue;
             issued_this_cycle = true;
             ++issued_warps;
@@ -737,6 +743,8 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             stats_.active_lane_operations += step_stats.active_lane_operations;
             stats_.memory_operations += step_stats.memory_operations;
             stats_.memory_transactions += step_stats.memory_transactions;
+            stats_.global_memory_transactions += step_stats.global_memory_transactions;
+            stats_.shared_memory_transactions += step_stats.shared_memory_transactions;
             stats_.memory_bank_conflicts += step_stats.memory_bank_conflicts;
             stats_.divergent_branches += step_stats.divergent_branches;
 
@@ -752,11 +760,11 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             }
 
             cycle_t memory_delay = 0;
-            if (step_stats.memory_transactions != 0) {
+            if (step_stats.global_memory_transactions != 0) {
                 if (global_cache != nullptr) {
                     memory_delay = step_stats.memory_access_latency;
                 } else if (memory_access_latency_ != 0) {
-                    const cycle_t transactions = static_cast<cycle_t>(step_stats.memory_transactions);
+                    const cycle_t transactions = static_cast<cycle_t>(step_stats.global_memory_transactions);
                     if (memory_access_latency_ > std::numeric_limits<cycle_t>::max() / transactions)
                         throw Error(ErrorCode::InvalidConfiguration,
                             "GPU memory latency overflows the cycle counter");
@@ -787,7 +795,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
             stats_.memory_latency_stall_cycles += memory_delay;
             stats_.bank_conflict_stall_cycles += bank_delay;
 
-            if (step_stats.memory_transactions != 0) {
+            if (step_stats.global_memory_transactions != 0) {
                 const cycle_t request_latency = memory_delay + bank_delay;
                 if (request_latency > std::numeric_limits<cycle_t>::max() - cycles_ - 1U)
                     throw Error(ErrorCode::InvalidConfiguration, "GPU request completion cycle overflows");
@@ -799,7 +807,7 @@ void GPU::run_impl(const std::vector<Instruction>& program, memory::Memory* memo
                 if (trace_ != nullptr)
                     trace_->record({cycles_ + 1U, "gpu", "global_memory_request",
                         std::numeric_limits<u32>::max(), static_cast<u32>(warp_index),
-                        instruction_pc, 0, step_stats.memory_transactions});
+                        instruction_pc, 0, step_stats.global_memory_transactions});
             }
         }
         if (issued_this_cycle) ++stats_.instructions;
