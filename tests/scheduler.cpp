@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <vector>
 
-#define CHECK(expr) do { if (!(expr)) { std::cerr << "FAILED: " #expr << '\\n'; ++failures; } } while (false)
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "FAILED: " #expr << '\n'; ++failures; } } while (false)
 
 int main() {
     using namespace rvlabs;

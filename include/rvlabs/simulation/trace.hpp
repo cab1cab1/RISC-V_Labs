@@ -85,15 +85,15 @@ private:
             const auto character = static_cast<unsigned char>(raw_character);
             switch (character) {
             case '"': output += "\\\""; break;
-            case '\\\\': output += "\\\\\\\\"; break;
-            case '\\b': output += "\\\\b"; break;
-            case '\\f': output += "\\\\f"; break;
-            case '\\n': output += "\\\\n"; break;
-            case '\\r': output += "\\\\r"; break;
-            case '\\t': output += "\\\\t"; break;
+            case '\\': output += "\\\\"; break;
+            case '\b': output += "\\b"; break;
+            case '\f': output += "\\f"; break;
+            case '\n': output += "\\n"; break;
+            case '\r': output += "\\r"; break;
+            case '\t': output += "\\t"; break;
             default:
                 if (character < 0x20U) {
-                    output += "\\\\u00";
+                    output += "\\u00";
                     output += hex[(character >> 4U) & 0x0FU];
                     output += hex[character & 0x0FU];
                 } else {
