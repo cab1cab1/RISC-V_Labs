@@ -298,7 +298,8 @@ OoOCore::OoOCore(std::vector<OoInstruction> program, memory::Memory& memory, OoO
         config_.multiply_latency == 0 || config_.divide_latency == 0)
         throw Error(ErrorCode::InvalidConfiguration, "Invalid out-of-order core configuration");
     for (const auto& instruction : program_) {
-        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store) &&
+        if ((instruction.opcode == OoOpcode::Load || instruction.opcode == OoOpcode::Store ||
+             instruction.opcode == OoOpcode::FpLoad || instruction.opcode == OoOpcode::FpStore) &&
             instruction.memory_width != 1 && instruction.memory_width != 2 &&
             instruction.memory_width != 4 && instruction.memory_width != 8)
             throw Error(ErrorCode::InvalidConfiguration, "Invalid OoO memory access width");
@@ -337,11 +338,16 @@ void OoOCore::reset() {
     physical_.assign(config_.physical_registers, {});
     free_physical_.clear();
     retired_physical_.clear();
+    fp_rename_map_.fill(0);
+    fp_physical_.assign(config_.physical_registers, {});
+    free_fp_physical_.clear();
+    retired_fp_physical_.clear();
     rob_.clear();
     stations_.clear();
     executing_.clear();
     load_store_queue_.clear();
     architectural_.fill(0);
+    architectural_fp_.fill(0);
     pc_ = 0;
     architectural_pc_ = 0;
     next_sequence_ = 0;
@@ -379,6 +385,12 @@ void OoOCore::reset() {
     }
     for (std::size_t i = architectural_registers; i < physical_.size(); ++i)
         free_physical_.push_back(i);
+    for (std::size_t i = 0; i < architectural_registers; ++i) {
+        fp_rename_map_[i] = i;
+        fp_physical_[i] = {architectural_fp_[i], true};
+    }
+    for (std::size_t i = architectural_registers; i < fp_physical_.size(); ++i)
+        free_fp_physical_.push_back(i);
 }
 
 bool OoOCore::drained() const noexcept {
@@ -390,6 +402,21 @@ u64 OoOCore::read_register(u8 index) const {
     if (index >= architectural_registers)
         throw std::out_of_range("Architectural register index out of range");
     return index == 0 ? 0 : architectural_[index];
+}
+
+u64 OoOCore::read_fp_register(u8 index) const {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Floating-point register index out of range");
+    return architectural_fp_[index];
+}
+
+void OoOCore::write_fp_register(u8 index, u64 value) {
+    if (index >= architectural_registers)
+        throw std::out_of_range("Floating-point register index out of range");
+    architectural_fp_[index] = value;
+    const auto physical = fp_rename_map_[index];
+    fp_physical_[physical].value = value;
+    fp_physical_[physical].ready = true;
 }
 
 cycle_t OoOCore::latency(OoOpcode opcode, i64 immediate) const noexcept {
