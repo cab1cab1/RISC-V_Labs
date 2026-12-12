@@ -341,8 +341,23 @@ u64 Warp::execute(const Instruction& instruction, memory::Memory* memory,
         u32 result = 0;
         bool writes_result = true;
         Vector128 vector_result{};
-        const Vector128& vector_lhs = current.read_vector_register(instruction.rs1);
-        const Vector128& vector_rhs = current.read_vector_register(instruction.rs2);
+        Vector128 vector_lhs{};
+        Vector128 vector_rhs{};
+        const bool uses_vector_registers =
+            instruction.opcode == Opcode::VectorAdd ||
+            instruction.opcode == Opcode::VectorSubtract ||
+            instruction.opcode == Opcode::VectorMultiply ||
+            instruction.opcode == Opcode::VectorBitAnd ||
+            instruction.opcode == Opcode::VectorBitOr ||
+            instruction.opcode == Opcode::VectorBitXor ||
+            instruction.opcode == Opcode::VectorShiftLeft ||
+            instruction.opcode == Opcode::VectorShiftRightLogical ||
+            instruction.opcode == Opcode::VectorShiftRightArithmetic ||
+            instruction.opcode == Opcode::StoreVector128;
+        if (uses_vector_registers) {
+            vector_lhs = current.read_vector_register(instruction.rs1);
+            vector_rhs = current.read_vector_register(instruction.rs2);
+        }
 
         switch (instruction.opcode) {
         case Opcode::Nop: writes_result = false; break;
