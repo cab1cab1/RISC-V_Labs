@@ -14,6 +14,7 @@ int main() {
     simulation::TraceRecorder trace;
     trace.record({1, "cpu", "retire", 0, 0, 0x1000, 0, 42});
     trace.record({2, "gpu", "bank\"conflict", 1, 3, 0x20, 0x180, 31});
+    trace.record({3, "memory", "load-latency", 0, 0, 0x40, 0x200, 0xCAFE, 5});
     const std::string json = trace.to_json_lines();
     CHECK(trace.size() == 3);
     CHECK(json.find("bank\\\"conflict") != std::string::npos);
@@ -25,9 +26,9 @@ int main() {
     CHECK(chrome.find("\"cat\":\"gpu\"") != std::string::npos);
     CHECK(chrome.find("\"ts\":2") != std::string::npos);
     CHECK(chrome.find("bank\\\"conflict") != std::string::npos);
-    CHECK(chrome.find("\\\"ph\\\":\\\"X\\\"") != std::string::npos);
-    CHECK(chrome.find("\\\"dur\\\":5") != std::string::npos);
-    CHECK(json.find("\\\"duration\\\":5") != std::string::npos);
+    CHECK(chrome.find("\"ph\":\"X\"") != std::string::npos);
+    CHECK(chrome.find("\"dur\":5") != std::string::npos);
+    CHECK(json.find("\"duration\":5") != std::string::npos);
     trace.clear();
     CHECK(trace.empty());
     CHECK(trace.to_chrome_trace_json() == "{\"traceEvents\":[]}");
