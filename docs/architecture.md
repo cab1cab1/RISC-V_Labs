@@ -65,9 +65,12 @@ mtvec supports direct and vectored target calculation.
 
 EBREAK is intentionally a simulator stop instruction rather than a delivered
 architectural breakpoint exception. CSR state includes machine software, timer,
-and external interrupt pending/enabled bits with priority selection, but
-automatic asynchronous interrupt sampling and delivery are not yet integrated
-into the interpreter and in-order pipeline. Supervisor mode, virtual memory,
+and external interrupt pending/enabled bits with priority selection. The
+functional interpreter samples enabled machine interrupts at instruction
+boundaries, records the interrupted PC in `mepc`, enters the configured direct
+or vectored trap target, and resumes through MRET. The five-stage in-order
+pipeline still does not deliver asynchronous interrupts; precise pipeline
+interrupt entry and draining remain outstanding. Supervisor mode, virtual memory,
 and PMP are not implemented. The interpreter and five-stage pipeline include
 RV64A LR/SC and AMO.W/AMO.D through serialized coherent-memory operations, a
 partial RV64F/D subset with accrued FCSR flags, and an implemented RV64C integer
