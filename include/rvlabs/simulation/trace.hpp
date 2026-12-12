@@ -21,6 +21,7 @@ struct TraceEvent {
     u64 pc = 0;
     u64 address = 0;
     u64 value = 0;
+    cycle_t duration = 0;
 };
 
 // Deterministic in-memory event trace with JSON Lines and Chrome Trace Event
@@ -45,7 +46,9 @@ public:
                 output << ",\"unit\":" << item.unit;
             output << ",\"pc\":" << item.pc
                    << ",\"address\":" << item.address
-                   << ",\"value\":" << item.value << "}\n";
+                   << ",\"value\":" << item.value;
+            if (item.duration != 0) output << ",\"duration\":" << item.duration;
+            output << "}\n";
         }
         return output.str();
     }
@@ -63,8 +66,11 @@ public:
             const u32 thread = item.unit == std::numeric_limits<u32>::max() ? 0U : item.unit;
             output << "{\"name\":\"" << escape(item.event)
                    << "\",\"cat\":\"" << escape(item.component)
-                   << "\",\"ph\":\"i\",\"s\":\"t\",\"ts\":"
-                   << item.cycle << ",\"pid\":" << process
+                   << "\",\"ph\":\"" << (item.duration == 0 ? "i" : "X") << "\"";
+            if (item.duration == 0) output << ",\"s\":\"t\"";
+            output << ",\"ts\":" << item.cycle;
+            if (item.duration != 0) output << ",\"dur\":" << item.duration;
+            output << ",\"pid\":" << process
                    << ",\"tid\":" << thread
                    << ",\"args\":{\"pc\":" << item.pc
                    << ",\"address\":" << item.address

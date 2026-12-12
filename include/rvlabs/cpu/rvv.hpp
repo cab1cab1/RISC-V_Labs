@@ -85,7 +85,8 @@ public:
         registers_[vd] = destination;
     }
 
-    void load32(u8 vd, address_t base, memory::Memory& memory, bool unmasked) {
+    template <typename Read32>
+    void load32(u8 vd, address_t base, Read32&& read32, bool unmasked) {
         require_supported();
         if (vd >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
         auto destination = registers_[vd];
@@ -98,7 +99,7 @@ public:
                 if (mask_agnostic) destination[i] = 0xFFFF'FFFFU;
                 continue;
             }
-            destination[i] = memory.read32(base + static_cast<address_t>(i * sizeof(u32)));
+            destination[i] = read32(base + static_cast<address_t>(i * sizeof(u32)));
         }
         if (tail_agnostic)
             for (std::size_t i = static_cast<std::size_t>(vl_); i < ELEMENT_COUNT; ++i)
@@ -106,18 +107,19 @@ public:
         registers_[vd] = destination;
     }
 
-    void store32(u8 vs3, address_t base, memory::Memory& memory, bool unmasked) {
+    template <typename Read32, typename Write32>
+    void store32(u8 vs3, address_t base, Read32&& read32, Write32&& write32, bool unmasked) {
         require_supported();
         if (vs3 >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
         const auto source = registers_[vs3];
         const u32 mask_bits = registers_[0][0];
         for (std::size_t i = 0; i < vl_; ++i) {
             const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
-            if (active) (void)memory.read32(base + static_cast<address_t>(i * sizeof(u32)));
+            if (active) (void)read32(base + static_cast<address_t>(i * sizeof(u32)));
         }
         for (std::size_t i = 0; i < vl_; ++i) {
             const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
-            if (active) memory.write32(base + static_cast<address_t>(i * sizeof(u32)), source[i]);
+            if (active) write32(base + static_cast<address_t>(i * sizeof(u32)), source[i]);
         }
     }
 

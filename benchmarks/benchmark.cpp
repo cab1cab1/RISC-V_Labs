@@ -1,5 +1,6 @@
 #include "rvlabs/cpu/cpu.hpp"
 #include "rvlabs/cpu/pipeline.hpp"
+#include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/gpu/gpu.hpp"
 #include "rvlabs/memory/memory.hpp"
 
@@ -53,6 +54,32 @@ void benchmark_cpu(std::size_t iterations) {
               << ", simulated cycles=" << pipeline.statistics().cycles << '\n';
 }
 
+void benchmark_ooo(std::size_t iterations) {
+    using namespace rvlabs;
+    std::vector<cpu::OoInstruction> program;
+    program.reserve(iterations + 1U);
+    for (std::size_t index = 0; index < iterations; ++index) {
+        cpu::OoInstruction instruction{};
+        instruction.opcode = cpu::OoOpcode::AddImmediate;
+        instruction.rd = 1;
+        instruction.rs1 = 1;
+        instruction.immediate = 1;
+        program.push_back(instruction);
+    }
+    cpu::OoInstruction halt{};
+    halt.opcode = cpu::OoOpcode::Halt;
+    program.push_back(halt);
+
+    cpu::OoOCore core(std::move(program));
+    const auto start = Clock::now();
+    core.run(static_cast<cycle_t>(iterations * 4U + 64U));
+    const auto elapsed = Clock::now() - start;
+    std::cout << "CPU OoO:         " << milliseconds(elapsed)
+              << " ms, x1=" << core.read_register(1)
+              << ", cycles=" << core.statistics().cycles
+              << ", retired=" << core.statistics().retired << '\\n';
+}
+
 void benchmark_gpu(std::size_t iterations) {
     using namespace rvlabs;
     gpu::GPU device(8);
@@ -80,6 +107,7 @@ int main() {
     std::cout << "RISC-V Labs microbenchmarks (" << iterations
               << " instructions per workload)\n";
     benchmark_cpu(iterations);
+    benchmark_ooo(iterations);
     benchmark_gpu(iterations);
     return 0;
 }
