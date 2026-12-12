@@ -796,10 +796,12 @@ void CPU::step() {
             if (active_opcode == Opcode::Lb || active_opcode == Opcode::Lh ||
                 active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
                 active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
-                active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld)
+                active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld ||
+                active_opcode == Opcode::Vle32)
                 cause = TrapCause::LoadAccessFault;
             else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
-                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw || active_opcode == Opcode::Fsd)
+                     active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw ||
+                     active_opcode == Opcode::Fsd || active_opcode == Opcode::Vse32)
                 cause = TrapCause::StoreAccessFault;
             else
                 cause = TrapCause::InstructionAccessFault;
