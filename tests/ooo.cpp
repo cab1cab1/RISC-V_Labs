@@ -133,6 +133,32 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | static_cast<rvlabs::u32>(opcode);
     };
+    // RV64F/RV64D execution uses a distinct renamed FP register file.
+    const std::vector<rvlabs::u32> fp_arithmetic_program{
+        encode_r_raw(0x00, 2, 1, 0, 3, 0x53), // FADD.S f3,f1,f2
+        encode_r_raw(0x00, 2, 2, 0, 1, 0x53), // overwrite f1 after the older read
+        encode_r_raw(0x00, 1, 3, 0, 4, 0x53), // FADD.S f4,f3,f1
+        encode_r_raw(0x50, 1, 3, 2, 7, 0x53), // FEQ.S x7,f3,f1
+        encode_r_raw(0x11, 6, 5, 0, 8, 0x53), // FSGNJ.D f8,f5,f6
+        encode_r_raw(0x09, 7, 5, 0, 9, 0x53), // FMUL.D f9,f5,f7
+        encode_r_raw(0x14, 2, 1, 0, 10, 0x53), // FMIN.S f10,f1,f2
+        0x00100073U
+    };
+    OoOCore fp_arithmetic(OoOCore::decode_rv64(fp_arithmetic_program));
+    fp_arithmetic.write_fp_register(1, FPU::box_single(0x3FC00000U)); // 1.5
+    fp_arithmetic.write_fp_register(2, FPU::box_single(0x3FC00000U));
+    fp_arithmetic.write_fp_register(5, 0x3FF8000000000000ULL); // 1.5
+    fp_arithmetic.write_fp_register(6, 0xC000000000000000ULL); // -2.0
+    fp_arithmetic.write_fp_register(7, 0x4000000000000000ULL); // 2.0
+    fp_arithmetic.run(500);
+    CHECK(fp_arithmetic.read_fp_register(3) == FPU::box_single(0x40400000U)); // 3.0
+    CHECK(fp_arithmetic.read_fp_register(1) == FPU::box_single(0x40400000U));
+    CHECK(fp_arithmetic.read_fp_register(4) == FPU::box_single(0x40C00000U)); // 6.0
+    CHECK(fp_arithmetic.read_register(7) == 1);
+    CHECK(fp_arithmetic.read_fp_register(8) == 0xBFF8000000000000ULL); // -1.5
+    CHECK(fp_arithmetic.read_fp_register(9) == 0x4008000000000000ULL); // 3.0
+    CHECK(fp_arithmetic.read_fp_register(10) == FPU::box_single(0x3FC00000U)); // 1.5
+
     const std::vector<rvlabs::u32> decoded_m_program{
         encode_i_raw(-9, 0, 0, 1),
         encode_i_raw(4, 0, 0, 2),
