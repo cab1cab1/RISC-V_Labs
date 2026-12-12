@@ -1,4 +1,5 @@
 #include "rvlabs/cpu/multicore.hpp"
+#include "rvlabs/cpu/ooo.hpp"
 #include "rvlabs/memory/memory.hpp"
 
 #include <cstdlib>
@@ -40,6 +41,25 @@ int main() {
     CHECK(system.statistics().instructions == 6);
     CHECK(system.coherent_memory().statistics(0).writes == 1);
     CHECK(system.coherent_memory().statistics(1).reads >= 1);
+
+    // The OoO load/store queue must use the same coherence substrate as
+    // atomic operations instead of bypassing private caches via flat memory.
+    memory::CoherentMemory ooo_coherent(backing, 1);
+    const std::vector<u32> ooo_program{
+        0x04D00093U, // addi x1, x0, 77
+        0x04102223U, // sw   x1, 68(x0)
+        0x04402103U, // lw   x2, 68(x0)
+        0x00100073U  // ebreak
+    };
+    cpu::OoOCore ooo(cpu::OoOCore::decode_rv64(ooo_program),
+                     backing, ooo_coherent, 0);
+    ooo.run(100);
+    CHECK(ooo.halted());
+    CHECK(ooo.read_register(2) == 77);
+    CHECK(ooo_coherent.read32(0, 68) == 77);
+    CHECK(ooo_coherent.statistics(0).writes >= 1);
+    ooo_coherent.flush();
+    CHECK(backing.read32(68) == 77);
 
     bool rejected = false;
     try { (void)system.core(2); }
