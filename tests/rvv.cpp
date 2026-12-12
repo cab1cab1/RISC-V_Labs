@@ -67,12 +67,14 @@ int main() {
     scalar_memory.write32(8, vsetvli(3, 2, 0x10));
     scalar_memory.write32(12, vector_vx(0x00, 1, 1, 1, 4)); // VADD.VX v4,v1,x1
     scalar_memory.write32(16, vector_vx(0x0B, 1, 4, 1, 5)); // VXOR.VX v5,v4,x1
-    scalar_memory.write32(20, 0x00100073U);
+    scalar_memory.write32(20, vector_vx(0x02, 1, 1, 1, 6)); // VSUB.VX v6,v1,x1
+    scalar_memory.write32(24, 0x00100073U);
     cpu::CPU scalar_processor(scalar_memory);
     scalar_processor.vector_unit().write(1, {1U, 2U, 3U, 4U});
     scalar_processor.run(20);
     if (scalar_processor.vector_unit().read(4) != std::array<u32, 4>{4U, 5U, 6U, 7U}) return 10;
     if (scalar_processor.vector_unit().read(5) != std::array<u32, 4>{7U, 6U, 5U, 4U}) return 11;
+    if (scalar_processor.vector_unit().read(6) != std::array<u32, 4>{0U, 0xFFFF'FFFFU, 0U, 1U}) return 12;
 
     // Unsupported SEW configurations set vill and force vl=0.
     memory::Memory invalid_memory(32);

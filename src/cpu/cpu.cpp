@@ -747,11 +747,11 @@ void CPU::step() {
         case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX: {
             RVVUnit::Operation operation = RVVUnit::Operation::Add;
             switch (ins.opcode) {
-            case Opcode::VsubVV: operation = RVVUnit::Operation::Subtract; break;
-            case Opcode::VmulVV: operation = RVVUnit::Operation::Multiply; break;
-            case Opcode::VandVV: operation = RVVUnit::Operation::BitAnd; break;
-            case Opcode::VorVV: operation = RVVUnit::Operation::BitOr; break;
-            case Opcode::VxorVV: operation = RVVUnit::Operation::BitXor; break;
+            case Opcode::VsubVV: case Opcode::VsubVX: operation = RVVUnit::Operation::Subtract; break;
+            case Opcode::VmulVV: case Opcode::VmulVX: operation = RVVUnit::Operation::Multiply; break;
+            case Opcode::VandVV: case Opcode::VandVX: operation = RVVUnit::Operation::BitAnd; break;
+            case Opcode::VorVV: case Opcode::VorVX: operation = RVVUnit::Operation::BitOr; break;
+            case Opcode::VxorVV: case Opcode::VxorVX: operation = RVVUnit::Operation::BitXor; break;
             default: break;
             }
             if (ins.opcode == Opcode::VaddVX || ins.opcode == Opcode::VsubVX ||
