@@ -76,9 +76,12 @@ configured handler. MRET resumes execution at the saved PC. Supervisor mode, vir
 and PMP are not implemented. The interpreter and five-stage pipeline include
 RV64A LR/SC and AMO.W/AMO.D through serialized coherent-memory operations, a
 partial RV64F/D subset with accrued FCSR flags, and an implemented RV64C integer
-subset with variable-length fetch. The functional interpreter also contains a
-bounded RVV e32 subset with VLEN=128, LMUL=1, VSETVLI, selected VV integer
-operations, and unit-stride vector loads/stores; this is not full RVV support. These extensions are not complete ISA
+subset with variable-length fetch. The functional interpreter also contains a bounded RVV e32 subset with
+VLEN=128 and LMUL=1: VSETVLI/VSETIVLI/VSETVL, selected VV/VX/VI integer
+arithmetic, min/max and shifts, packed mask comparisons, vector CSRs including
+vstart, and unit-stride plus strided e32 loads/stores. Vector loads preserve
+completed elements and vstart on a fault so execution can restart. This remains
+a bounded subset, not full RVV support. These extensions are not complete ISA
 implementations; remaining limitations are detailed below.
 
 ### Compressed instructions
@@ -108,7 +111,11 @@ floating-point operations and stores until older FP results reach writeback.
 The FPU helper canonicalizes NaN results and implements signed-zero behavior
 for minimum/maximum.
 
-This is a deliberately partial F/D implementation. Arithmetic and conversions currently use RNE; RTZ, RDN, RUP, RMM, dynamic rounding-mode selection, fused operations, and remaining F/D instruction families are not implemented. IEEE exception flags are captured by
+This is a deliberately partial F/D implementation. Arithmetic, integer
+conversions, and S/D format conversions support RNE, RTZ, RDN, RUP, and RMM;
+the dynamic rm=111 form resolves FRM in the interpreter, five-stage pipeline,
+and supported OoO FP paths. Fused multiply-add/subtract, square root, and
+remaining F/D instruction families are not implemented. IEEE exception flags are captured by
 the FPU and accrued into FCSR/FFLAGS at architectural retirement in the
 interpreter, in-order pipeline, and supported OoO path. The implementation is
 not yet fully compliant with all F/D corner cases.

@@ -208,6 +208,7 @@ public:
                     read32(strided_address(base, stride, i));
             } catch (...) {
                 vstart_ = i;
+                registers_[vd] = destination;
                 throw;
             }
         }
