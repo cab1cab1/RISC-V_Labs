@@ -862,6 +862,26 @@ int main() {
     CHECK(atomic_word_core.read_register(4) == 0);
     CHECK(atomic_word_memory.read32(256) == 77);
 
+    // RV64A .W operations sign-extend the old 32-bit value into XLEN.
+    // Cover both LR.W and an AMO.W result with bit 31 set.
+    rvlabs::memory::Memory atomic_sign_memory(1024);
+    atomic_sign_memory.write32(256, 0x80000001U);
+    rvlabs::memory::CoherentMemory atomic_sign_coherence(atomic_sign_memory, 1);
+    const std::vector<rvlabs::u32> atomic_sign_program{
+        encode_i_raw(256, 0, 0, 1),
+        encode_atomic_raw(0b00010, 0, 1, 2, 3),      // LR.W x3,(x1)
+        encode_i_raw(1, 0, 0, 2),
+        encode_atomic_raw(0b00000, 2, 1, 2, 4),      // AMOADD.W x4,x2,(x1)
+        0x00100073U
+    };
+    OoOCore atomic_sign_core(OoOCore::decode_rv64(atomic_sign_program),
+        atomic_sign_memory, atomic_sign_coherence, 0);
+    atomic_sign_core.run(200);
+    atomic_sign_coherence.flush();
+    CHECK(atomic_sign_core.read_register(3) == 0xFFFFFFFF80000001ULL);
+    CHECK(atomic_sign_core.read_register(4) == 0xFFFFFFFF80000001ULL);
+    CHECK(atomic_sign_memory.read32(256) == 0x80000002U);
+
     bool rejected_configuration = false;
     try {
         OoOCore invalid({}, OoOConfig{32});

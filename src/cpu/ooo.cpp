@@ -937,9 +937,15 @@ u64 OoOCore::execute_atomic(const ReorderEntry& entry) {
             "OoO RV64A instructions require a coherent-memory attachment");
     const std::size_t width = entry.memory_width;
     switch (entry.atomic_operation) {
-    case 0b00010: // LR.W / LR.D
-        return coherent_->load_reserved(core_id_, entry.memory_address, width);
+    case 0b00010: { // LR.W / LR.D
+        const u64 value = coherent_->load_reserved(core_id_, entry.memory_address, width);
+        // RV64A defines every .W result as a sign-extended 32-bit value.
+        return width == 4U
+            ? static_cast<u64>(static_cast<i64>(static_cast<std::int32_t>(value)))
+            : value;
+    }
     case 0b00011: // SC.W / SC.D
+        // SC returns an XLEN status code, not a sign-extended word.
         return coherent_->store_conditional(core_id_, entry.memory_address,
             entry.store_value, width);
     default: {
@@ -957,8 +963,11 @@ u64 OoOCore::execute_atomic(const ReorderEntry& entry) {
         case 0b11100: operation = Atomic::MaxUnsigned; break;
         default: throw Error(ErrorCode::InvalidInstruction, "Unsupported OoO AMO operation");
         }
-        return coherent_->atomic_rmw(core_id_, entry.memory_address,
+        const u64 value = coherent_->atomic_rmw(core_id_, entry.memory_address,
             entry.store_value, width, operation);
+        return width == 4U
+            ? static_cast<u64>(static_cast<i64>(static_cast<std::int32_t>(value)))
+            : value;
     }
     }
 }
