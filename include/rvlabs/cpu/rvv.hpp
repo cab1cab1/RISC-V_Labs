@@ -121,7 +121,7 @@ public:
             destination[static_cast<std::size_t>(i)] = apply(operation,
                 lhs[static_cast<std::size_t>(i)], rhs[static_cast<std::size_t>(i)]);
         }
-        apply_tail_agnostic(destination, tail_agnostic);
+        apply_tail_agnostic(destination, tail_agnostic, vl_);
         registers_[vd] = destination;
         vstart_ = 0;
     }
@@ -292,10 +292,10 @@ private:
     }
 
     static void apply_tail_agnostic(std::array<u32, ELEMENT_COUNT>& destination,
-                                    bool tail_agnostic) noexcept {
+                                    bool tail_agnostic, u64 vl) noexcept {
         if (tail_agnostic)
-            for (std::size_t i = 0; i < ELEMENT_COUNT; ++i)
-                if (i >= ELEMENT_COUNT) destination[i] = 0xFFFF'FFFFU;
+            for (u64 i = vl; i < ELEMENT_COUNT; ++i)
+                destination[static_cast<std::size_t>(i)] = 0xFFFF'FFFFU;
     }
 
     static address_t strided_address(address_t base, u64 stride, u64 index) noexcept {

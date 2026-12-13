@@ -36,8 +36,8 @@ using rvlabs::u32;
         (6U << 12U) | ((vd & 31U) << 7U) | 0x07U;
 }
 [[nodiscard]] constexpr u32 vse32(unsigned vs3, unsigned rs1, unsigned vm = 1) {
-    return ((vm & 1U) << 25U) | ((vs3 & 31U) << 20U) |
-        ((rs1 & 31U) << 15U) | (6U << 12U) | 0x27U;
+    return ((vm & 1U) << 25U) | ((rs1 & 31U) << 15U) |
+        (6U << 12U) | ((vs3 & 31U) << 7U) | 0x27U;
 }
 }
 [[nodiscard]] constexpr u32 vector_vi(unsigned funct6, unsigned vm, unsigned vs2,
@@ -196,6 +196,19 @@ int main() {
     if (restart_cpu.vector_unit().read(3) != std::array<u32, 4>{100U, 200U, 33U, 44U}) return 21;
     if (restart_cpu.registers().read(5) != 4U || restart_cpu.registers().read(6) != 0x10U) return 22;
     if (restart_cpu.registers().read(7) != 16U || restart_cpu.registers().read(8) != 0U) return 23;
+
+    // Tail-agnostic policy fills inactive elements above vl with ones.
+    memory::Memory tail_memory(64);
+    tail_memory.write32(0, 0x00200093U); // AVL=2
+    tail_memory.write32(4, vsetvli(3, 1, 0x50)); // e32, tail agnostic
+    tail_memory.write32(8, vector_rr(0x00, 1, 2, 1, 3));
+    tail_memory.write32(12, 0x00100073U);
+    cpu::CPU tail_cpu(tail_memory);
+    tail_cpu.vector_unit().write(1, {1U, 2U, 3U, 4U});
+    tail_cpu.vector_unit().write(2, {10U, 20U, 30U, 40U});
+    tail_cpu.vector_unit().write(3, {100U, 200U, 300U, 400U});
+    tail_cpu.run(20);
+    if (tail_cpu.vector_unit().read(3) != std::array<u32, 4>{11U, 22U, 0xFFFF'FFFFU, 0xFFFF'FFFFU}) return 26;
 
     // Strided e32 loads and stores use signed byte strides and preserve
     // element order through the core's coherent-memory-aware callbacks.

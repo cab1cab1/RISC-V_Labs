@@ -888,7 +888,7 @@ void CPU::step() {
         case Opcode::Vse32:
             fault_address = a;
             if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector store");
-            vector_unit_.store32(ins.rs2, a,
+            vector_unit_.store32(ins.rd, a,
                 [this, &fault_address](address_t address) {
                     fault_address = address;
                     return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
