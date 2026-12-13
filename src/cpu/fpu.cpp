@@ -116,7 +116,9 @@ struct IntegerFloatResult { u64 bits = 0; bool inexact = false; };
     if (magnitude == 0) return {sign, false};
     unsigned exponent = 63U - static_cast<unsigned>(std::countl_zero(magnitude));
     const unsigned shift = exponent + 1U > precision ? exponent + 1U - precision : 0U;
-    u64 significand = magnitude >> shift;
+    u64 significand = shift == 0
+        ? magnitude << (precision - 1U - exponent)
+        : magnitude >> shift;
     const u64 remainder = shift == 0 ? 0 : magnitude & ((u64{1} << shift) - 1U);
     bool increment = false;
     if (remainder != 0) {
