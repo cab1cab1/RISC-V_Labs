@@ -61,6 +61,7 @@ using rvlabs::u32;
 
 int main() {
     using namespace rvlabs;
+    const auto fail = [](int code) { std::cerr << "RVV regression failed at check " << code << '\\n'; return code; };
     memory::Memory memory(256);
     cpu::CPU processor(memory);
     processor.vector_unit().write(1, {1U, 2U, 3U, 4U});
@@ -79,12 +80,12 @@ int main() {
     processor.run(100);
 
     const auto sum = processor.vector_unit().read(3);
-    if (processor.vector_unit().vl() != 4U) return 1;
-    if (sum != std::array<u32, 4>{11U, 22U, 33U, 44U}) return 2;
+    if (processor.vector_unit().vl() != 4U) return fail(1);
+    if (sum != std::array<u32, 4>{11U, 22U, 33U, 44U}) return fail(2);
     const auto loaded = processor.vector_unit().read(4);
-    if (loaded != std::array<u32, 4>{100U, 200U, 300U, 400U}) return 3;
+    if (loaded != std::array<u32, 4>{100U, 200U, 300U, 400U}) return fail(3);
     if (memory.read32(64) != 100U || memory.read32(68) != 200U ||
-        memory.read32(72) != 300U || memory.read32(76) != 400U) return 4;
+        memory.read32(72) != 300U || memory.read32(76) != 400U) return fail(4);
 
     // Vector-scalar arithmetic uses the scalar integer register as vs1.
     memory::Memory scalar_memory(128);
@@ -98,9 +99,9 @@ int main() {
     cpu::CPU scalar_processor(scalar_memory);
     scalar_processor.vector_unit().write(1, {1U, 2U, 3U, 4U});
     scalar_processor.run(20);
-    if (scalar_processor.vector_unit().read(4) != std::array<u32, 4>{4U, 5U, 6U, 7U}) return 10;
-    if (scalar_processor.vector_unit().read(5) != std::array<u32, 4>{7U, 6U, 5U, 4U}) return 11;
-    if (scalar_processor.vector_unit().read(6) != std::array<u32, 4>{0xFFFF'FFFEU, 0xFFFF'FFFFU, 0U, 1U}) return 12;
+    if (scalar_processor.vector_unit().read(4) != std::array<u32, 4>{4U, 5U, 6U, 7U}) return fail(10);
+    if (scalar_processor.vector_unit().read(5) != std::array<u32, 4>{7U, 6U, 5U, 4U}) return fail(11);
+    if (scalar_processor.vector_unit().read(6) != std::array<u32, 4>{0xFFFF'FFFEU, 0xFFFF'FFFFU, 0U, 1U}) return fail(12);
 
     // VSETIVLI takes AVL from its five-bit immediate; VSETVL reads vtype
     // from an integer register. Both select the same bounded e32 geometry.
@@ -109,7 +110,7 @@ int main() {
     immediate_config_memory.write32(4, 0x00100073U);
     cpu::CPU immediate_config(immediate_config_memory);
     immediate_config.run(4);
-    if (immediate_config.vector_unit().vl() != 4U || immediate_config.vector_unit().vill()) return 13;
+    if (immediate_config.vector_unit().vl() != 4U || immediate_config.vector_unit().vill()) return fail(13);
 
     memory::Memory register_config_memory(64);
     register_config_memory.write32(0, 0x00400093U); // ADDI x1,x0,4
@@ -118,14 +119,14 @@ int main() {
     register_config_memory.write32(12, 0x00100073U);
     cpu::CPU register_config(register_config_memory);
     register_config.run(8);
-    if (register_config.vector_unit().vl() != 4U || register_config.vector_unit().vill()) return 14;
+    if (register_config.vector_unit().vl() != 4U || register_config.vector_unit().vill()) return fail(14);
 
     // Unsupported SEW configurations set vill and force vl=0.
     memory::Memory invalid_memory(32);
     invalid_memory.write32(0, 0x00100073U);
     cpu::CPU invalid(invalid_memory);
-    if (invalid.vector_unit().configure(4, 0x00) != 0U) return 5;
-    if (!invalid.vector_unit().vill()) return 6;
+    if (invalid.vector_unit().configure(4, 0x00) != 0U) return fail(5);
+    if (!invalid.vector_unit().vill()) return fail(6);
 
 
     // Vector memory operations on an attached core must participate in the
@@ -148,9 +149,9 @@ int main() {
     coherent_backing.write32(48, 0x00100073U);
     vector_reader.set_pc(32);
     vector_reader.run(20);
-    if (vector_reader.vector_unit().read(4) != std::array<u32, 4>{7U, 8U, 9U, 10U}) return 7;
-    if (coherent.read32(1, 64) != 7U || coherent.read32(1, 76) != 10U) return 8;
-    if (coherent.statistics(0).writes == 0 || coherent.statistics(1).reads == 0) return 9;
+    if (vector_reader.vector_unit().read(4) != std::array<u32, 4>{7U, 8U, 9U, 10U}) return fail(7);
+    if (coherent.read32(1, 64) != 7U || coherent.read32(1, 76) != 10U) return fail(8);
+    if (coherent.statistics(0).writes == 0 || coherent.statistics(1).reads == 0) return fail(9);
 
     // Expanded integer-vector operations: min, shifts, immediate arithmetic,
     // packed mask comparisons, and the distinct OPMVV multiply encoding.
@@ -168,12 +169,12 @@ int main() {
     arithmetic_cpu.vector_unit().write(1, {1U, 9U, 3U, 4U});
     arithmetic_cpu.vector_unit().write(2, {2U, 5U, 4U, 8U});
     arithmetic_cpu.run(40);
-    if (arithmetic_cpu.vector_unit().read(4) != std::array<u32, 4>{1U, 5U, 3U, 4U}) return 15;
-    if (arithmetic_cpu.vector_unit().read(5) != std::array<u32, 4>{4U, 256U, 32U, 128U}) return 16;
-    if (arithmetic_cpu.vector_unit().read(6) != std::array<u32, 4>{2U, 10U, 4U, 5U}) return 17;
-    if (arithmetic_cpu.vector_unit().read(7)[0] != 2U) return 18;
-    if (arithmetic_cpu.vector_unit().read(8) != std::array<u32, 4>{2U, 45U, 12U, 32U}) return 19;
-    if (arithmetic_cpu.vector_unit().read(9) != std::array<u32, 4>{4U, 36U, 12U, 16U}) return 20;
+    if (arithmetic_cpu.vector_unit().read(4) != std::array<u32, 4>{1U, 5U, 3U, 4U}) return fail(15);
+    if (arithmetic_cpu.vector_unit().read(5) != std::array<u32, 4>{4U, 256U, 32U, 128U}) return fail(16);
+    if (arithmetic_cpu.vector_unit().read(6) != std::array<u32, 4>{2U, 10U, 4U, 5U}) return fail(17);
+    if (arithmetic_cpu.vector_unit().read(7)[0] != 2U) return fail(18);
+    if (arithmetic_cpu.vector_unit().read(8) != std::array<u32, 4>{2U, 45U, 12U, 32U}) return fail(19);
+    if (arithmetic_cpu.vector_unit().read(9) != std::array<u32, 4>{4U, 36U, 12U, 16U}) return fail(20);
 
     // Vector CSRs expose vstart/vl/vtype/vlenb. A nonzero vstart resumes
     // execution at that element and is cleared after successful completion.
@@ -193,9 +194,9 @@ int main() {
     restart_cpu.vector_unit().write(2, {10U, 20U, 30U, 40U});
     restart_cpu.vector_unit().write(3, {100U, 200U, 300U, 400U});
     restart_cpu.run(50);
-    if (restart_cpu.vector_unit().read(3) != std::array<u32, 4>{100U, 200U, 33U, 44U}) return 21;
-    if (restart_cpu.registers().read(5) != 4U || restart_cpu.registers().read(6) != 0x10U) return 22;
-    if (restart_cpu.registers().read(7) != 16U || restart_cpu.registers().read(8) != 0U) return 23;
+    if (restart_cpu.vector_unit().read(3) != std::array<u32, 4>{100U, 200U, 33U, 44U}) return fail(21);
+    if (restart_cpu.registers().read(5) != 4U || restart_cpu.registers().read(6) != 0x10U) return fail(22);
+    if (restart_cpu.registers().read(7) != 16U || restart_cpu.registers().read(8) != 0U) return fail(23);
 
     // Tail-agnostic policy fills inactive elements above vl with ones.
     memory::Memory tail_memory(64);
@@ -208,7 +209,7 @@ int main() {
     tail_cpu.vector_unit().write(2, {10U, 20U, 30U, 40U});
     tail_cpu.vector_unit().write(3, {100U, 200U, 300U, 400U});
     tail_cpu.run(20);
-    if (tail_cpu.vector_unit().read(3) != std::array<u32, 4>{11U, 22U, 0xFFFF'FFFFU, 0xFFFF'FFFFU}) return 26;
+    if (tail_cpu.vector_unit().read(3) != std::array<u32, 4>{11U, 22U, 0xFFFF'FFFFU, 0xFFFF'FFFFU}) return fail(26);
 
     // Strided e32 loads and stores use signed byte strides and preserve
     // element order through the core's coherent-memory-aware callbacks.
@@ -225,9 +226,9 @@ int main() {
     strided_memory.write32(28, 0x00100073U);
     cpu::CPU strided_cpu(strided_memory);
     strided_cpu.run(50);
-    if (strided_cpu.vector_unit().read(4) != std::array<u32, 4>{11U, 22U, 33U, 44U}) return 24;
+    if (strided_cpu.vector_unit().read(4) != std::array<u32, 4>{11U, 22U, 33U, 44U}) return fail(24);
     if (strided_memory.read32(128) != 11U || strided_memory.read32(136) != 22U ||
-        strided_memory.read32(144) != 33U || strided_memory.read32(152) != 44U) return 25;
+        strided_memory.read32(144) != 33U || strided_memory.read32(152) != 44U) return fail(25);
 
     std::cout << "RVV bounded e32 subset tests passed.\n";
     return 0;
