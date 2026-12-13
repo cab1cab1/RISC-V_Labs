@@ -48,9 +48,17 @@ namespace {
     return value;
 }
 template <typename T>
+[[nodiscard]] T nearest_cast(long double exact) {
+    const int previous = std::fegetround();
+    (void)std::fesetround(FE_TONEAREST);
+    volatile T rounded = static_cast<T>(exact);
+    (void)std::fesetround(previous);
+    return rounded;
+}
+template <typename T>
 [[nodiscard]] T round_rmm(long double exact) {
-    if (!std::isfinite(exact)) return static_cast<T>(exact);
-    const T nearest = static_cast<T>(exact);
+    if (!std::isfinite(exact)) return nearest_cast<T>(exact);
+    const T nearest = nearest_cast<T>(exact);
     if (!std::isfinite(nearest)) return nearest;
     const T lower = std::nextafter(nearest, -std::numeric_limits<T>::infinity());
     const T upper = std::nextafter(nearest, std::numeric_limits<T>::infinity());
@@ -65,29 +73,41 @@ template <typename T>
     return nearest;
 }
 template <typename T>
-[[nodiscard]] T rounded_binary(FpOperation op, T lhs, T rhs, FpRoundingMode mode) {
-    if (mode == FpRoundingMode::NearestMaxMagnitude) {
-        const long double a = static_cast<long double>(lhs), b = static_cast<long double>(rhs);
-        long double exact = 0;
-        switch (op) {
-        case FpOperation::Add: exact = a + b; break;
-        case FpOperation::Subtract: exact = a - b; break;
-        case FpOperation::Multiply: exact = a * b; break;
-        case FpOperation::Divide: exact = a / b; break;
-        default: return lhs;
-        }
-        return round_rmm<T>(exact);
+[[nodiscard]] T round_directed(long double exact, FpRoundingMode mode) {
+    if (mode == FpRoundingMode::NearestMaxMagnitude) return round_rmm<T>(exact);
+    if (!std::isfinite(exact)) return nearest_cast<T>(exact);
+    const T nearest = nearest_cast<T>(exact);
+    if (!std::isfinite(nearest) || static_cast<long double>(nearest) == exact) return nearest;
+    const T lower = std::nextafter(nearest, -std::numeric_limits<T>::infinity());
+    const T upper = std::nextafter(nearest, std::numeric_limits<T>::infinity());
+    switch (mode) {
+    case FpRoundingMode::NearestEven: return nearest;
+    case FpRoundingMode::TowardZero:
+        if (exact > 0.0L && static_cast<long double>(nearest) > exact) return lower;
+        if (exact < 0.0L && static_cast<long double>(nearest) < exact) return upper;
+        return nearest;
+    case FpRoundingMode::Down:
+        return static_cast<long double>(nearest) > exact ? lower : nearest;
+    case FpRoundingMode::Up:
+        return static_cast<long double>(nearest) < exact ? upper : nearest;
+    case FpRoundingMode::NearestMaxMagnitude: return round_rmm<T>(exact);
     }
-    volatile T result{};
+    return nearest;
+}
+template <typename T>
+[[nodiscard]] T rounded_binary(FpOperation op, T lhs, T rhs, FpRoundingMode mode) {
+    const long double a = static_cast<long double>(lhs), b = static_cast<long double>(rhs);
+    long double exact = 0.0L;
     switch (op) {
-    case FpOperation::Add: result = lhs + rhs; break;
-    case FpOperation::Subtract: result = lhs - rhs; break;
-    case FpOperation::Multiply: result = lhs * rhs; break;
-    case FpOperation::Divide: result = lhs / rhs; break;
+    case FpOperation::Add: exact = a + b; break;
+    case FpOperation::Subtract: exact = a - b; break;
+    case FpOperation::Multiply: exact = a * b; break;
+    case FpOperation::Divide: exact = a / b; break;
     default: return lhs;
     }
-    return result;
+    return round_directed<T>(exact, mode);
 }
+
 struct IntegerFloatResult { u64 bits = 0; bool inexact = false; };
 [[nodiscard]] IntegerFloatResult integer_to_ieee(u64 magnitude, bool negative,
     unsigned precision, unsigned fraction_bits, unsigned exponent_bits,
@@ -365,7 +385,7 @@ FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination, F
     (void)std::fegetenv(&environment);
     (void)std::fesetround(FE_TONEAREST);
     (void)std::feclearexcept(FE_ALL_EXCEPT);
-    volatile float converted = rounding == FpRoundingMode::NearestMaxMagnitude ? round_rmm<float>(static_cast<long double>(input)) : static_cast<float>(input);
+    volatile float converted = round_directed<float>(static_cast<long double>(input), rounding);
     const u64 result = box_single(std::bit_cast<u32>(static_cast<float>(converted)));
     const int raised = std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT);
     (void)std::fesetenv(&environment);
