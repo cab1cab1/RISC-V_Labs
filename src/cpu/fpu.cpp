@@ -158,11 +158,9 @@ template <typename T>
 template <typename T>
 [[nodiscard]] u64 execute_value(FpOperation operation, T lhs, T rhs, FpFormat format, FpRoundingMode rounding) {
     switch (operation) {
-    case FpOperation::Add: { volatile T value = lhs + rhs; return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
+    case FpOperation::Add: { const T value = rounded_binary(operation, lhs, rhs, rounding); return format == FpFormat::Binary32 ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
     case FpOperation::Subtract: { const T value = rounded_binary(operation, lhs, rhs, rounding); return format == FpFormat::Binary32 ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
-    case FpOperation::Multiply: { volatile T value = lhs * rhs; return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
+    case FpOperation::Multiply: { const T value = rounded_binary(operation, lhs, rhs, rounding); return format == FpFormat::Binary32 ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
     case FpOperation::Divide: { const T value = rounded_binary(operation, lhs, rhs, rounding); return format == FpFormat::Binary32 ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
     case FpOperation::Minimum: return format == FpFormat::Binary32
         ? single_result(static_cast<float>(minimum(lhs, rhs))) : double_result(minimum(lhs, rhs));
