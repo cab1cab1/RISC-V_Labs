@@ -145,7 +145,7 @@ public:
             destination[static_cast<std::size_t>(i)] = operation == Operation::ReverseSubtract
                 ? scalar - element : apply(operation, element, scalar);
         }
-        apply_tail_agnostic(destination, tail_agnostic);
+        apply_tail_agnostic(destination, tail_agnostic, vl_);
         registers_[vd] = destination;
         vstart_ = 0;
     }
@@ -211,7 +211,7 @@ public:
                 throw;
             }
         }
-        apply_tail_agnostic(destination, tail_agnostic);
+        apply_tail_agnostic(destination, tail_agnostic, vl_);
         registers_[vd] = destination;
         vstart_ = 0;
     }
