@@ -74,6 +74,20 @@ int main() {
     CHECK(branch_core.statistics().branch_mispredictions == 1);
     CHECK(branch_core.statistics().squashed_instructions >= 1);
 
+    // An out-of-range taken branch must become a precise architectural fetch
+    // fault at retirement, not throw a host-side exception during dispatch.
+    OoOCore bad_target_branch({
+        {OoOpcode::BranchEqual, 0, 0, 0, 99},
+        {OoOpcode::Halt, 0, 0, 0, 0}
+    });
+    bad_target_branch.csrs().write(CSRFile::MTVEC, 0x1000);
+    bad_target_branch.run(100);
+    CHECK(bad_target_branch.halted());
+    CHECK(bad_target_branch.last_trap().valid);
+    CHECK(bad_target_branch.last_trap().cause == OoOTrapCause::InstructionAccessFault);
+    CHECK(bad_target_branch.last_trap().pc == 0);
+    CHECK(bad_target_branch.last_trap().value == 99);
+
     // The OoO frontend now consumes real decoded RV64 instruction words.
     const auto encode_i_raw = [](int immediate, int rs1, int funct3, int rd) {
         return (static_cast<rvlabs::u32>(immediate) & 0xFFFU) << 20U |

@@ -565,11 +565,9 @@ void OoOCore::dispatch() {
             instruction.opcode == OoOpcode::BranchLessThanUnsigned ||
             instruction.opcode == OoOpcode::BranchGreaterEqualUnsigned;
         if (reorder.branch) {
-            if (!instruction.target_is_byte_address &&
-                instruction.opcode != OoOpcode::JumpRegister &&
-                instruction.opcode != OoOpcode::JumpRegisterAndLink &&
-                (instruction.immediate < 0 || static_cast<u64>(instruction.immediate) >= program_.size()))
-                throw Error(ErrorCode::InvalidInstruction, "OoO branch target is outside the program");
+            // Target validity is checked when the branch resolves. Raising a
+            // host exception during dispatch would bypass precise architectural
+            // instruction-access-fault handling and older ROB retirement.
             reorder.rename_checkpoint = rename_map_;
             reorder.fp_rename_checkpoint = fp_rename_map_;
         }
