@@ -518,6 +518,27 @@ void OoOCore::dispatch() {
         station.source2_fp = instruction.fp_source2;
         station.target_is_byte_address = instruction.target_is_byte_address;
         station.destination_fp = instruction.fp_destination;
+        const bool fp_rounding = instruction.opcode == OoOpcode::FpAddS ||
+            instruction.opcode == OoOpcode::FpSubS || instruction.opcode == OoOpcode::FpMulS ||
+            instruction.opcode == OoOpcode::FpDivS || instruction.opcode == OoOpcode::FpAddD ||
+            instruction.opcode == OoOpcode::FpSubD || instruction.opcode == OoOpcode::FpMulD ||
+            instruction.opcode == OoOpcode::FpDivD ||
+            (instruction.opcode >= OoOpcode::FpConvertToIntWS &&
+             instruction.opcode <= OoOpcode::FpConvertToIntLUD) ||
+            (instruction.opcode >= OoOpcode::FpConvertFromIntSW &&
+             instruction.opcode <= OoOpcode::FpConvertFromIntDLU) ||
+            instruction.opcode == OoOpcode::FpConvertSD || instruction.opcode == OoOpcode::FpConvertDS;
+        if (fp_rounding) {
+            const u8 encoded_rm = static_cast<u8>((instruction.raw >> 12U) & 7U);
+            const u8 effective_rm = encoded_rm == 7U
+                ? static_cast<u8>(csrs_.read(CSRFile::FRM)) : encoded_rm;
+            if (effective_rm > 4U) {
+                station.opcode = OoOpcode::Illegal;
+                reorder.opcode = OoOpcode::Illegal;
+                station.destination_fp = false;
+                reorder.destination_fp = false;
+            } else station.rounding_mode = effective_rm;
+        }
         reorder.store = instruction.opcode == OoOpcode::Store;
         reorder.fence = instruction.opcode == OoOpcode::Fence;
         reorder.atomic = instruction.opcode == OoOpcode::Atomic;
@@ -957,7 +978,8 @@ void OoOCore::commit_store(const ReorderEntry& entry) {
     }
 }
 
-u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_flags) {
+u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_flags, u8 rounding_mode) {
+    const auto rm = static_cast<FpRoundingMode>(rounding_mode);
     const auto sign_extend_word = [](u32 value) -> u64 {
         return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
     };
@@ -1098,7 +1120,7 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
             opcode == OoOpcode::FpConvertToIntWUS || opcode == OoOpcode::FpConvertToIntWD ||
             opcode == OoOpcode::FpConvertToIntWUD) ? 32U : 64U;
         const FpResult converted = FPU::to_integer(lhs,
-            single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+            single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width, rm);
         if (fp_flags != nullptr) *fp_flags = converted.flags;
         return converted.value;
     }
@@ -1116,14 +1138,14 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
             opcode == OoOpcode::FpConvertFromIntSWU || opcode == OoOpcode::FpConvertFromIntDW ||
             opcode == OoOpcode::FpConvertFromIntDWU) ? 32U : 64U;
         const FpResult converted = FPU::from_integer(lhs,
-            single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+            single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width, rm);
         if (fp_flags != nullptr) *fp_flags = converted.flags;
         return converted.value;
     }
     case OoOpcode::FpConvertSD: case OoOpcode::FpConvertDS: {
         const FpResult converted = FPU::convert_format(lhs,
             opcode == OoOpcode::FpConvertSD ? FpFormat::Binary64 : FpFormat::Binary32,
-            opcode == OoOpcode::FpConvertSD ? FpFormat::Binary32 : FpFormat::Binary64);
+            opcode == OoOpcode::FpConvertSD ? FpFormat::Binary32 : FpFormat::Binary64, rm);
         if (fp_flags != nullptr) *fp_flags = converted.flags;
         return converted.value;
     }
@@ -1132,7 +1154,7 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
     case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectNegateS:
     case OoOpcode::FpSignInjectXorS: case OoOpcode::FpEqualS:
     case OoOpcode::FpLessS: case OoOpcode::FpLessEqualS: {
-        const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary32);
+        const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary32, rm);
         if (fp_flags != nullptr) *fp_flags = result.flags;
         return result.value;
     }
@@ -1141,7 +1163,7 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
     case OoOpcode::FpSignInjectD: case OoOpcode::FpSignInjectNegateD:
     case OoOpcode::FpSignInjectXorD: case OoOpcode::FpEqualD:
     case OoOpcode::FpLessD: case OoOpcode::FpLessEqualD: {
-        const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary64);
+        const FpResult result = FPU::execute_with_flags(fp_operation(), lhs, rhs, FpFormat::Binary64, rm);
         if (fp_flags != nullptr) *fp_flags = result.flags;
         return result.value;
     }
@@ -1158,7 +1180,7 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
 void OoOCore::complete(const Executing& item) {
     u8 fp_flags = 0;
     u64 result = evaluate(item.operation.opcode, item.operation.value1,
-        item.operation.value2, item.operation.immediate, &fp_flags);
+        item.operation.value2, item.operation.immediate, &fp_flags, item.operation.rounding_mode);
     if (item.operation.opcode == OoOpcode::JumpAndLink ||
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;

@@ -676,7 +676,8 @@ void PipelineCPU::tick() {
             const unsigned width = (op == Opcode::FcvtWS || op == Opcode::FcvtWUS ||
                 op == Opcode::FcvtWD || op == Opcode::FcvtWUD) ? 32U : 64U;
             const FpResult converted = FPU::to_integer(id_ex_.fp_lhs,
-                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width,
+                static_cast<FpRoundingMode>(id_ex_.rounding_mode));
             result = converted.value;
             next_ex_mem.fp_flags = converted.flags;
             break;
@@ -690,7 +691,8 @@ void PipelineCPU::tick() {
             const unsigned width = (op == Opcode::FcvtSW || op == Opcode::FcvtSWU ||
                 op == Opcode::FcvtDW || op == Opcode::FcvtDWU) ? 32U : 64U;
             const FpResult converted = FPU::from_integer(lhs,
-                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width,
+                static_cast<FpRoundingMode>(id_ex_.rounding_mode));
             result = converted.value;
             next_ex_mem.fp_flags = converted.flags;
             break;
@@ -698,7 +700,8 @@ void PipelineCPU::tick() {
         case Opcode::FcvtSD: case Opcode::FcvtDS: {
             const FpResult converted = FPU::convert_format(id_ex_.fp_lhs,
                 op == Opcode::FcvtSD ? FpFormat::Binary64 : FpFormat::Binary32,
-                op == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64);
+                op == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64,
+                static_cast<FpRoundingMode>(id_ex_.rounding_mode));
             result = converted.value;
             next_ex_mem.fp_flags = converted.flags;
             break;
@@ -741,7 +744,8 @@ void PipelineCPU::tick() {
                 op == Opcode::FsgnjxS || op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS;
             const FpResult fp_result = FPU::execute_with_flags(fp_op,
                 id_ex_.fp_lhs, id_ex_.fp_rhs,
-                single ? FpFormat::Binary32 : FpFormat::Binary64);
+                single ? FpFormat::Binary32 : FpFormat::Binary64,
+                static_cast<FpRoundingMode>(id_ex_.rounding_mode));
             result = fp_result.value;
             next_ex_mem.fp_flags = fp_result.flags;
             break;
@@ -829,7 +833,23 @@ void PipelineCPU::tick() {
                 trapped_in_decode = true;
             } else {
                 const Instruction ins = decoder_.decode(if_id_.instruction.raw);
-                if (!ins.valid() || is_rvv_opcode(ins.opcode)) {
+                const bool fp_rounding = ins.opcode == Opcode::FaddS || ins.opcode == Opcode::FsubS ||
+                    ins.opcode == Opcode::FmulS || ins.opcode == Opcode::FdivS ||
+                    ins.opcode == Opcode::FaddD || ins.opcode == Opcode::FsubD ||
+                    ins.opcode == Opcode::FmulD || ins.opcode == Opcode::FdivD ||
+                    ins.opcode == Opcode::FcvtWS || ins.opcode == Opcode::FcvtWUS ||
+                    ins.opcode == Opcode::FcvtLS || ins.opcode == Opcode::FcvtLUS ||
+                    ins.opcode == Opcode::FcvtWD || ins.opcode == Opcode::FcvtWUD ||
+                    ins.opcode == Opcode::FcvtLD || ins.opcode == Opcode::FcvtLUD ||
+                    ins.opcode == Opcode::FcvtSW || ins.opcode == Opcode::FcvtSWU ||
+                    ins.opcode == Opcode::FcvtSL || ins.opcode == Opcode::FcvtSLU ||
+                    ins.opcode == Opcode::FcvtDW || ins.opcode == Opcode::FcvtDWU ||
+                    ins.opcode == Opcode::FcvtDL || ins.opcode == Opcode::FcvtDLU ||
+                    ins.opcode == Opcode::FcvtSD || ins.opcode == Opcode::FcvtDS;
+                const u8 effective_rm = ins.funct3 == 7U
+                    ? static_cast<u8>(csrs_.read(CSRFile::FRM)) : ins.funct3;
+                if (!ins.valid() || is_rvv_opcode(ins.opcode) ||
+                    (fp_rounding && effective_rm > 4U)) {
                     fetch_pc_ = csrs_.enter_trap(
                         TrapCause::IllegalInstruction, if_id_.pc, if_id_.instruction.raw);
                     ++stats_.traps;
@@ -845,6 +865,7 @@ void PipelineCPU::tick() {
                     next_id_ex.store_value = next_id_ex.rhs;
                     next_id_ex.fp_lhs = fp_registers_[ins.rs1];
                     next_id_ex.fp_rhs = fp_registers_[ins.rs2];
+                    next_id_ex.rounding_mode = fp_rounding ? effective_rm : 0;
                 }
             }
         }

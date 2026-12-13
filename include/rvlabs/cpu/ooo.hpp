@@ -201,6 +201,7 @@ private:
         bool source1_fp = false;
         bool source2_fp = false;
         bool target_is_byte_address = false;
+        u8 rounding_mode = 0;
     };
     struct LoadStoreEntry {
         std::size_t sequence = 0;
@@ -269,7 +270,7 @@ private:
     [[nodiscard]] std::optional<std::size_t> instruction_index(u64 byte_pc) const noexcept;
     void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate,
-                                      u8* fp_flags = nullptr);
+                                      u8* fp_flags = nullptr, u8 rounding_mode = 0);
 };
 
 } // namespace rvlabs::cpu
