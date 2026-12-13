@@ -61,7 +61,7 @@ using rvlabs::u32;
 
 int main() {
     using namespace rvlabs;
-    const auto fail = [](int code) { std::cerr << "RVV regression failed at check " << code << '\\n'; return code; };
+    const auto fail = [](int code) { std::cerr << "RVV regression failed at check " << code << "\n"; return code; };
     memory::Memory memory(256);
     cpu::CPU processor(memory);
     processor.vector_unit().write(1, {1U, 2U, 3U, 4U});
@@ -220,7 +220,7 @@ int main() {
     strided_memory.write32(4, 0x04000113U);   // base=64
     strided_memory.write32(8, 0x00800193U);   // stride=8
     strided_memory.write32(12, 0x08000213U);  // destination base=128
-    strided_memory.write32(16, vsetvli(3, 1, 0x10));
+    strided_memory.write32(16, vsetvli(0, 1, 0x10));
     strided_memory.write32(20, strided_vle32(4, 3, 2));
     strided_memory.write32(24, strided_vse32(4, 3, 4));
     strided_memory.write32(28, 0x00100073U);
