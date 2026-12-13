@@ -133,6 +133,44 @@ public:
         return counters_;
     }
 
+    // Stable, dependency-free JSON snapshot suitable for benchmark artifacts.
+    // std::map ordering makes output deterministic across runs.
+    [[nodiscard]] std::string to_json() const {
+        const auto escape = [](std::string_view input) {
+            std::string output;
+            constexpr char hex[] = "0123456789abcdef";
+            for (const char raw : input) {
+                const auto ch = static_cast<unsigned char>(raw);
+                switch (ch) {
+                case '"': output += "\\\""; break;
+                case '\\': output += "\\\\"; break;
+                case '\b': output += "\\b"; break;
+                case '\f': output += "\\f"; break;
+                case '\n': output += "\\n"; break;
+                case '\r': output += "\\r"; break;
+                case '\t': output += "\\t"; break;
+                default:
+                    if (ch < 0x20U) {
+                        output += "\\u00";
+                        output += hex[(ch >> 4U) & 0x0FU];
+                        output += hex[ch & 0x0FU];
+                    } else output += static_cast<char>(ch);
+                }
+            }
+            return output;
+        };
+        std::ostringstream output;
+        output << '{';
+        bool first = true;
+        for (const auto& [name, value] : counters_) {
+            if (!first) output << ',';
+            first = false;
+            output << '"' << escape(name) << "\":" << value;
+        }
+        output << '}';
+        return output.str();
+    }
+
     void reset() noexcept { counters_.clear(); }
 
 private:

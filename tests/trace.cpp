@@ -41,6 +41,12 @@ int main() {
     CHECK(profiler.get("cycles") == 9);
     CHECK(profiler.get("missing") == 0);
     CHECK(profiler.snapshot().size() == 2);
+    CHECK(profiler.to_json() == "{\"cycles\":9,\"instructions\":7}");
+    profiler.set("quoted\"metric", 11);
+    profiler.set("control\nmetric", 12);
+    const std::string profiler_json = profiler.to_json();
+    CHECK(profiler_json.find("\"quoted\\\"metric\":11") != std::string::npos);
+    CHECK(profiler_json.find("\"control\\nmetric\":12") != std::string::npos);
     profiler.set("saturating", std::numeric_limits<u64>::max());
     profiler.add("saturating", 1);
     CHECK(profiler.get("saturating") == std::numeric_limits<u64>::max());
