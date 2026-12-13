@@ -20,16 +20,16 @@ using rvlabs::u32;
         ((rs1 & 31U) << 15U) | (7U << 12U) | ((rd & 31U) << 7U) | 0x57U;
 }
 [[nodiscard]] constexpr u32 vector_rr(unsigned funct6, unsigned vm, unsigned vs2,
-                                       unsigned vs1, unsigned vd) {
+                                       unsigned vs1, unsigned vd, unsigned funct3 = 0) {
     return ((funct6 & 0x3FU) << 26U) | ((vm & 1U) << 25U) |
         ((vs2 & 31U) << 20U) | ((vs1 & 31U) << 15U) |
-        ((vd & 31U) << 7U) | 0x57U;
+        ((funct3 & 7U) << 12U) | ((vd & 31U) << 7U) | 0x57U;
 }
 [[nodiscard]] constexpr u32 vector_vx(unsigned funct6, unsigned vm, unsigned vs2,
-                                      unsigned rs1, unsigned vd) {
+                                      unsigned rs1, unsigned vd, unsigned funct3 = 4) {
     return ((funct6 & 0x3FU) << 26U) | ((vm & 1U) << 25U) |
         ((vs2 & 31U) << 20U) | ((rs1 & 31U) << 15U) |
-        (4U << 12U) | ((vd & 31U) << 7U) | 0x57U;
+        ((funct3 & 7U) << 12U) | ((vd & 31U) << 7U) | 0x57U;
 }
 [[nodiscard]] constexpr u32 vle32(unsigned vd, unsigned rs1, unsigned vm = 1) {
     return ((vm & 1U) << 25U) | ((rs1 & 31U) << 15U) |
@@ -39,6 +39,24 @@ using rvlabs::u32;
     return ((vm & 1U) << 25U) | ((vs3 & 31U) << 20U) |
         ((rs1 & 31U) << 15U) | (6U << 12U) | 0x27U;
 }
+}
+[[nodiscard]] constexpr u32 vector_vi(unsigned funct6, unsigned vm, unsigned vs2,
+                                      unsigned imm, unsigned vd) {
+    return ((funct6 & 0x3FU) << 26U) | ((vm & 1U) << 25U) |
+        ((vs2 & 31U) << 20U) | ((imm & 31U) << 15U) |
+        (3U << 12U) | ((vd & 31U) << 7U) | 0x57U;
+}
+[[nodiscard]] constexpr u32 strided_vle32(unsigned vd, unsigned stride, unsigned base) {
+    return (2U << 26U) | (1U << 25U) | ((stride & 31U) << 20U) |
+        ((base & 31U) << 15U) | (6U << 12U) | ((vd & 31U) << 7U) | 0x07U;
+}
+[[nodiscard]] constexpr u32 strided_vse32(unsigned vs3, unsigned stride, unsigned base) {
+    return (2U << 26U) | (1U << 25U) | ((stride & 31U) << 20U) |
+        ((base & 31U) << 15U) | (6U << 12U) | ((vs3 & 31U) << 7U) | 0x27U;
+}
+[[nodiscard]] constexpr u32 encode_csr(unsigned csr, unsigned rs1, unsigned funct3, unsigned rd) {
+    return ((csr & 0xFFFU) << 20U) | ((rs1 & 31U) << 15U) |
+        ((funct3 & 7U) << 12U) | ((rd & 31U) << 7U) | 0x73U;
 }
 
 int main() {
@@ -133,6 +151,70 @@ int main() {
     if (vector_reader.vector_unit().read(4) != std::array<u32, 4>{7U, 8U, 9U, 10U}) return 7;
     if (coherent.read32(1, 64) != 7U || coherent.read32(1, 76) != 10U) return 8;
     if (coherent.statistics(0).writes == 0 || coherent.statistics(1).reads == 0) return 9;
+
+    // Expanded integer-vector operations: min, shifts, immediate arithmetic,
+    // packed mask comparisons, and the distinct OPMVV multiply encoding.
+    memory::Memory arithmetic_memory(128);
+    arithmetic_memory.write32(0, 0x00400093U); // ADDI x1,x0,4
+    arithmetic_memory.write32(4, vsetvli(3, 1, 0x10));
+    arithmetic_memory.write32(8, vector_rr(0x04, 1, 2, 1, 4));       // VMINU.VV
+    arithmetic_memory.write32(12, vector_rr(0x25, 1, 2, 1, 5));      // VSLL.VV
+    arithmetic_memory.write32(16, vector_vi(0x00, 1, 1, 1, 6));      // VADD.VI
+    arithmetic_memory.write32(20, vector_rr(0x1A, 1, 2, 1, 7));      // VMSLTU.VV
+    arithmetic_memory.write32(24, vector_rr(0x25, 1, 2, 1, 8, 2));   // VMUL.VV
+    arithmetic_memory.write32(28, vector_vx(0x25, 1, 1, 4, 9, 6));   // VMUL.VX
+    arithmetic_memory.write32(32, 0x00100073U);
+    cpu::CPU arithmetic_cpu(arithmetic_memory);
+    arithmetic_cpu.vector_unit().write(1, {1U, 9U, 3U, 4U});
+    arithmetic_cpu.vector_unit().write(2, {2U, 5U, 4U, 8U});
+    arithmetic_cpu.run(40);
+    if (arithmetic_cpu.vector_unit().read(4) != std::array<u32, 4>{1U, 5U, 3U, 4U}) return 15;
+    if (arithmetic_cpu.vector_unit().read(5) != std::array<u32, 4>{4U, 256U, 32U, 128U}) return 16;
+    if (arithmetic_cpu.vector_unit().read(6) != std::array<u32, 4>{2U, 10U, 4U, 5U}) return 17;
+    if (arithmetic_cpu.vector_unit().read(7)[0] != 2U) return 18;
+    if (arithmetic_cpu.vector_unit().read(8) != std::array<u32, 4>{2U, 45U, 12U, 32U}) return 19;
+    if (arithmetic_cpu.vector_unit().read(9) != std::array<u32, 4>{3U, 27U, 9U, 12U}) return 20;
+
+    // Vector CSRs expose vstart/vl/vtype/vlenb. A nonzero vstart resumes
+    // execution at that element and is cleared after successful completion.
+    memory::Memory restart_memory(128);
+    restart_memory.write32(0, 0x00400093U); // AVL=4
+    restart_memory.write32(4, vsetvli(3, 1, 0x10));
+    restart_memory.write32(8, 0x00200113U); // x2=2
+    restart_memory.write32(12, encode_csr(0x008, 2, 1, 0)); // CSRRW x0,vstart,x2
+    restart_memory.write32(16, vector_rr(0x00, 1, 2, 1, 3));
+    restart_memory.write32(20, encode_csr(0xC20, 0, 2, 5)); // read vl
+    restart_memory.write32(24, encode_csr(0xC21, 0, 2, 6)); // read vtype
+    restart_memory.write32(28, encode_csr(0xC22, 0, 2, 7)); // read vlenb
+    restart_memory.write32(32, encode_csr(0x008, 0, 2, 8)); // read vstart
+    restart_memory.write32(36, 0x00100073U);
+    cpu::CPU restart_cpu(restart_memory);
+    restart_cpu.vector_unit().write(1, {1U, 2U, 3U, 4U});
+    restart_cpu.vector_unit().write(2, {10U, 20U, 30U, 40U});
+    restart_cpu.vector_unit().write(3, {100U, 200U, 300U, 400U});
+    restart_cpu.run(50);
+    if (restart_cpu.vector_unit().read(3) != std::array<u32, 4>{100U, 200U, 33U, 44U}) return 21;
+    if (restart_cpu.registers().read(5) != 4U || restart_cpu.registers().read(6) != 0x10U) return 22;
+    if (restart_cpu.registers().read(7) != 16U || restart_cpu.registers().read(8) != 0U) return 23;
+
+    // Strided e32 loads and stores use signed byte strides and preserve
+    // element order through the core's coherent-memory-aware callbacks.
+    memory::Memory strided_memory(256);
+    strided_memory.write32(64, 11U); strided_memory.write32(72, 22U);
+    strided_memory.write32(80, 33U); strided_memory.write32(88, 44U);
+    strided_memory.write32(0, 0x00400093U);   // AVL=4
+    strided_memory.write32(4, 0x04000113U);   // base=64
+    strided_memory.write32(8, 0x00800193U);   // stride=8
+    strided_memory.write32(12, 0x08000213U);  // destination base=128
+    strided_memory.write32(16, vsetvli(3, 1, 0x10));
+    strided_memory.write32(20, strided_vle32(4, 3, 2));
+    strided_memory.write32(24, strided_vse32(4, 3, 4));
+    strided_memory.write32(28, 0x00100073U);
+    cpu::CPU strided_cpu(strided_memory);
+    strided_cpu.run(50);
+    if (strided_cpu.vector_unit().read(4) != std::array<u32, 4>{11U, 22U, 33U, 44U}) return 24;
+    if (strided_memory.read32(128) != 11U || strided_memory.read32(136) != 22U ||
+        strided_memory.read32(144) != 33U || strided_memory.read32(152) != 44U) return 25;
 
     std::cout << "RVV bounded e32 subset tests passed.\n";
     return 0;

@@ -110,6 +110,8 @@ Instruction Decoder::decode(u32 raw) const {
         else if (out.funct3 == 3) out.opcode = Opcode::Fld;
         else if (out.funct3 == 6 && bits(raw, 31, 26) == 0 && bits(raw, 24, 20) == 0)
             out.opcode = Opcode::Vle32;
+        else if (out.funct3 == 6 && bits(raw, 31, 26) == 2)
+            out.opcode = Opcode::Vle32Strided;
         break;
     case 0x27:
         out.immediate = imm_s(raw);
@@ -117,6 +119,8 @@ Instruction Decoder::decode(u32 raw) const {
         else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
         else if (out.funct3 == 6 && bits(raw, 31, 26) == 0)
             out.opcode = Opcode::Vse32;
+        else if (out.funct3 == 6 && bits(raw, 31, 26) == 2)
+            out.opcode = Opcode::Vse32Strided;
         break;
     case 0x53: {
         if (out.rs2 == 0) {
@@ -350,22 +354,58 @@ Instruction Decoder::decode(u32 raw) const {
             switch (funct6) {
             case 0x00: out.opcode = Opcode::VaddVV; break;
             case 0x02: out.opcode = Opcode::VsubVV; break;
-            case 0x25: out.opcode = Opcode::VmulVV; break;
+            case 0x04: out.opcode = Opcode::VminuVV; break;
+            case 0x05: out.opcode = Opcode::VminVV; break;
+            case 0x06: out.opcode = Opcode::VmaxuVV; break;
+            case 0x07: out.opcode = Opcode::VmaxVV; break;
             case 0x09: out.opcode = Opcode::VandVV; break;
             case 0x0A: out.opcode = Opcode::VorVV; break;
             case 0x0B: out.opcode = Opcode::VxorVV; break;
+            case 0x18: out.opcode = Opcode::VmseqVV; break;
+            case 0x19: out.opcode = Opcode::VmsneVV; break;
+            case 0x1A: out.opcode = Opcode::VmsltuVV; break;
+            case 0x1B: out.opcode = Opcode::VmsltVV; break;
+            case 0x1C: out.opcode = Opcode::VmsleuVV; break;
+            case 0x1D: out.opcode = Opcode::VmsleVV; break;
+            case 0x1E: out.opcode = Opcode::VmsgtuVV; break;
+            case 0x1F: out.opcode = Opcode::VmsgtVV; break;
+            case 0x25: out.opcode = Opcode::VshiftLeftVV; break;
+            case 0x28: out.opcode = Opcode::VshiftRightVV; break;
+            case 0x29: out.opcode = Opcode::VshiftRightArithmeticVV; break;
+            default: break;
+            }
+        } else if (out.funct3 == 2 && funct6 == 0x25) {
+            out.opcode = Opcode::VmulVV;
+        } else if (out.funct3 == 3) {
+            switch (funct6) {
+            case 0x00: out.opcode = Opcode::VaddVI; break;
+            case 0x03: out.opcode = Opcode::VrsubVI; break;
+            case 0x09: out.opcode = Opcode::VandVI; break;
+            case 0x0A: out.opcode = Opcode::VorVI; break;
+            case 0x0B: out.opcode = Opcode::VxorVI; break;
+            case 0x25: out.opcode = Opcode::VshiftLeftVI; break;
+            case 0x28: out.opcode = Opcode::VshiftRightVI; break;
+            case 0x29: out.opcode = Opcode::VshiftRightArithmeticVI; break;
             default: break;
             }
         } else if (out.funct3 == 4) {
             switch (funct6) {
             case 0x00: out.opcode = Opcode::VaddVX; break;
             case 0x02: out.opcode = Opcode::VsubVX; break;
-            case 0x25: out.opcode = Opcode::VmulVX; break;
+            case 0x04: out.opcode = Opcode::VminuVX; break;
+            case 0x05: out.opcode = Opcode::VminVX; break;
+            case 0x06: out.opcode = Opcode::VmaxuVX; break;
+            case 0x07: out.opcode = Opcode::VmaxVX; break;
             case 0x09: out.opcode = Opcode::VandVX; break;
             case 0x0A: out.opcode = Opcode::VorVX; break;
             case 0x0B: out.opcode = Opcode::VxorVX; break;
+            case 0x25: out.opcode = Opcode::VshiftLeftVX; break;
+            case 0x28: out.opcode = Opcode::VshiftRightVX; break;
+            case 0x29: out.opcode = Opcode::VshiftRightArithmeticVX; break;
             default: break;
             }
+        } else if (out.funct3 == 6 && funct6 == 0x25) {
+            out.opcode = Opcode::VmulVX;
         }
         break;
     }
@@ -691,7 +731,10 @@ void CPU::step() {
             const bool immediate = ins.opcode == Opcode::Csrrwi ||
                 ins.opcode == Opcode::Csrrsi || ins.opcode == Opcode::Csrrci;
             const u64 source = immediate ? ins.rs1 : a;
-            const u64 old_value = csrs_.read(csr);
+            const bool vector_csr = csr == RVVUnit::VSTART || csr == RVVUnit::VXSAT ||
+                csr == RVVUnit::VXRM || csr == RVVUnit::VCSR || csr == RVVUnit::VL ||
+                csr == RVVUnit::VTYPE || csr == RVVUnit::VLENB;
+            const u64 old_value = vector_csr ? vector_unit_.read_csr(csr) : csrs_.read(csr);
             bool write_csr = true;
             u64 new_value = source;
             if (ins.opcode == Opcode::Csrrs || ins.opcode == Opcode::Csrrsi) {
@@ -701,7 +744,10 @@ void CPU::step() {
                 new_value = old_value & ~source;
                 write_csr = source != 0;
             }
-            if (write_csr) csrs_.write(csr, new_value);
+            if (write_csr) {
+                if (vector_csr) vector_unit_.write_csr(csr, new_value);
+                else csrs_.write(csr, new_value);
+            }
             result = old_value;
             write_rd = true;
             break;
@@ -762,40 +808,114 @@ void CPU::step() {
         case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
         case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
         case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
-        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX: {
-            RVVUnit::Operation operation = RVVUnit::Operation::Add;
+        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
+        case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
+        case Opcode::VorVI: case Opcode::VxorVI:
+        case Opcode::VminuVV: case Opcode::VminVV: case Opcode::VmaxuVV: case Opcode::VmaxVV:
+        case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
+        case Opcode::VshiftLeftVV: case Opcode::VshiftRightVV: case Opcode::VshiftRightArithmeticVV:
+        case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
+        case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI: {
+            using Op = RVVUnit::Operation;
+            Op operation = Op::Add;
             switch (ins.opcode) {
-            case Opcode::VsubVV: case Opcode::VsubVX: operation = RVVUnit::Operation::Subtract; break;
-            case Opcode::VmulVV: case Opcode::VmulVX: operation = RVVUnit::Operation::Multiply; break;
-            case Opcode::VandVV: case Opcode::VandVX: operation = RVVUnit::Operation::BitAnd; break;
-            case Opcode::VorVV: case Opcode::VorVX: operation = RVVUnit::Operation::BitOr; break;
-            case Opcode::VxorVV: case Opcode::VxorVX: operation = RVVUnit::Operation::BitXor; break;
+            case Opcode::VsubVV: case Opcode::VsubVX: operation = Op::Subtract; break;
+            case Opcode::VmulVV: case Opcode::VmulVX: operation = Op::Multiply; break;
+            case Opcode::VandVV: case Opcode::VandVX: case Opcode::VandVI: operation = Op::BitAnd; break;
+            case Opcode::VorVV: case Opcode::VorVX: case Opcode::VorVI: operation = Op::BitOr; break;
+            case Opcode::VxorVV: case Opcode::VxorVX: case Opcode::VxorVI: operation = Op::BitXor; break;
+            case Opcode::VrsubVI: operation = Op::ReverseSubtract; break;
+            case Opcode::VminuVV: case Opcode::VminuVX: operation = Op::MinUnsigned; break;
+            case Opcode::VminVV: case Opcode::VminVX: operation = Op::MinSigned; break;
+            case Opcode::VmaxuVV: case Opcode::VmaxuVX: operation = Op::MaxUnsigned; break;
+            case Opcode::VmaxVV: case Opcode::VmaxVX: operation = Op::MaxSigned; break;
+            case Opcode::VshiftLeftVV: case Opcode::VshiftLeftVX: case Opcode::VshiftLeftVI: operation = Op::ShiftLeft; break;
+            case Opcode::VshiftRightVV: case Opcode::VshiftRightVX: case Opcode::VshiftRightVI: operation = Op::ShiftRightLogical; break;
+            case Opcode::VshiftRightArithmeticVV: case Opcode::VshiftRightArithmeticVX:
+            case Opcode::VshiftRightArithmeticVI: operation = Op::ShiftRightArithmetic; break;
             default: break;
             }
-            if (ins.opcode == Opcode::VaddVX || ins.opcode == Opcode::VsubVX ||
+            const bool vx = ins.opcode == Opcode::VaddVX || ins.opcode == Opcode::VsubVX ||
                 ins.opcode == Opcode::VmulVX || ins.opcode == Opcode::VandVX ||
-                ins.opcode == Opcode::VorVX || ins.opcode == Opcode::VxorVX) {
+                ins.opcode == Opcode::VorVX || ins.opcode == Opcode::VxorVX ||
+                ins.opcode == Opcode::VminuVX || ins.opcode == Opcode::VminVX ||
+                ins.opcode == Opcode::VmaxuVX || ins.opcode == Opcode::VmaxVX ||
+                ins.opcode == Opcode::VshiftLeftVX || ins.opcode == Opcode::VshiftRightVX ||
+                ins.opcode == Opcode::VshiftRightArithmeticVX;
+            const bool vi = ins.opcode == Opcode::VaddVI || ins.opcode == Opcode::VrsubVI ||
+                ins.opcode == Opcode::VandVI || ins.opcode == Opcode::VorVI ||
+                ins.opcode == Opcode::VxorVI || ins.opcode == Opcode::VshiftLeftVI ||
+                ins.opcode == Opcode::VshiftRightVI || ins.opcode == Opcode::VshiftRightArithmeticVI;
+            if (vx) vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
+                static_cast<u32>(a), ((ins.raw >> 25U) & 1U) != 0);
+            else if (vi) {
+                i32 immediate = static_cast<i32>(ins.rs1 & 0x1FU);
+                if ((immediate & 0x10) != 0) immediate |= ~0x1F;
                 vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
-                    static_cast<u32>(a), ((ins.raw >> 25U) & 1U) != 0);
-            } else {
-                vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
-                    ((ins.raw >> 25U) & 1U) != 0);
+                    static_cast<u32>(immediate), ((ins.raw >> 25U) & 1U) != 0);
+            } else vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV:
+        case Opcode::VmsltVV: case Opcode::VmsleuVV: case Opcode::VmsleVV:
+        case Opcode::VmsgtuVV: case Opcode::VmsgtVV: {
+            using Compare = RVVUnit::Compare;
+            Compare operation = Compare::Equal;
+            switch (ins.opcode) {
+            case Opcode::VmsneVV: operation = Compare::NotEqual; break;
+            case Opcode::VmsltuVV: operation = Compare::LessUnsigned; break;
+            case Opcode::VmsltVV: operation = Compare::LessSigned; break;
+            case Opcode::VmsleuVV: operation = Compare::LessEqualUnsigned; break;
+            case Opcode::VmsleVV: operation = Compare::LessEqualSigned; break;
+            case Opcode::VmsgtuVV: operation = Compare::GreaterUnsigned; break;
+            case Opcode::VmsgtVV: operation = Compare::GreaterSigned; break;
+            default: break;
             }
+            vector_unit_.execute_compare(operation, ins.rd, ins.rs2, ins.rs1,
+                ((ins.raw >> 25U) & 1U) != 0);
             break;
         }
         case Opcode::Vle32:
             fault_address = a;
             if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector load");
             vector_unit_.load32(ins.rd, a,
-                [this](address_t address) { return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address); },
-                ((ins.raw >> 25U) & 1U) != 0);
+                [this, &fault_address](address_t address) {
+                    fault_address = address;
+                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
+                }, ((ins.raw >> 25U) & 1U) != 0);
             break;
         case Opcode::Vse32:
             fault_address = a;
             if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector store");
             vector_unit_.store32(ins.rs2, a,
-                [this](address_t address) { return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address); },
-                [this](address_t address, u32 value) {
+                [this, &fault_address](address_t address) {
+                    fault_address = address;
+                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
+                },
+                [this, &fault_address](address_t address, u32 value) {
+                    fault_address = address;
+                    if (coherent_) coherent_->write32(core_id_, address, value);
+                    else memory_.write32(address, value);
+                }, ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        case Opcode::Vle32Strided:
+            fault_address = a;
+            vector_unit_.load32_strided(ins.rd, a, b,
+                [this, &fault_address](address_t address) {
+                    fault_address = address;
+                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
+                }, ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        case Opcode::Vse32Strided:
+            fault_address = a;
+            vector_unit_.store32_strided(ins.rd, a, b,
+                [this, &fault_address](address_t address) {
+                    fault_address = address;
+                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
+                },
+                [this, &fault_address](address_t address, u32 value) {
+                    fault_address = address;
                     if (coherent_) coherent_->write32(core_id_, address, value);
                     else memory_.write32(address, value);
                 }, ((ins.raw >> 25U) & 1U) != 0);

@@ -20,9 +20,25 @@ namespace {
 }
 
 [[nodiscard]] bool is_rvv_opcode(Opcode op) noexcept {
-    return op == Opcode::Vsetvli || op == Opcode::VaddVV || op == Opcode::VsubVV ||
-        op == Opcode::VmulVV || op == Opcode::VandVV || op == Opcode::VorVV ||
-        op == Opcode::VxorVV || op == Opcode::Vle32 || op == Opcode::Vse32;
+    switch (op) {
+    case Opcode::Vsetvli: case Opcode::Vsetivli: case Opcode::Vsetvl:
+    case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+    case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
+    case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+    case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
+    case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
+    case Opcode::VorVI: case Opcode::VxorVI:
+    case Opcode::VminuVV: case Opcode::VminVV: case Opcode::VmaxuVV: case Opcode::VmaxVV:
+    case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
+    case Opcode::VshiftLeftVV: case Opcode::VshiftRightVV: case Opcode::VshiftRightArithmeticVV:
+    case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
+    case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
+    case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV: case Opcode::VmsltVV:
+    case Opcode::VmsleuVV: case Opcode::VmsleVV: case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+    case Opcode::Vle32: case Opcode::Vse32: case Opcode::Vle32Strided: case Opcode::Vse32Strided:
+        return true;
+    default: return false;
+    }
 }
 }
 
@@ -762,6 +778,22 @@ void PipelineCPU::tick() {
             next_ex_mem.valid = false;
             ++stats_.traps;
             break;
+        case Opcode::Vsetvli: case Opcode::Vsetivli: case Opcode::Vsetvl:
+        case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+        case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
+        case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
+        case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
+        case Opcode::VorVI: case Opcode::VxorVI:
+        case Opcode::VminuVV: case Opcode::VminVV: case Opcode::VmaxuVV: case Opcode::VmaxVV:
+        case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
+        case Opcode::VshiftLeftVV: case Opcode::VshiftRightVV: case Opcode::VshiftRightArithmeticVV:
+        case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
+        case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
+        case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV: case Opcode::VmsltVV:
+        case Opcode::VmsleuVV: case Opcode::VmsleVV: case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+        case Opcode::Vle32: case Opcode::Vse32: case Opcode::Vle32Strided: case Opcode::Vse32Strided:
+            throw DecodeError("RVV instructions are not supported by the five-stage pipeline");
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
         next_ex_mem.result = result;
