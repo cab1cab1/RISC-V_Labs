@@ -36,7 +36,7 @@ namespace {
 [[nodiscard]] long double round_integral(long double value, FpRoundingMode mode) {
     switch (mode) {
     case FpRoundingMode::NearestEven: {
-        std::fenv_t env{}; (void)std::fegetenv(&env); (void)std::fesetround(host_rounding_mode(rounding));
+        std::fenv_t env{}; (void)std::fegetenv(&env); (void)std::fesetround(FE_TONEAREST);
         const long double result = std::nearbyint(value); (void)std::fesetenv(&env); return result;
     }
     case FpRoundingMode::TowardZero: return std::trunc(value);
@@ -218,7 +218,7 @@ FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpForm
     } else {
         const double a = std::bit_cast<double>(lhs);
         const double b = std::bit_cast<double>(rhs);
-        value = execute_value(operation, a, b, format);
+        value = execute_value(operation, a, b, format, rounding);
         const auto is_nan = [](u64 bits) {
             return (bits & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL &&
                 (bits & 0x000FFFFFFFFFFFFFULL) != 0;

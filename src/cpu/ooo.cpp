@@ -533,10 +533,10 @@ void OoOCore::dispatch() {
             const u8 effective_rm = encoded_rm == 7U
                 ? static_cast<u8>(csrs_.read(CSRFile::FRM)) : encoded_rm;
             if (effective_rm > 4U) {
-                station.opcode = OoOpcode::Illegal;
-                reorder.opcode = OoOpcode::Illegal;
-                station.destination_fp = false;
-                reorder.destination_fp = false;
+                reorder.fault = true;
+                reorder.fault_cause = OoOTrapCause::IllegalInstruction;
+                reorder.fault_value = instruction.raw;
+                station.rounding_mode = 0;
             } else station.rounding_mode = effective_rm;
         }
         reorder.store = instruction.opcode == OoOpcode::Store;
