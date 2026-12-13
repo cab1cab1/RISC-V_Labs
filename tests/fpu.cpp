@@ -104,6 +104,26 @@ int main() {
     const auto invalid_divide = FPU::execute_with_flags(FpOperation::Divide,
         0, 0, FpFormat::Binary64);
     CHECK((invalid_divide.flags & 0x10U) != 0); // NV
+    const u64 one_half = FPU::box_single(0x3FC00000U);
+    CHECK(FPU::to_integer(one_half, FpFormat::Binary32, false, 32, FpRoundingMode::NearestEven).value == 2U);
+    CHECK(FPU::to_integer(one_half, FpFormat::Binary32, false, 32, FpRoundingMode::TowardZero).value == 1U);
+    CHECK(FPU::to_integer(one_half, FpFormat::Binary32, false, 32, FpRoundingMode::Down).value == 1U);
+    CHECK(FPU::to_integer(one_half, FpFormat::Binary32, false, 32, FpRoundingMode::Up).value == 2U);
+    CHECK(FPU::to_integer(one_half, FpFormat::Binary32, false, 32, FpRoundingMode::NearestMaxMagnitude).value == 2U);
+    const u64 negative_halfway = FPU::box_single(0xBFC00000U);
+    CHECK(FPU::to_integer(negative_halfway, FpFormat::Binary32, false, 32, FpRoundingMode::Down).value == static_cast<u64>(-2LL));
+    CHECK(FPU::to_integer(negative_halfway, FpFormat::Binary32, false, 32, FpRoundingMode::Up).value == static_cast<u64>(-1LL));
+    CHECK(FPU::to_integer(negative_halfway, FpFormat::Binary32, false, 32, FpRoundingMode::NearestMaxMagnitude).value == static_cast<u64>(-2LL));
+    CHECK(FPU::resolve_rounding_mode(7, 3) == FpRoundingMode::Up);
+    const auto rmm_integer = FPU::from_integer(16777217U, FpFormat::Binary32, true, 32,
+        FpRoundingMode::NearestMaxMagnitude);
+    CHECK(FPU::unbox_single(rmm_integer.value) == 0x4B800001U);
+    CHECK((rmm_integer.flags & 0x01U) != 0);
+    const auto rmm_sum = FPU::execute_with_flags(FpOperation::Add,
+        FPU::box_single(0x3F800000U), FPU::box_single(0x33800000U),
+        FpFormat::Binary32, FpRoundingMode::NearestMaxMagnitude);
+    CHECK(FPU::unbox_single(rmm_sum.value) == 0x3F800001U);
+
     const u64 one = FPU::box_single(0x3F800000U);
     const u64 half_ulp = FPU::box_single(0x33800000U);
     const auto inexact_sum = FPU::execute_with_flags(FpOperation::Add,

@@ -46,7 +46,7 @@ public:
     [[nodiscard]] static u64 execute(FpOperation operation, u64 lhs, u64 rhs,
                                      FpFormat format, FpRoundingMode rounding = FpRoundingMode::NearestEven);
     [[nodiscard]] static FpResult execute_with_flags(FpOperation operation, u64 lhs,
-        u64 rhs, FpFormat format);
+        u64 rhs, FpFormat format, FpRoundingMode rounding = FpRoundingMode::NearestEven);
     [[nodiscard]] static FpResult to_integer(u64 value, FpFormat format,
         bool unsigned_result, unsigned width, FpRoundingMode rounding = FpRoundingMode::NearestEven);
     [[nodiscard]] static FpResult from_integer(u64 value, FpFormat format,

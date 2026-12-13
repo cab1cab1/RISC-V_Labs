@@ -291,6 +291,23 @@ int main() {
     CHECK(fp_flags_core.csrs().read(CSRFile::FFLAGS) == 1U);
     CHECK(fp_flags_core.read_fp_register(3) == FPU::box_single(0x3F800000U));
 
+    // The OoO core snapshots dynamic FRM when it dispatches a rounded
+    // FP instruction, preserving ordering with older CSR writes.
+    rvlabs::memory::Memory dynamic_rm_memory(256);
+    dynamic_rm_memory.write32(128, 0x3F800000U);
+    dynamic_rm_memory.write32(132, 0x33800000U);
+    const std::vector<rvlabs::u32> dynamic_rm_program{
+        encode_i_raw(128, 0, 0, 1),
+        encode_i_opcode(0, 1, 2, 1, 0x07),
+        encode_i_opcode(4, 1, 2, 2, 0x07),
+        encode_fp_raw(0x00, 2, 1, 7, 3),
+        0x00100073U
+    };
+    OoOCore dynamic_rm_core(OoOCore::decode_rv64(dynamic_rm_program), dynamic_rm_memory);
+    dynamic_rm_core.csrs().write(CSRFile::FRM, 3U);
+    dynamic_rm_core.run(300);
+    CHECK(dynamic_rm_core.read_fp_register(3) == FPU::box_single(0x3F800001U));
+
     const auto encode_csr_raw = [](int csr, int rs1_or_zimm, int funct3, int rd) {
         return (static_cast<rvlabs::u32>(csr) << 20U) |
             (static_cast<rvlabs::u32>(rs1_or_zimm) << 15U) |

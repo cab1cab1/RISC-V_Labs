@@ -120,6 +120,29 @@ int main() {
     if (conversion_interpreter.registers().read(6) != 2U) return 12;
     if (FPU::unbox_single(conversion_interpreter.read_fp_register(7)) != 0x40000000U) return 13;
 
+    // Dynamic rm=111 reads FRM. With FRM=RUP, 1.0 + half an ulp
+    // rounds to the next representable single in both engines.
+    memory::Memory dynamic_rounding_memory(256);
+    dynamic_rounding_memory.write32(128, 0x3F800000U);
+    dynamic_rounding_memory.write32(132, 0x33800000U);
+    const std::array<u32, 5> dynamic_rounding_program{
+        encode_i(128, 0, 0, 1),
+        encode_fp_load(0, 1, 2, 1),
+        encode_fp_load(4, 1, 2, 2),
+        encode_fp(0x00, 2, 1, 7, 3), // FADD.S f3,f1,f2,dyn
+        0x00100073U
+    };
+    for (std::size_t i = 0; i < dynamic_rounding_program.size(); ++i)
+        dynamic_rounding_memory.write32(static_cast<address_t>(i * 4U), dynamic_rounding_program[i]);
+    cpu::CPU dynamic_interpreter(dynamic_rounding_memory);
+    dynamic_interpreter.csrs().write(CSRFile::FRM, 3U);
+    dynamic_interpreter.run(100);
+    if (FPU::unbox_single(dynamic_interpreter.read_fp_register(3)) != 0x3F800001U) return 14;
+    cpu::PipelineCPU dynamic_pipeline(dynamic_rounding_memory);
+    dynamic_pipeline.csrs().write(CSRFile::FRM, 3U);
+    dynamic_pipeline.run(100);
+    if (FPU::unbox_single(dynamic_pipeline.read_fp_register(3)) != 0x3F800001U) return 15;
+
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
