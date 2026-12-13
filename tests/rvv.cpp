@@ -170,7 +170,7 @@ int main() {
     arithmetic_cpu.vector_unit().write(2, {2U, 5U, 4U, 8U});
     arithmetic_cpu.run(40);
     if (arithmetic_cpu.vector_unit().read(4) != std::array<u32, 4>{1U, 5U, 3U, 4U}) return fail(15);
-    if (arithmetic_cpu.vector_unit().read(5) != std::array<u32, 4>{4U, 256U, 32U, 128U}) return fail(16);
+    if (arithmetic_cpu.vector_unit().read(5) != std::array<u32, 4>{4U, 2560U, 32U, 128U}) return fail(16);
     if (arithmetic_cpu.vector_unit().read(6) != std::array<u32, 4>{2U, 10U, 4U, 5U}) return fail(17);
     if (arithmetic_cpu.vector_unit().read(7)[0] != 2U) return fail(18);
     if (arithmetic_cpu.vector_unit().read(8) != std::array<u32, 4>{2U, 45U, 12U, 32U}) return fail(19);
