@@ -139,7 +139,7 @@ Instruction Decoder::decode(u32 raw) const {
                 break;
             }
         }
-        if (out.funct3 == 0 && (out.funct7 == 0x60 || out.funct7 == 0x61)) {
+        if ((out.funct3 <= 4 || out.funct3 == 7) && (out.funct7 == 0x60 || out.funct7 == 0x61)) {
             const bool single = out.funct7 == 0x60;
             switch (out.rs2) {
             case 0: out.opcode = single ? Opcode::FcvtWS : Opcode::FcvtWD; break;
@@ -150,7 +150,7 @@ Instruction Decoder::decode(u32 raw) const {
             }
             break;
         }
-        if (out.funct3 == 0 && (out.funct7 == 0x68 || out.funct7 == 0x69)) {
+        if ((out.funct3 <= 4 || out.funct3 == 7) && (out.funct7 == 0x68 || out.funct7 == 0x69)) {
             const bool single = out.funct7 == 0x68;
             switch (out.rs2) {
             case 0: out.opcode = single ? Opcode::FcvtSW : Opcode::FcvtDW; break;
@@ -161,11 +161,11 @@ Instruction Decoder::decode(u32 raw) const {
             }
             break;
         }
-        if (out.funct3 == 0 && out.funct7 == 0x20 && out.rs2 == 1) {
+        if ((out.funct3 <= 4 || out.funct3 == 7) && out.funct7 == 0x20 && out.rs2 == 1) {
             out.opcode = Opcode::FcvtSD;
             break;
         }
-        if (out.funct3 == 0 && out.funct7 == 0x21 && out.rs2 == 0) {
+        if ((out.funct3 <= 4 || out.funct3 == 7) && out.funct7 == 0x21 && out.rs2 == 0) {
             out.opcode = Opcode::FcvtDS;
             break;
         }
@@ -215,8 +215,8 @@ Instruction Decoder::decode(u32 raw) const {
             default: break;
             }
         }
-        if ((out.funct7 & 0x7EU) <= 0x0CU && out.funct3 != 0)
-            selected = Opcode::Invalid; // Only RNE is implemented until FCSR rounding modes land.
+        if ((out.funct7 & 0x7EU) <= 0x0CU && !(out.funct3 <= 4 || out.funct3 == 7))
+            selected = Opcode::Invalid;
         out.opcode = selected;
         break;
     }
@@ -599,7 +599,8 @@ void CPU::step() {
             const unsigned width = (ins.opcode == Opcode::FcvtWS || ins.opcode == Opcode::FcvtWUS ||
                 ins.opcode == Opcode::FcvtWD || ins.opcode == Opcode::FcvtWUD) ? 32U : 64U;
             const FpResult converted = FPU::to_integer(fp_registers_[ins.rs1],
-                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width);
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_result, width,
+                FPU::resolve_rounding_mode(ins.funct3, static_cast<u8>(csrs_.read(CSRFile::FRM))));
             result = converted.value;
             write_rd = true;
             if (converted.flags != 0)
@@ -615,7 +616,8 @@ void CPU::step() {
             const unsigned width = (ins.opcode == Opcode::FcvtSW || ins.opcode == Opcode::FcvtSWU ||
                 ins.opcode == Opcode::FcvtDW || ins.opcode == Opcode::FcvtDWU) ? 32U : 64U;
             const FpResult converted = FPU::from_integer(a,
-                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width);
+                single ? FpFormat::Binary32 : FpFormat::Binary64, unsigned_source, width,
+                FPU::resolve_rounding_mode(ins.funct3, static_cast<u8>(csrs_.read(CSRFile::FRM))));
             fp_registers_[ins.rd] = converted.value;
             if (converted.flags != 0)
                 csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | converted.flags);
@@ -624,7 +626,8 @@ void CPU::step() {
         case Opcode::FcvtSD: case Opcode::FcvtDS: {
             const FpResult converted = FPU::convert_format(fp_registers_[ins.rs1],
                 ins.opcode == Opcode::FcvtSD ? FpFormat::Binary64 : FpFormat::Binary32,
-                ins.opcode == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64);
+                ins.opcode == Opcode::FcvtSD ? FpFormat::Binary32 : FpFormat::Binary64,
+                FPU::resolve_rounding_mode(ins.funct3, static_cast<u8>(csrs_.read(CSRFile::FRM))));
             fp_registers_[ins.rd] = converted.value;
             if (converted.flags != 0)
                 csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | converted.flags);
@@ -671,7 +674,8 @@ void CPU::step() {
             }
             const FpResult fp_result = FPU::execute_with_flags(operation,
                 fp_registers_[ins.rs1], fp_registers_[ins.rs2],
-                single ? FpFormat::Binary32 : FpFormat::Binary64);
+                single ? FpFormat::Binary32 : FpFormat::Binary64,
+                FPU::resolve_rounding_mode(ins.funct3, static_cast<u8>(csrs_.read(CSRFile::FRM))));
             result = fp_result.value;
             if (fp_result.flags != 0)
                 csrs_.write(CSRFile::FFLAGS, csrs_.read(CSRFile::FFLAGS) | fp_result.flags);

@@ -22,6 +22,101 @@ namespace {
     return bits;
 }
 
+
+[[nodiscard]] int host_rounding_mode(FpRoundingMode mode) noexcept {
+    switch (mode) {
+    case FpRoundingMode::TowardZero: return FE_TOWARDZERO;
+    case FpRoundingMode::Down: return FE_DOWNWARD;
+    case FpRoundingMode::Up: return FE_UPWARD;
+    case FpRoundingMode::NearestEven:
+    case FpRoundingMode::NearestMaxMagnitude: return FE_TONEAREST;
+    }
+    return FE_TONEAREST;
+}
+[[nodiscard]] long double round_integral(long double value, FpRoundingMode mode) {
+    switch (mode) {
+    case FpRoundingMode::NearestEven: {
+        std::fenv_t env{}; (void)std::fegetenv(&env); (void)std::fesetround(host_rounding_mode(rounding));
+        const long double result = std::nearbyint(value); (void)std::fesetenv(&env); return result;
+    }
+    case FpRoundingMode::TowardZero: return std::trunc(value);
+    case FpRoundingMode::Down: return std::floor(value);
+    case FpRoundingMode::Up: return std::ceil(value);
+    case FpRoundingMode::NearestMaxMagnitude:
+        return std::copysign(std::floor(std::fabs(value) + 0.5L), value);
+    }
+    return value;
+}
+template <typename T>
+[[nodiscard]] T round_rmm(long double exact) {
+    if (!std::isfinite(exact)) return static_cast<T>(exact);
+    const T nearest = static_cast<T>(exact);
+    if (!std::isfinite(nearest)) return nearest;
+    const T lower = std::nextafter(nearest, -std::numeric_limits<T>::infinity());
+    const T upper = std::nextafter(nearest, std::numeric_limits<T>::infinity());
+    if (std::isfinite(lower)) {
+        const long double mid = (static_cast<long double>(lower) + static_cast<long double>(nearest)) / 2.0L;
+        if (exact == mid) return std::fabs(static_cast<long double>(lower)) > std::fabs(static_cast<long double>(nearest)) ? lower : nearest;
+    }
+    if (std::isfinite(upper)) {
+        const long double mid = (static_cast<long double>(nearest) + static_cast<long double>(upper)) / 2.0L;
+        if (exact == mid) return std::fabs(static_cast<long double>(upper)) > std::fabs(static_cast<long double>(nearest)) ? upper : nearest;
+    }
+    return nearest;
+}
+template <typename T>
+[[nodiscard]] T rounded_binary(FpOperation op, T lhs, T rhs, FpRoundingMode mode) {
+    if (mode == FpRoundingMode::NearestMaxMagnitude) {
+        const long double a = static_cast<long double>(lhs), b = static_cast<long double>(rhs);
+        long double exact = 0;
+        switch (op) {
+        case FpOperation::Add: exact = a + b; break;
+        case FpOperation::Subtract: exact = a - b; break;
+        case FpOperation::Multiply: exact = a * b; break;
+        case FpOperation::Divide: exact = a / b; break;
+        default: return lhs;
+        }
+        return round_rmm<T>(exact);
+    }
+    volatile T result{};
+    switch (op) {
+    case FpOperation::Add: result = lhs + rhs; break;
+    case FpOperation::Subtract: result = lhs - rhs; break;
+    case FpOperation::Multiply: result = lhs * rhs; break;
+    case FpOperation::Divide: result = lhs / rhs; break;
+    default: return lhs;
+    }
+    return result;
+}
+struct IntegerFloatResult { u64 bits = 0; bool inexact = false; };
+[[nodiscard]] IntegerFloatResult integer_to_ieee(u64 magnitude, bool negative,
+    unsigned precision, unsigned fraction_bits, unsigned exponent_bits,
+    unsigned bias, FpRoundingMode mode) {
+    const u64 sign = negative ? (u64{1} << (fraction_bits + exponent_bits)) : 0;
+    if (magnitude == 0) return {sign, false};
+    unsigned exponent = 63U - static_cast<unsigned>(std::countl_zero(magnitude));
+    const unsigned shift = exponent + 1U > precision ? exponent + 1U - precision : 0U;
+    u64 significand = magnitude >> shift;
+    const u64 remainder = shift == 0 ? 0 : magnitude & ((u64{1} << shift) - 1U);
+    bool increment = false;
+    if (remainder != 0) {
+        const u64 halfway = u64{1} << (shift - 1U);
+        switch (mode) {
+        case FpRoundingMode::NearestEven: increment = remainder > halfway || (remainder == halfway && (significand & 1U)); break;
+        case FpRoundingMode::TowardZero: break;
+        case FpRoundingMode::Down: increment = negative; break;
+        case FpRoundingMode::Up: increment = !negative; break;
+        case FpRoundingMode::NearestMaxMagnitude: increment = remainder >= halfway; break;
+        }
+    }
+    if (increment) {
+        ++significand;
+        if (significand == (u64{1} << precision)) { significand >>= 1U; ++exponent; }
+    }
+    const u64 fraction_mask = (u64{1} << fraction_bits) - 1U;
+    return {sign | (static_cast<u64>(exponent + bias) << fraction_bits) | (significand & fraction_mask), remainder != 0};
+}
+
 template <typename T>
 [[nodiscard]] T minimum(T lhs, T rhs) noexcept {
     if (std::isnan(lhs)) return std::isnan(rhs) ? std::numeric_limits<T>::quiet_NaN() : rhs;
@@ -41,16 +136,14 @@ template <typename T>
 }
 
 template <typename T>
-[[nodiscard]] u64 execute_value(FpOperation operation, T lhs, T rhs, FpFormat format) {
+[[nodiscard]] u64 execute_value(FpOperation operation, T lhs, T rhs, FpFormat format, FpRoundingMode rounding) {
     switch (operation) {
     case FpOperation::Add: { volatile T value = lhs + rhs; return format == FpFormat::Binary32
         ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
-    case FpOperation::Subtract: { volatile T value = lhs - rhs; return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
+    case FpOperation::Subtract: { const T value = rounded_binary(operation, lhs, rhs, rounding); return format == FpFormat::Binary32 ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
     case FpOperation::Multiply: { volatile T value = lhs * rhs; return format == FpFormat::Binary32
         ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
-    case FpOperation::Divide: { volatile T value = lhs / rhs; return format == FpFormat::Binary32
-        ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
+    case FpOperation::Divide: { const T value = rounded_binary(operation, lhs, rhs, rounding); return format == FpFormat::Binary32 ? single_result(static_cast<float>(value)) : double_result(static_cast<double>(value)); }
     case FpOperation::Minimum: return format == FpFormat::Binary32
         ? single_result(static_cast<float>(minimum(lhs, rhs))) : double_result(minimum(lhs, rhs));
     case FpOperation::Maximum: return format == FpFormat::Binary32
@@ -93,10 +186,16 @@ u64 sign_extend_32(u32 value) noexcept {
     return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
 }
 
-FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
+FpRoundingMode FPU::resolve_rounding_mode(u8 instruction_rm, u8 frm) {
+    const u8 selected = instruction_rm == 7U ? frm : instruction_rm;
+    if (selected > 4U) throw Error(ErrorCode::IllegalOperation, "Reserved RISC-V floating-point rounding mode");
+    return static_cast<FpRoundingMode>(selected);
+}
+
+FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpFormat format, FpRoundingMode rounding) {
     std::fenv_t previous_environment{};
     (void)std::fegetenv(&previous_environment);
-    (void)std::fesetround(FE_TONEAREST);
+    (void)std::fesetround(host_rounding_mode(rounding));
     (void)std::feclearexcept(FE_ALL_EXCEPT);
     u64 value = 0;
     bool signaling_nan = false;
@@ -106,7 +205,7 @@ FpResult FPU::execute_with_flags(FpOperation operation, u64 lhs, u64 rhs, FpForm
         const u32 b_bits = unbox_single(rhs);
         const float a = std::bit_cast<float>(a_bits);
         const float b = std::bit_cast<float>(b_bits);
-        value = execute_value(operation, a, b, format);
+        value = execute_value(operation, a, b, format, rounding);
         const auto is_nan = [](u32 bits) {
             return (bits & 0x7F800000U) == 0x7F800000U && (bits & 0x007FFFFFU) != 0;
         };
@@ -182,7 +281,7 @@ u32 FPU::classify(u64 value, FpFormat format) noexcept {
 }
 
 
-FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsigned width) {
+FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsigned width, FpRoundingMode rounding) {
     if (width != 32 && width != 64)
         throw Error(ErrorCode::InvalidConfiguration, "FP integer conversion width must be 32 or 64");
     const long double input = format == FpFormat::Binary32
@@ -199,11 +298,7 @@ FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsig
     if (std::isnan(input)) return {saturated(false), 0x10U};
     if (std::isinf(input)) return {saturated(std::signbit(input)), 0x10U};
 
-    std::fenv_t environment{};
-    (void)std::fegetenv(&environment);
-    (void)std::fesetround(FE_TONEAREST);
-    const long double rounded = std::nearbyint(input);
-    (void)std::fesetenv(&environment);
+    const long double rounded = round_integral(input, rounding);
     const long double upper = std::ldexp(1.0L, static_cast<int>(width) -
         (unsigned_result ? 0 : 1));
     const long double lower = unsigned_result ? 0.0L : -upper;
@@ -222,60 +317,27 @@ FpResult FPU::to_integer(u64 value, FpFormat format, bool unsigned_result, unsig
     return {std::bit_cast<u64>(result), flags};
 }
 
-FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source, unsigned width) {
+FpResult FPU::from_integer(u64 value, FpFormat format, bool unsigned_source,
+                            unsigned width, FpRoundingMode rounding) {
     if (width != 32 && width != 64)
         throw Error(ErrorCode::InvalidConfiguration, "FP integer conversion width must be 32 or 64");
-    u64 magnitude = 0;
-    if (unsigned_source) {
-        magnitude = width == 32 ? static_cast<u64>(static_cast<u32>(value)) : value;
-    } else {
+    u64 magnitude = 0; bool negative = false;
+    if (unsigned_source) magnitude = width == 32 ? static_cast<u64>(static_cast<u32>(value)) : value;
+    else {
         const i64 integer = width == 32
             ? static_cast<i64>(std::bit_cast<std::int32_t>(static_cast<u32>(value)))
             : std::bit_cast<std::int64_t>(value);
-        magnitude = integer < 0 ? (u64{0} - static_cast<u64>(integer))
-                                : static_cast<u64>(integer);
+        negative = integer < 0;
+        magnitude = negative ? (u64{0} - static_cast<u64>(integer)) : static_cast<u64>(integer);
     }
-    std::fenv_t environment{};
-    (void)std::fegetenv(&environment);
-    (void)std::fesetround(FE_TONEAREST);
-    (void)std::feclearexcept(FE_ALL_EXCEPT);
-    u64 result = 0;
-    if (format == FpFormat::Binary32) {
-        volatile float converted = 0.0F;
-        if (unsigned_source) {
-            if (width == 32) converted = static_cast<float>(static_cast<u32>(value));
-            else converted = static_cast<float>(value);
-        } else {
-            if (width == 32)
-                converted = static_cast<float>(std::bit_cast<std::int32_t>(static_cast<u32>(value)));
-            else converted = static_cast<float>(std::bit_cast<std::int64_t>(value));
-        }
-        result = box_single(std::bit_cast<u32>(static_cast<float>(converted)));
-    } else {
-        volatile double converted = 0.0;
-        if (unsigned_source) {
-            if (width == 32) converted = static_cast<double>(static_cast<u32>(value));
-            else converted = static_cast<double>(value);
-        } else {
-            if (width == 32)
-                converted = static_cast<double>(std::bit_cast<std::int32_t>(static_cast<u32>(value)));
-            else converted = static_cast<double>(std::bit_cast<std::int64_t>(value));
-        }
-        result = std::bit_cast<u64>(static_cast<double>(converted));
-    }
-    const int raised = std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT);
-    (void)std::fesetenv(&environment);
-    u8 flags = map_host_fp_flags(raised);
-    const unsigned precision = format == FpFormat::Binary32 ? 24U : 53U;
-    if (magnitude != 0) {
-        const unsigned significant_bits = 64U - std::countl_zero(magnitude) -
-            std::countr_zero(magnitude);
-        if (significant_bits > precision) flags |= 0x01U;
-    }
-    return {result, flags};
+    const auto converted = format == FpFormat::Binary32
+        ? integer_to_ieee(magnitude, negative, 24U, 23U, 8U, 127U, rounding)
+        : integer_to_ieee(magnitude, negative, 53U, 52U, 11U, 1023U, rounding);
+    return {format == FpFormat::Binary32 ? box_single(static_cast<u32>(converted.bits)) : converted.bits,
+            static_cast<u8>(converted.inexact ? 0x01U : 0U)};
 }
 
-FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination) {
+FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination, FpRoundingMode rounding) {
     if (source == destination) return {value, 0};
     if (source == FpFormat::Binary32 && destination == FpFormat::Binary64) {
         const u32 bits = unbox_single(value);
@@ -303,7 +365,7 @@ FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination) {
     (void)std::fegetenv(&environment);
     (void)std::fesetround(FE_TONEAREST);
     (void)std::feclearexcept(FE_ALL_EXCEPT);
-    volatile float converted = static_cast<float>(input);
+    volatile float converted = rounding == FpRoundingMode::NearestMaxMagnitude ? round_rmm<float>(static_cast<long double>(input)) : static_cast<float>(input);
     const u64 result = box_single(std::bit_cast<u32>(static_cast<float>(converted)));
     const int raised = std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT);
     (void)std::fesetenv(&environment);
@@ -313,8 +375,8 @@ FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination) {
     return {result, flags};
 }
 
-u64 FPU::execute(FpOperation operation, u64 lhs, u64 rhs, FpFormat format) {
-    return execute_with_flags(operation, lhs, rhs, format).value;
+u64 FPU::execute(FpOperation operation, u64 lhs, u64 rhs, FpFormat format, FpRoundingMode rounding) {
+    return execute_with_flags(operation, lhs, rhs, format, rounding).value;
 }
 
 } // namespace rvlabs::cpu
