@@ -96,16 +96,94 @@ template <typename T>
 }
 template <typename T>
 [[nodiscard]] T rounded_binary(FpOperation op, T lhs, T rhs, FpRoundingMode mode) {
-    const long double a = static_cast<long double>(lhs), b = static_cast<long double>(rhs);
-    long double exact = 0.0L;
-    switch (op) {
-    case FpOperation::Add: exact = a + b; break;
-    case FpOperation::Subtract: exact = a - b; break;
-    case FpOperation::Multiply: exact = a * b; break;
-    case FpOperation::Divide: exact = a / b; break;
-    default: return lhs;
+    if constexpr (std::is_same_v<T, double>) {
+        const int previous_rounding = std::fegetround();
+        (void)std::fesetround(FE_TONEAREST);
+        volatile double rounded = 0.0;
+        double residual = 0.0;
+        switch (op) {
+        case FpOperation::Add: {
+            rounded = lhs + rhs;
+            const double virtual_rhs = rounded - lhs;
+            residual = (lhs - (rounded - virtual_rhs)) + (rhs - virtual_rhs);
+            break;
+        }
+        case FpOperation::Subtract: {
+            const double negative_rhs = -rhs;
+            rounded = lhs + negative_rhs;
+            const double virtual_rhs = rounded - lhs;
+            residual = (lhs - (rounded - virtual_rhs)) + (negative_rhs - virtual_rhs);
+            break;
+        }
+        case FpOperation::Multiply:
+            rounded = lhs * rhs;
+            residual = std::fma(lhs, rhs, -static_cast<double>(rounded));
+            break;
+        case FpOperation::Divide:
+            rounded = lhs / rhs;
+            residual = std::fma(-static_cast<double>(rounded), rhs, lhs) / rhs;
+            break;
+        default:
+            (void)std::fesetround(previous_rounding);
+            return lhs;
+        }
+        (void)std::fesetround(previous_rounding);
+        const double nearest = rounded;
+        if (!std::isfinite(nearest) && std::isfinite(lhs) && std::isfinite(rhs)) {
+            const bool negative = std::signbit(nearest);
+            const double infinity = std::copysign(std::numeric_limits<double>::infinity(), nearest);
+            const double maximum = std::copysign(std::numeric_limits<double>::max(), nearest);
+            switch (mode) {
+            case FpRoundingMode::TowardZero: return maximum;
+            case FpRoundingMode::Down: return negative ? infinity : maximum;
+            case FpRoundingMode::Up: return negative ? maximum : infinity;
+            case FpRoundingMode::NearestEven:
+            case FpRoundingMode::NearestMaxMagnitude: return infinity;
+            }
+        }
+        if (nearest == 0.0 && residual == 0.0 && lhs != 0.0 && rhs != 0.0 &&
+            (op == FpOperation::Multiply || op == FpOperation::Divide)) {
+            const bool negative = std::signbit(lhs) != std::signbit(rhs);
+            const double minimum_subnormal = std::numeric_limits<double>::denorm_min();
+            if (mode == FpRoundingMode::Up && !negative) return minimum_subnormal;
+            if (mode == FpRoundingMode::Down && negative) return -minimum_subnormal;
+            return nearest;
+        }
+        if (residual == 0.0 || !std::isfinite(nearest)) return nearest;
+        const double neighbor = std::nextafter(nearest,
+            residual > 0.0 ? std::numeric_limits<double>::infinity()
+                           : -std::numeric_limits<double>::infinity());
+        switch (mode) {
+        case FpRoundingMode::NearestEven: return nearest;
+        case FpRoundingMode::TowardZero: {
+            const bool negative = std::signbit(nearest) ||
+                (nearest == 0.0 && std::signbit(residual));
+            if ((!negative && residual < 0.0) || (negative && residual > 0.0))
+                return neighbor;
+            return nearest;
+        }
+        case FpRoundingMode::Down: return residual < 0.0 ? neighbor : nearest;
+        case FpRoundingMode::Up: return residual > 0.0 ? neighbor : nearest;
+        case FpRoundingMode::NearestMaxMagnitude: {
+            const double half_ulp = (neighbor - nearest) / 2.0;
+            if (residual == half_ulp &&
+                std::fabs(neighbor) > std::fabs(nearest)) return neighbor;
+            return nearest;
+        }
+        }
+        return nearest;
+    } else {
+        const long double a = static_cast<long double>(lhs), b = static_cast<long double>(rhs);
+        long double exact = 0.0L;
+        switch (op) {
+        case FpOperation::Add: exact = a + b; break;
+        case FpOperation::Subtract: exact = a - b; break;
+        case FpOperation::Multiply: exact = a * b; break;
+        case FpOperation::Divide: exact = a / b; break;
+        default: return lhs;
+        }
+        return round_directed<T>(exact, mode);
     }
-    return round_directed<T>(exact, mode);
 }
 
 struct IntegerFloatResult { u64 bits = 0; bool inexact = false; };

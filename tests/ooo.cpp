@@ -314,6 +314,23 @@ int main() {
             (static_cast<rvlabs::u32>(funct3) << 12U) |
             (static_cast<rvlabs::u32>(rd) << 7U) | 0x73U;
     };
+    rvlabs::memory::Memory ordered_frm_memory(256);
+    ordered_frm_memory.write32(128, 0x3F800000U);
+    ordered_frm_memory.write32(132, 0x33800000U);
+    const std::vector<rvlabs::u32> ordered_frm_program{
+        encode_i_raw(3, 0, 0, 1),              // x1 = RUP
+        encode_csr_raw(0x002, 1, 1, 0),        // CSRRW x0,frm,x1
+        encode_i_raw(128, 0, 0, 2),            // x2 = data base
+        encode_i_opcode(0, 2, 2, 1, 0x07),     // FLW f1,0(x2)
+        encode_i_opcode(4, 2, 2, 2, 0x07),     // FLW f2,4(x2)
+        encode_fp_raw(0x00, 2, 1, 7, 3),       // FADD.S f3,f1,f2,dyn
+        0x00100073U
+    };
+    OoOCore ordered_frm_core(OoOCore::decode_rv64(ordered_frm_program), ordered_frm_memory);
+    ordered_frm_core.run(400);
+    CHECK(ordered_frm_core.csrs().read(CSRFile::FRM) == 3U);
+    CHECK(ordered_frm_core.read_fp_register(3) == FPU::box_single(0x3F800001U));
+
     // Synchronous traps and MRET use byte PCs in a mixed-width stream.
     const rvlabs::u32 compressed_mepc_write = encode_csr_raw(0x341, 1, 1, 0);
     const rvlabs::u32 compressed_mret = 0x30200073U;

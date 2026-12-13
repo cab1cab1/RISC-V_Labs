@@ -124,6 +124,18 @@ int main() {
         FpFormat::Binary32, FpRoundingMode::NearestMaxMagnitude);
     CHECK(FPU::unbox_single(rmm_sum.value) == 0x3F800001U);
 
+    const u64 one_double = 0x3FF0000000000000ULL;
+    const u64 half_ulp_double = 0x3CA0000000000000ULL;
+    const auto double_rmm = FPU::execute_with_flags(FpOperation::Add, one_double,
+        half_ulp_double, FpFormat::Binary64, FpRoundingMode::NearestMaxMagnitude);
+    const auto double_up = FPU::execute_with_flags(FpOperation::Add, one_double,
+        half_ulp_double, FpFormat::Binary64, FpRoundingMode::Up);
+    const auto double_down = FPU::execute_with_flags(FpOperation::Add, one_double,
+        half_ulp_double, FpFormat::Binary64, FpRoundingMode::Down);
+    CHECK(double_rmm.value == 0x3FF0000000000001ULL);
+    CHECK(double_up.value == 0x3FF0000000000001ULL);
+    CHECK(double_down.value == one_double);
+
     const u64 one = FPU::box_single(0x3F800000U);
     const u64 half_ulp = FPU::box_single(0x33800000U);
     const auto inexact_sum = FPU::execute_with_flags(FpOperation::Add,

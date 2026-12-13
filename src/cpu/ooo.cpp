@@ -502,6 +502,25 @@ void OoOCore::dispatch() {
             break;
         }
 
+        const bool fp_rounding = instruction.opcode == OoOpcode::FpAddS ||
+            instruction.opcode == OoOpcode::FpSubS || instruction.opcode == OoOpcode::FpMulS ||
+            instruction.opcode == OoOpcode::FpDivS || instruction.opcode == OoOpcode::FpAddD ||
+            instruction.opcode == OoOpcode::FpSubD || instruction.opcode == OoOpcode::FpMulD ||
+            instruction.opcode == OoOpcode::FpDivD ||
+            (instruction.opcode >= OoOpcode::FpConvertToIntWS &&
+             instruction.opcode <= OoOpcode::FpConvertToIntLUD) ||
+            (instruction.opcode >= OoOpcode::FpConvertFromIntSW &&
+             instruction.opcode <= OoOpcode::FpConvertFromIntDLU) ||
+            instruction.opcode == OoOpcode::FpConvertSD || instruction.opcode == OoOpcode::FpConvertDS;
+        const u8 encoded_rm = static_cast<u8>((instruction.raw >> 12U) & 7U);
+        if (fp_rounding && encoded_rm == 7U &&
+            std::any_of(rob_.begin(), rob_.end(), [](const ReorderEntry& older) {
+                return older.csr_address == CSRFile::FRM || older.csr_address == CSRFile::FCSR;
+            })) {
+            // Dynamic FRM is architecturally ordered after older writes to FRM/FCSR.
+            break;
+        }
+
         ReorderEntry reorder{};
         reorder.sequence = next_sequence_++;
         reorder.pc = instruction_pc(pc_);
@@ -518,18 +537,7 @@ void OoOCore::dispatch() {
         station.source2_fp = instruction.fp_source2;
         station.target_is_byte_address = instruction.target_is_byte_address;
         station.destination_fp = instruction.fp_destination;
-        const bool fp_rounding = instruction.opcode == OoOpcode::FpAddS ||
-            instruction.opcode == OoOpcode::FpSubS || instruction.opcode == OoOpcode::FpMulS ||
-            instruction.opcode == OoOpcode::FpDivS || instruction.opcode == OoOpcode::FpAddD ||
-            instruction.opcode == OoOpcode::FpSubD || instruction.opcode == OoOpcode::FpMulD ||
-            instruction.opcode == OoOpcode::FpDivD ||
-            (instruction.opcode >= OoOpcode::FpConvertToIntWS &&
-             instruction.opcode <= OoOpcode::FpConvertToIntLUD) ||
-            (instruction.opcode >= OoOpcode::FpConvertFromIntSW &&
-             instruction.opcode <= OoOpcode::FpConvertFromIntDLU) ||
-            instruction.opcode == OoOpcode::FpConvertSD || instruction.opcode == OoOpcode::FpConvertDS;
         if (fp_rounding) {
-            const u8 encoded_rm = static_cast<u8>((instruction.raw >> 12U) & 7U);
             const u8 effective_rm = encoded_rm == 7U
                 ? static_cast<u8>(csrs_.read(CSRFile::FRM)) : encoded_rm;
             if (effective_rm > 4U) {
