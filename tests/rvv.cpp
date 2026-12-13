@@ -162,7 +162,7 @@ int main() {
     arithmetic_memory.write32(16, vector_vi(0x00, 1, 1, 1, 6));      // VADD.VI
     arithmetic_memory.write32(20, vector_rr(0x1A, 1, 2, 1, 7));      // VMSLTU.VV
     arithmetic_memory.write32(24, vector_rr(0x25, 1, 2, 1, 8, 2));   // VMUL.VV
-    arithmetic_memory.write32(28, vector_vx(0x25, 1, 1, 4, 9, 6));   // VMUL.VX
+    arithmetic_memory.write32(28, vector_vx(0x25, 1, 1, 1, 9, 6));   // VMUL.VX
     arithmetic_memory.write32(32, 0x00100073U);
     cpu::CPU arithmetic_cpu(arithmetic_memory);
     arithmetic_cpu.vector_unit().write(1, {1U, 9U, 3U, 4U});
@@ -173,7 +173,7 @@ int main() {
     if (arithmetic_cpu.vector_unit().read(6) != std::array<u32, 4>{2U, 10U, 4U, 5U}) return 17;
     if (arithmetic_cpu.vector_unit().read(7)[0] != 2U) return 18;
     if (arithmetic_cpu.vector_unit().read(8) != std::array<u32, 4>{2U, 45U, 12U, 32U}) return 19;
-    if (arithmetic_cpu.vector_unit().read(9) != std::array<u32, 4>{3U, 27U, 9U, 12U}) return 20;
+    if (arithmetic_cpu.vector_unit().read(9) != std::array<u32, 4>{4U, 36U, 12U, 16U}) return 20;
 
     // Vector CSRs expose vstart/vl/vtype/vlenb. A nonzero vstart resumes
     // execution at that element and is cleared after successful completion.
