@@ -129,6 +129,7 @@ template <typename T>
         }
         (void)std::fesetround(previous_rounding);
         const double nearest = rounded;
+        if (std::isnan(nearest)) return nearest;
         if (!std::isfinite(nearest) && std::isfinite(lhs) && std::isfinite(rhs)) {
             const bool negative = std::signbit(nearest);
             const double infinity = std::copysign(std::numeric_limits<double>::infinity(), nearest);
