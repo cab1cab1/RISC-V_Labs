@@ -93,34 +93,29 @@ void PipelineCPU::reset() {
 
 bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     switch (op) {
-    case Opcode::FsqrtS: case Opcode::FsqrtD: case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
-    case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
-    case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
     case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
     case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
     case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
-    case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FsqrtS: case Opcode::FsqrtD: case Opcode::FclassS: case Opcode::FclassD:
+    case Opcode::FmvXW: case Opcode::FmvXD:
     case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
     case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
-    case Opcode::FcvtSD: case Opcode::FcvtDS:
-        return false;
+    case Opcode::FcvtSD: case Opcode::FcvtDS: return false;
     case Opcode::Atomic: return true;
-    case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne:
-    case Opcode::Blt: case Opcode::Bge: case Opcode::Bltu: case Opcode::Bgeu:
+    case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
+    case Opcode::Bltu: case Opcode::Bgeu:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
     case Opcode::Lbu: case Opcode::Lhu: case Opcode::Lwu:
     case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
     case Opcode::Flw: case Opcode::Fld: case Opcode::Fsw: case Opcode::Fsd:
-    case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu:
-    case Opcode::Xori: case Opcode::Ori: case Opcode::Andi:
-    case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
+    case Opcode::Addi: case Opcode::Slti: case Opcode::Sltiu: case Opcode::Xori:
+    case Opcode::Ori: case Opcode::Andi: case Opcode::Slli: case Opcode::Srli: case Opcode::Srai:
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
-    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
-    case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
-    case Opcode::Or: case Opcode::And:
+    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt: case Opcode::Sltu:
+    case Opcode::Xor: case Opcode::Srl: case Opcode::Sra: case Opcode::Or: case Opcode::And:
     case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
     case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
     case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
@@ -142,15 +137,13 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     case Opcode::FaddD: case Opcode::FsubD: case Opcode::FmulD: case Opcode::FdivD:
     case Opcode::FminD: case Opcode::FmaxD: case Opcode::FsgnjD: case Opcode::FsgnjnD:
     case Opcode::FsgnjxD: case Opcode::FeqD: case Opcode::FltD: case Opcode::FleD:
-    case Opcode::FmvWX: case Opcode::FmvDX:
-        return false;
+    case Opcode::FsqrtS: case Opcode::FsqrtD: case Opcode::FmvXW: case Opcode::FmvXD:
+    case Opcode::FmvWX: case Opcode::FmvDX: return false;
     case Opcode::Atomic: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
-    case Opcode::Bltu: case Opcode::Bgeu:
-    case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
-    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt:
-    case Opcode::Sltu: case Opcode::Xor: case Opcode::Srl: case Opcode::Sra:
-    case Opcode::Or: case Opcode::And:
+    case Opcode::Bltu: case Opcode::Bgeu: case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
+    case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt: case Opcode::Sltu:
+    case Opcode::Xor: case Opcode::Srl: case Opcode::Sra: case Opcode::Or: case Opcode::And:
     case Opcode::Mul: case Opcode::Mulh: case Opcode::Mulhsu: case Opcode::Mulhu:
     case Opcode::Div: case Opcode::Divu: case Opcode::Rem: case Opcode::Remu:
     case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
@@ -284,6 +277,8 @@ bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
 }
 bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     switch (op) {
+    case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
+    case Opcode::FsqrtS: case Opcode::FsqrtD:
     case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
     case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
     case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
@@ -293,13 +288,13 @@ bool PipelineCPU::uses_fp_rs1(Opcode op) noexcept {
     case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
     case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
     case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
-    case Opcode::FcvtSD: case Opcode::FcvtDS:
-        return true;
+    case Opcode::FcvtSD: case Opcode::FcvtDS: return true;
     default: return false;
     }
 }
 bool PipelineCPU::uses_fp_rs2(Opcode op) noexcept {
     switch (op) {
+    case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
     case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
     case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
     case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
@@ -310,7 +305,6 @@ bool PipelineCPU::uses_fp_rs2(Opcode op) noexcept {
     default: return false;
     }
 }
-
 bool PipelineCPU::drained() const noexcept {
     return !if_id_.valid && !id_ex_.valid && !ex_mem_.valid && !mem_wb_.valid &&
         !pending_mem_wb_.valid && memory_wait_cycles_ == 0;
