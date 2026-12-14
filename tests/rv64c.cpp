@@ -2,15 +2,22 @@
 #include "rvlabs/cpu/csr.hpp"
 
 #include <array>
-#include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <iostream>
+
+#define CHECK(expression) do { \
+    if (!(expression)) { \
+        std::cerr << "RV64C check failed at line " << __LINE__ << ": " #expression << '\n'; \
+        return EXIT_FAILURE; \
+    } \
+} while (false)
 
 int main() {
     using rvlabs::cpu::RV64CDecompressor;
 
     // Canonical encodings from the RV64C integer subset.
-    assert(RV64CDecompressor::decompress(0x0001U) == 0x00000013U); // C.NOP
+    CHECK(RV64CDecompressor::decompress(0x0001U) == 0x00000013U); // C.NOP
     assert(RV64CDecompressor::decompress(0x0085U) == 0x00108093U); // C.ADDI x1, 1
     assert(RV64CDecompressor::decompress(0x4005U) == 0x00000013U); // C.LI x0, 1 is a HINT
     assert(RV64CDecompressor::decompress(0x8082U) == 0x00008067U); // C.JR x1
