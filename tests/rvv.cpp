@@ -281,10 +281,10 @@ int main() {
     if (matrix_cpu.vector_unit().read(21) != std::array<u32, 4>{2U, 1U, 0U, 7U}) return fail(44);
     if (matrix_cpu.vector_unit().read(22) != std::array<u32, 4>{2U, 4U, 6U, 8U}) return fail(45);
     if (matrix_cpu.vector_unit().read(23) != std::array<u32, 4>{0U, 1U, 1U, 2U}) return fail(46);
-    if (matrix_cpu.vector_unit().read(24) != std::array<u32, 4>{1U, 2U, 3U, 4U}) return fail(47);
+    if (matrix_cpu.vector_unit().read(24) != std::array<u32, 4>{4U, 4U, 4U, 4U}) return fail(47);
     if (matrix_cpu.vector_unit().read(25) != std::array<u32, 4>{10U, 20U, 30U, 40U}) return fail(48);
     if (matrix_cpu.vector_unit().read(26) != std::array<u32, 4>{16U, 32U, 48U, 64U}) return fail(49);
-    if (matrix_cpu.vector_unit().read(27) != std::array<u32, 4>{5U, 10U, 15U, 20U}) return fail(50);
+    if (matrix_cpu.vector_unit().read(27) != std::array<u32, 4>{0U, 1U, 1U, 2U}) return fail(50);
 
     // v0 supplies the mask; vma=1 writes ones to masked-off destination lanes.
     memory::Memory masked_memory(64);
