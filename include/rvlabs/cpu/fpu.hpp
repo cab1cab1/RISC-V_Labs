@@ -51,6 +51,9 @@ public:
         bool unsigned_result, unsigned width, FpRoundingMode rounding = FpRoundingMode::NearestEven);
     [[nodiscard]] static FpResult from_integer(u64 value, FpFormat format,
         bool unsigned_source, unsigned width, FpRoundingMode rounding = FpRoundingMode::NearestEven);
+    [[nodiscard]] static FpResult square_root(u64 value, FpFormat format, FpRoundingMode rounding = FpRoundingMode::NearestEven);
+    [[nodiscard]] static FpResult fused_multiply_add(u64 lhs, u64 rhs, u64 addend, FpFormat format,
+        FpRoundingMode rounding = FpRoundingMode::NearestEven, bool negate_product = false, bool negate_addend = false);
     [[nodiscard]] static FpResult convert_format(u64 value, FpFormat source,
         FpFormat destination, FpRoundingMode rounding = FpRoundingMode::NearestEven);
 };

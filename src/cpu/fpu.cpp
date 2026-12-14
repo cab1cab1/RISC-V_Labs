@@ -474,6 +474,58 @@ FpResult FPU::convert_format(u64 value, FpFormat source, FpFormat destination, F
     return {result, flags};
 }
 
+
+FpResult FPU::square_root(u64 value, FpFormat format, FpRoundingMode rounding) {
+    std::fenv_t environment{};
+    (void)std::fegetenv(&environment);
+    (void)std::fesetround(host_rounding_mode(rounding));
+    (void)std::feclearexcept(FE_ALL_EXCEPT);
+    u64 result = 0;
+    if (format == FpFormat::Binary32) {
+        const float input = std::bit_cast<float>(unbox_single(value));
+        const float output = std::sqrt(input);
+        result = box_single(std::isnan(output) ? 0x7FC00000U : std::bit_cast<u32>(output));
+    } else {
+        const double input = std::bit_cast<double>(value);
+        const double output = std::sqrt(input);
+        result = std::isnan(output) ? canonical_nan(format) : std::bit_cast<u64>(output);
+    }
+    const u8 flags = map_host_fp_flags(std::fetestexcept(FE_INVALID | FE_DIVBYZERO |
+        FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT));
+    (void)std::fesetenv(&environment);
+    return {result, flags};
+}
+
+FpResult FPU::fused_multiply_add(u64 lhs, u64 rhs, u64 addend, FpFormat format,
+    FpRoundingMode rounding, bool negate_product, bool negate_addend) {
+    std::fenv_t environment{};
+    (void)std::fegetenv(&environment);
+    (void)std::fesetround(host_rounding_mode(rounding));
+    (void)std::feclearexcept(FE_ALL_EXCEPT);
+    u64 result = 0;
+    if (format == FpFormat::Binary32) {
+        float a = std::bit_cast<float>(unbox_single(lhs));
+        float b = std::bit_cast<float>(unbox_single(rhs));
+        float c = std::bit_cast<float>(unbox_single(addend));
+        if (negate_product) a = -a;
+        if (negate_addend) c = -c;
+        const float output = std::fma(a, b, c);
+        result = std::isnan(output) ? canonical_nan(format) : box_single(std::bit_cast<u32>(output));
+    } else {
+        double a = std::bit_cast<double>(lhs);
+        double b = std::bit_cast<double>(rhs);
+        double c = std::bit_cast<double>(addend);
+        if (negate_product) a = -a;
+        if (negate_addend) c = -c;
+        const double output = std::fma(a, b, c);
+        result = std::isnan(output) ? canonical_nan(format) : std::bit_cast<u64>(output);
+    }
+    const u8 flags = map_host_fp_flags(std::fetestexcept(FE_INVALID | FE_DIVBYZERO |
+        FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT));
+    (void)std::fesetenv(&environment);
+    return {result, flags};
+}
+
 u64 FPU::execute(FpOperation operation, u64 lhs, u64 rhs, FpFormat format, FpRoundingMode rounding) {
     return execute_with_flags(operation, lhs, rhs, format, rounding).value;
 }

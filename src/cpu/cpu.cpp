@@ -122,6 +122,17 @@ Instruction Decoder::decode(u32 raw) const {
         else if (out.funct3 == 6 && bits(raw, 31, 26) == 2)
             out.opcode = Opcode::Vse32Strided;
         break;
+    case 0x43: case 0x47: case 0x4B: case 0x4F: {
+        const u8 fmt = static_cast<u8>(bits(raw, 26, 25));
+        if (fmt > 1U) break;
+        const bool single = fmt == 0U;
+        const u32 family = opcode;
+        out.opcode = family == 0x43 ? (single ? Opcode::FmaddS : Opcode::FmaddD) :
+            family == 0x47 ? (single ? Opcode::FmsubS : Opcode::FmsubD) :
+            family == 0x4B ? (single ? Opcode::FnmsubS : Opcode::FnmsubD) :
+                             (single ? Opcode::FnmaddS : Opcode::FnmaddD);
+        break;
+    }
     case 0x53: {
         if (out.rs2 == 0) {
             if (out.funct7 == 0x70) {
