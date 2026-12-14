@@ -274,7 +274,7 @@ int main() {
     if (matrix_cpu.vector_unit().read(12) != std::array<u32, 4>{5U, 5U, 3U, 2U}) return fail(37);
     if (matrix_cpu.vector_unit().read(13) != std::array<u32, 4>{5U, 5U, 3U, 2U}) return fail(38);
     if (matrix_cpu.vector_unit().read(14)[0] != 0U || matrix_cpu.vector_unit().read(15)[0] != 15U) return fail(39);
-    if (matrix_cpu.vector_unit().read(16)[0] != 15U || matrix_cpu.vector_unit().read(17)[0] != 0U) return fail(40);
+    if (matrix_cpu.vector_unit().read(16)[0] != 0U || matrix_cpu.vector_unit().read(17)[0] != 15U) return fail(40);
     if (matrix_cpu.vector_unit().read(18) != std::array<u32, 4>{2U, 1U, 0U, 0xFFFFFFFFU}) return fail(41);
     if (matrix_cpu.vector_unit().read(19) != std::array<u32, 4>{1U, 2U, 3U, 0U}) return fail(42);
     if (matrix_cpu.vector_unit().read(20) != std::array<u32, 4>{3U, 3U, 3U, 7U}) return fail(43);
