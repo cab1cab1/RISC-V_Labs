@@ -134,6 +134,11 @@ Instruction Decoder::decode(u32 raw) const {
         break;
     }
     case 0x53: {
+        if ((out.funct7 == 0x2C || out.funct7 == 0x2D) &&
+            out.rs2 == 0 && out.funct3 <= 4U) {
+            out.opcode = out.funct7 == 0x2C ? Opcode::FsqrtS : Opcode::FsqrtD;
+            break;
+        }
         if (out.rs2 == 0) {
             if (out.funct7 == 0x70) {
                 if (out.funct3 == 0) out.opcode = Opcode::FmvXW;
