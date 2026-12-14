@@ -43,7 +43,10 @@ enum class OoOpcode : u8 {
     FpConvertToIntWD, FpConvertToIntWUD, FpConvertToIntLD, FpConvertToIntLUD,
     FpConvertFromIntSW, FpConvertFromIntSWU, FpConvertFromIntSL, FpConvertFromIntSLU,
     FpConvertFromIntDW, FpConvertFromIntDWU, FpConvertFromIntDL, FpConvertFromIntDLU,
-    FpConvertSD, FpConvertDS
+    FpConvertSD, FpConvertDS,
+    FpSqrtS, FpSqrtD,
+    FpFmaddS, FpFmsubS, FpFnmsubS, FpFnmaddS,
+    FpFmaddD, FpFmsubD, FpFnmsubD, FpFnmaddD
 };
 
 struct OoInstruction {
@@ -270,7 +273,7 @@ private:
     [[nodiscard]] std::optional<std::size_t> instruction_index(u64 byte_pc) const noexcept;
     void recover_branch();
     [[nodiscard]] static u64 evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate,
-                                      u8* fp_flags = nullptr, u8 rounding_mode = 0);
+                                      u8* fp_flags = nullptr, u8 rounding_mode = 0, u64 third = 0);
 };
 
 } // namespace rvlabs::cpu

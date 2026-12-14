@@ -132,6 +132,16 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Fld: out.opcode = OoOpcode::Load; out.memory_width = 8; out.fp_destination = true; break;
         case Opcode::Fsw: out.opcode = OoOpcode::Store; out.memory_width = 4; out.fp_source2 = true; break;
         case Opcode::Fsd: out.opcode = OoOpcode::Store; out.memory_width = 8; out.fp_source2 = true; break;
+        case Opcode::FsqrtS: out.opcode = OoOpcode::FpSqrtS; out.fp_destination = true; out.fp_source1 = true; break;
+        case Opcode::FsqrtD: out.opcode = OoOpcode::FpSqrtD; out.fp_destination = true; out.fp_source1 = true; break;
+        case Opcode::FmaddS: out.opcode = OoOpcode::FpFmaddS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FmsubS: out.opcode = OoOpcode::FpFmsubS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FnmsubS: out.opcode = OoOpcode::FpFnmsubS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FnmaddS: out.opcode = OoOpcode::FpFnmaddS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FmaddD: out.opcode = OoOpcode::FpFmaddD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FmsubD: out.opcode = OoOpcode::FpFmsubD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FnmsubD: out.opcode = OoOpcode::FpFnmsubD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
+        case Opcode::FnmaddD: out.opcode = OoOpcode::FpFnmaddD; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
         case Opcode::FaddS: out.opcode = OoOpcode::FpAddS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
         case Opcode::FsubS: out.opcode = OoOpcode::FpSubS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
         case Opcode::FmulS: out.opcode = OoOpcode::FpMulS; out.fp_destination = true; out.fp_source1 = out.fp_source2 = true; break;
@@ -502,7 +512,15 @@ void OoOCore::dispatch() {
             break;
         }
 
-        const bool fp_rounding = instruction.opcode == OoOpcode::FpAddS ||
+        const bool fused_fp = instruction.opcode == OoOpcode::FpFmaddS ||
+            instruction.opcode == OoOpcode::FpFmsubS || instruction.opcode == OoOpcode::FpFnmsubS ||
+            instruction.opcode == OoOpcode::FpFnmaddS || instruction.opcode == OoOpcode::FpFmaddD ||
+            instruction.opcode == OoOpcode::FpFmsubD || instruction.opcode == OoOpcode::FpFnmsubD ||
+            instruction.opcode == OoOpcode::FpFnmaddD;
+        if (fused_fp && std::any_of(rob_.begin(), rob_.end(),
+            [](const ReorderEntry& older) { return older.destination_fp; })) break;
+
+        const bool fp_rounding = instruction.opcode == OoOpcode::FpSqrtS || instruction.opcode == OoOpcode::FpSqrtD || fused_fp || instruction.opcode == OoOpcode::FpAddS ||
             instruction.opcode == OoOpcode::FpSubS || instruction.opcode == OoOpcode::FpMulS ||
             instruction.opcode == OoOpcode::FpDivS || instruction.opcode == OoOpcode::FpAddD ||
             instruction.opcode == OoOpcode::FpSubD || instruction.opcode == OoOpcode::FpMulD ||
@@ -533,6 +551,7 @@ void OoOCore::dispatch() {
         station.opcode = instruction.opcode;
         station.immediate = instruction.immediate;
         station.link_value = instruction.link_value;
+        if (fused_fp) station.link_value = architectural_fp_[static_cast<u8>(instruction.raw >> 27U)];
         station.source1_fp = instruction.fp_source1;
         station.source2_fp = instruction.fp_source2;
         station.target_is_byte_address = instruction.target_is_byte_address;
@@ -993,7 +1012,7 @@ void OoOCore::commit_store(const ReorderEntry& entry) {
     }
 }
 
-u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_flags, u8 rounding_mode) {
+u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_flags, u8 rounding_mode, u64 third) {
     const auto rm = static_cast<FpRoundingMode>(rounding_mode);
     const auto sign_extend_word = [](u32 value) -> u64 {
         return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
@@ -1164,6 +1183,26 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
         if (fp_flags != nullptr) *fp_flags = converted.flags;
         return converted.value;
     }
+    case OoOpcode::FpSqrtS: case OoOpcode::FpSqrtD: {
+        const auto result = FPU::square_root(lhs,
+            opcode == OoOpcode::FpSqrtS ? FpFormat::Binary32 : FpFormat::Binary64, rm);
+        if (fp_flags != nullptr) *fp_flags = result.flags;
+        return result.value;
+    }
+    case OoOpcode::FpFmaddS: case OoOpcode::FpFmsubS: case OoOpcode::FpFnmsubS: case OoOpcode::FpFnmaddS:
+    case OoOpcode::FpFmaddD: case OoOpcode::FpFmsubD: case OoOpcode::FpFnmsubD: case OoOpcode::FpFnmaddD: {
+        const bool single = opcode == OoOpcode::FpFmaddS || opcode == OoOpcode::FpFmsubS ||
+            opcode == OoOpcode::FpFnmsubS || opcode == OoOpcode::FpFnmaddS;
+        const bool negate_product = opcode == OoOpcode::FpFnmsubS || opcode == OoOpcode::FpFnmaddS ||
+            opcode == OoOpcode::FpFnmsubD || opcode == OoOpcode::FpFnmaddD;
+        const bool negate_addend = opcode == OoOpcode::FpFmsubS || opcode == OoOpcode::FpFnmaddS ||
+            opcode == OoOpcode::FpFmsubD || opcode == OoOpcode::FpFnmaddD;
+        const auto result = FPU::fused_multiply_add(lhs, rhs, third,
+            single ? FpFormat::Binary32 : FpFormat::Binary64, rm,
+            negate_product, negate_addend);
+        if (fp_flags != nullptr) *fp_flags = result.flags;
+        return result.value;
+    }
     case OoOpcode::FpAddS: case OoOpcode::FpSubS: case OoOpcode::FpMulS:
     case OoOpcode::FpDivS: case OoOpcode::FpMinS: case OoOpcode::FpMaxS:
     case OoOpcode::FpSignInjectS: case OoOpcode::FpSignInjectNegateS:
@@ -1195,7 +1234,8 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
 void OoOCore::complete(const Executing& item) {
     u8 fp_flags = 0;
     u64 result = evaluate(item.operation.opcode, item.operation.value1,
-        item.operation.value2, item.operation.immediate, &fp_flags, item.operation.rounding_mode);
+        item.operation.value2, item.operation.immediate, &fp_flags, item.operation.rounding_mode,
+        item.operation.link_value);
     if (item.operation.opcode == OoOpcode::JumpAndLink ||
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;

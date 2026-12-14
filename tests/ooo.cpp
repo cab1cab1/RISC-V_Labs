@@ -937,5 +937,28 @@ int main() {
     CHECK(rvlabs::cpu::FPU::unbox_single(conversion_core.read_fp_register(7)) == 0x40000000U);
     CHECK((conversion_core.csrs().read(CSRFile::FFLAGS) & 1U) != 0);
 
+    // OoO now decodes and retires FSQRT and all fused-operation plumbing.
+    const auto encode_fused = [](unsigned opcode, unsigned rs3, unsigned rs2,
+                                 unsigned rs1, unsigned rd) {
+        return (rs3 << 27U) | (rs2 << 20U) | (rs1 << 15U) |
+            (rd << 7U) | opcode;
+    };
+    const std::vector<rvlabs::u32> ooo_fp_program{
+        (0x2CU << 25U) | (5U << 15U) | (6U << 7U) | 0x53U, // FSQRT.S f6,f5
+        encode_fused(0x43U, 3U, 2U, 1U, 7U),               // FMADD.S f7,f1,f2,f3
+        encode_fused(0x4FU, 3U, 2U, 1U, 8U),               // FNMADD.S f8,f1,f2,f3
+        0x00100073U
+    };
+    OoOCore ooo_fp_core(OoOCore::decode_rv64(ooo_fp_program));
+    ooo_fp_core.write_fp_register(5, FPU::box_single(0x40800000U));
+    ooo_fp_core.write_fp_register(1, FPU::box_single(0x3FC00000U));
+    ooo_fp_core.write_fp_register(2, FPU::box_single(0x40000000U));
+    ooo_fp_core.write_fp_register(3, FPU::box_single(0x40400000U));
+    ooo_fp_core.run(300);
+    CHECK(ooo_fp_core.halted());
+    CHECK(FPU::unbox_single(ooo_fp_core.read_fp_register(6)) == 0x40000000U);
+    CHECK(FPU::unbox_single(ooo_fp_core.read_fp_register(7)) == 0x40C00000U);
+    CHECK(FPU::unbox_single(ooo_fp_core.read_fp_register(8)) == 0xC0C00000U);
+
     return failures == 0 ? 0 : 1;
 }
