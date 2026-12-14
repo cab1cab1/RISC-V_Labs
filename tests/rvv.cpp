@@ -230,6 +230,76 @@ int main() {
     if (strided_memory.read32(128) != 11U || strided_memory.read32(136) != 22U ||
         strided_memory.read32(144) != 33U || strided_memory.read32(152) != 44U) return fail(25);
 
+
+    // Instruction-level matrix for the implemented RVV integer e32 subset:
+    // VV arithmetic/logic/min-max/shifts, packed comparisons, VX and VI forms.
+    memory::Memory matrix_memory(256);
+    matrix_memory.write32(0, 0x00400093U); // AVL=4
+    matrix_memory.write32(4, vsetvli(3, 1, 0x10));
+    matrix_memory.write32(8, vector_rr(0x02, 1, 2, 1, 5));  // VSUB.VV
+    matrix_memory.write32(12, vector_rr(0x09, 1, 2, 1, 6)); // VAND.VV
+    matrix_memory.write32(16, vector_rr(0x0A, 1, 2, 1, 7)); // VOR.VV
+    matrix_memory.write32(20, vector_rr(0x0B, 1, 2, 1, 8)); // VXOR.VV
+    matrix_memory.write32(24, vector_rr(0x05, 1, 2, 1, 9)); // VMIN.VV
+    matrix_memory.write32(28, vector_rr(0x07, 1, 2, 1, 10)); // VMAX.VV
+    matrix_memory.write32(32, vector_rr(0x06, 1, 2, 1, 11)); // VMAXU.VV
+    matrix_memory.write32(36, vector_rr(0x28, 1, 2, 1, 12)); // VSRL.VV
+    matrix_memory.write32(40, vector_rr(0x29, 1, 2, 1, 13)); // VSRA.VV
+    matrix_memory.write32(44, vector_rr(0x18, 1, 2, 1, 14)); // VMSEQ.VV
+    matrix_memory.write32(48, vector_rr(0x19, 1, 2, 1, 15)); // VMSNE.VV
+    matrix_memory.write32(52, vector_rr(0x1C, 1, 2, 1, 16)); // VMSLEU.VV
+    matrix_memory.write32(56, vector_rr(0x1E, 1, 2, 1, 17)); // VMSGTU.VV
+    matrix_memory.write32(60, vector_vi(0x03, 1, 1, 3, 18)); // VRSUB.VI
+    matrix_memory.write32(64, vector_vi(0x09, 1, 1, 3, 19)); // VAND.VI
+    matrix_memory.write32(68, vector_vi(0x0A, 1, 1, 3, 20)); // VOR.VI
+    matrix_memory.write32(72, vector_vi(0x0B, 1, 1, 3, 21)); // VXOR.VI
+    matrix_memory.write32(76, vector_vi(0x25, 1, 1, 1, 22)); // VSLL.VI
+    matrix_memory.write32(80, vector_vi(0x28, 1, 1, 1, 23)); // VSRL.VI
+    matrix_memory.write32(84, vector_vx(0x04, 1, 2, 1, 24)); // VMINU.VX
+    matrix_memory.write32(88, vector_vx(0x06, 1, 2, 1, 25)); // VMAXU.VX
+    matrix_memory.write32(92, vector_vx(0x25, 1, 1, 1, 26)); // VSLL.VX
+    matrix_memory.write32(96, vector_vx(0x28, 1, 2, 1, 27)); // VSRL.VX
+    matrix_memory.write32(100, 0x00100073U);
+    cpu::CPU matrix_cpu(matrix_memory);
+    matrix_cpu.vector_unit().write(1, {1U, 2U, 3U, 4U});
+    matrix_cpu.vector_unit().write(2, {10U, 20U, 30U, 40U});
+    matrix_cpu.run(100);
+    if (matrix_cpu.vector_unit().read(5) != std::array<u32, 4>{9U, 18U, 27U, 36U}) return fail(30);
+    if (matrix_cpu.vector_unit().read(6) != std::array<u32, 4>{0U, 0U, 2U, 0U}) return fail(31);
+    if (matrix_cpu.vector_unit().read(7) != std::array<u32, 4>{11U, 22U, 31U, 44U}) return fail(32);
+    if (matrix_cpu.vector_unit().read(8) != std::array<u32, 4>{11U, 22U, 29U, 44U}) return fail(33);
+    if (matrix_cpu.vector_unit().read(9) != std::array<u32, 4>{1U, 2U, 3U, 4U}) return fail(34);
+    if (matrix_cpu.vector_unit().read(10) != std::array<u32, 4>{10U, 20U, 30U, 40U}) return fail(35);
+    if (matrix_cpu.vector_unit().read(11) != std::array<u32, 4>{10U, 20U, 30U, 40U}) return fail(36);
+    if (matrix_cpu.vector_unit().read(12) != std::array<u32, 4>{5U, 5U, 3U, 2U}) return fail(37);
+    if (matrix_cpu.vector_unit().read(13) != std::array<u32, 4>{5U, 5U, 3U, 2U}) return fail(38);
+    if (matrix_cpu.vector_unit().read(14)[0] != 0U || matrix_cpu.vector_unit().read(15)[0] != 15U) return fail(39);
+    if (matrix_cpu.vector_unit().read(16)[0] != 15U || matrix_cpu.vector_unit().read(17)[0] != 0U) return fail(40);
+    if (matrix_cpu.vector_unit().read(18) != std::array<u32, 4>{2U, 1U, 0U, 0xFFFFFFFFU}) return fail(41);
+    if (matrix_cpu.vector_unit().read(19) != std::array<u32, 4>{1U, 2U, 3U, 0U}) return fail(42);
+    if (matrix_cpu.vector_unit().read(20) != std::array<u32, 4>{3U, 3U, 3U, 7U}) return fail(43);
+    if (matrix_cpu.vector_unit().read(21) != std::array<u32, 4>{2U, 1U, 0U, 7U}) return fail(44);
+    if (matrix_cpu.vector_unit().read(22) != std::array<u32, 4>{2U, 4U, 6U, 8U}) return fail(45);
+    if (matrix_cpu.vector_unit().read(23) != std::array<u32, 4>{0U, 1U, 1U, 2U}) return fail(46);
+    if (matrix_cpu.vector_unit().read(24) != std::array<u32, 4>{1U, 2U, 3U, 4U}) return fail(47);
+    if (matrix_cpu.vector_unit().read(25) != std::array<u32, 4>{10U, 20U, 30U, 40U}) return fail(48);
+    if (matrix_cpu.vector_unit().read(26) != std::array<u32, 4>{16U, 32U, 48U, 64U}) return fail(49);
+    if (matrix_cpu.vector_unit().read(27) != std::array<u32, 4>{5U, 10U, 15U, 20U}) return fail(50);
+
+    // v0 supplies the mask; vma=1 writes ones to masked-off destination lanes.
+    memory::Memory masked_memory(64);
+    masked_memory.write32(0, 0x00400093U);
+    masked_memory.write32(4, vsetvli(3, 1, 0x90)); // e32, mask agnostic
+    masked_memory.write32(8, vector_rr(0x00, 0, 2, 1, 4)); // masked VADD.VV
+    masked_memory.write32(12, 0x00100073U);
+    cpu::CPU masked_cpu(masked_memory);
+    masked_cpu.vector_unit().write(0, {0b0101U, 0U, 0U, 0U});
+    masked_cpu.vector_unit().write(1, {1U, 2U, 3U, 4U});
+    masked_cpu.vector_unit().write(2, {10U, 20U, 30U, 40U});
+    masked_cpu.run(20);
+    if (masked_cpu.vector_unit().read(4) !=
+        std::array<u32, 4>{11U, 0xFFFFFFFFU, 33U, 0xFFFFFFFFU}) return fail(51);
+
     std::cout << "RVV bounded e32 subset tests passed.\n";
     return 0;
 }
