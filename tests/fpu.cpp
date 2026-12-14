@@ -159,6 +159,23 @@ int main() {
         0x3FF8000000000000ULL, 0x4000000000000000ULL,
         0x4008000000000000ULL, FpFormat::Binary64);
     CHECK(fused_double.value == 0x4018000000000000ULL);
+
+    // RMM resolves exact FMA midpoints away from zero (not to even).
+    const auto fused_rmm_single = FPU::fused_multiply_add(
+        FPU::box_single(0x3F800000U), FPU::box_single(0x3F800000U),
+        FPU::box_single(0x33800000U), FpFormat::Binary32,
+        FpRoundingMode::NearestMaxMagnitude);
+    CHECK(FPU::unbox_single(fused_rmm_single.value) == 0x3F800001U);
+    const auto fused_rmm_double = FPU::fused_multiply_add(
+        0x3FF0000000000000ULL, 0x3FF0000000000000ULL,
+        0x3CA0000000000000ULL, FpFormat::Binary64,
+        FpRoundingMode::NearestMaxMagnitude);
+    CHECK(fused_rmm_double.value == 0x3FF0000000000001ULL);
+    const auto fused_rmm_negative = FPU::fused_multiply_add(
+        FPU::box_single(0xBF800000U), FPU::box_single(0x3F800000U),
+        FPU::box_single(0xB3800000U), FpFormat::Binary32,
+        FpRoundingMode::NearestMaxMagnitude);
+    CHECK(FPU::unbox_single(fused_rmm_negative.value) == 0xBF800001U);
     const auto fused_negative = FPU::fused_multiply_add(
         FPU::box_single(0x3FC00000U), FPU::box_single(0x40000000U),
         FPU::box_single(0x40400000U), FpFormat::Binary32,

@@ -72,6 +72,40 @@ template <typename T>
     }
     return nearest;
 }
+// Detect an exact halfway fused result. The host's nearest-even fma is
+// correctly rounded; RMM differs only at an exact midpoint. For binary64,
+// retain the product and addition residuals as a short double-double expansion.
+template <typename T>
+[[nodiscard]] bool fma_exact_midpoint(T a, T b, T c, T rounded) noexcept {
+    if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c) ||
+        !std::isfinite(rounded)) return false;
+    const T direction = std::signbit(rounded)
+        ? -std::numeric_limits<T>::infinity()
+        : std::numeric_limits<T>::infinity();
+    const T neighbor = std::nextafter(rounded, direction);
+    if (!std::isfinite(neighbor)) return false;
+    const long double midpoint =
+        (static_cast<long double>(rounded) + static_cast<long double>(neighbor)) / 2.0L;
+    if constexpr (std::is_same_v<T, float>) {
+        const long double exact = static_cast<long double>(a) *
+            static_cast<long double>(b) + static_cast<long double>(c);
+        return exact == midpoint;
+    } else {
+        const double product = a * b;
+        if (!std::isfinite(product)) return false;
+        const double product_error = std::fma(a, b, -product);
+        const double sum = product + c;
+        if (!std::isfinite(sum)) return false;
+        const double virtual_c = sum - product;
+        const double sum_error = (product - (sum - virtual_c)) + (c - virtual_c);
+        const long double exact_minus_midpoint =
+            (static_cast<long double>(sum) - midpoint) +
+            static_cast<long double>(product_error) +
+            static_cast<long double>(sum_error);
+        return exact_minus_midpoint == 0.0L;
+    }
+}
+
 template <typename T>
 [[nodiscard]] T round_directed(long double exact, FpRoundingMode mode) {
     if (mode == FpRoundingMode::NearestMaxMagnitude) return round_rmm<T>(exact);
@@ -509,7 +543,14 @@ FpResult FPU::fused_multiply_add(u64 lhs, u64 rhs, u64 addend, FpFormat format,
         float c = std::bit_cast<float>(unbox_single(addend));
         if (negate_product) a = -a;
         if (negate_addend) c = -c;
-        const float output = std::fma(a, b, c);
+        float output = std::fma(a, b, c);
+        if (rounding == FpRoundingMode::NearestMaxMagnitude &&
+            fma_exact_midpoint(a, b, c, output)) {
+            const float away = std::nextafter(output, std::signbit(output)
+                ? -std::numeric_limits<float>::infinity()
+                : std::numeric_limits<float>::infinity());
+            if (std::fabs(away) > std::fabs(output)) output = away;
+        }
         result = std::isnan(output) ? canonical_nan(format) : box_single(std::bit_cast<u32>(output));
     } else {
         double a = std::bit_cast<double>(lhs);
@@ -517,7 +558,14 @@ FpResult FPU::fused_multiply_add(u64 lhs, u64 rhs, u64 addend, FpFormat format,
         double c = std::bit_cast<double>(addend);
         if (negate_product) a = -a;
         if (negate_addend) c = -c;
-        const double output = std::fma(a, b, c);
+        double output = std::fma(a, b, c);
+        if (rounding == FpRoundingMode::NearestMaxMagnitude &&
+            fma_exact_midpoint(a, b, c, output)) {
+            const double away = std::nextafter(output, std::signbit(output)
+                ? -std::numeric_limits<double>::infinity()
+                : std::numeric_limits<double>::infinity());
+            if (std::fabs(away) > std::fabs(output)) output = away;
+        }
         result = std::isnan(output) ? canonical_nan(format) : std::bit_cast<u64>(output);
     }
     const u8 flags = map_host_fp_flags(std::fetestexcept(FE_INVALID | FE_DIVBYZERO |
