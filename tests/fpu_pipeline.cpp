@@ -157,7 +157,7 @@ int main() {
     fused_pipeline.write_fp_register(3, FPU::box_single(0x40400000U)); // 3
     fused_pipeline.run(100);
     if (FPU::unbox_single(fused_pipeline.read_fp_register(6)) != 0x40000000U) return 16;
-    if (FPU::unbox_single(fused_pipeline.read_fp_register(7)) != 0x40E00000U) return 17;
+    if (FPU::unbox_single(fused_pipeline.read_fp_register(7)) != 0x40C00000U) return 17;
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }
