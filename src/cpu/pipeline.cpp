@@ -93,6 +93,9 @@ void PipelineCPU::reset() {
 
 bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     switch (op) {
+    case Opcode::FsqrtS: case Opcode::FsqrtD: case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
+    case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
+    case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
     case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
     case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
     case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
@@ -265,7 +268,8 @@ u64 PipelineCPU::writeback_value(const Latch& latch) const {
 
 bool PipelineCPU::writes_fp_register(Opcode op) noexcept {
     switch (op) {
-    case Opcode::Flw: case Opcode::Fld:
+    case Opcode::Flw: case Opcode::Fld: case Opcode::FsqrtS: case Opcode::FsqrtD:
+    case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD:
     case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
     case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
     case Opcode::FsgnjxS:
@@ -732,6 +736,26 @@ void PipelineCPU::tick() {
         case Opcode::FclassD:
             result = FPU::classify(id_ex_.fp_lhs, FpFormat::Binary64);
             break;
+        case Opcode::FsqrtS: case Opcode::FsqrtD: {
+            const auto format = op == Opcode::FsqrtS ? FpFormat::Binary32 : FpFormat::Binary64;
+            const auto value = FPU::square_root(id_ex_.fp_lhs, format,
+                static_cast<FpRoundingMode>(id_ex_.rounding_mode));
+            result = value.value; next_ex_mem.fp_flags = value.flags;
+            break;
+        }
+        case Opcode::FmaddS: case Opcode::FmsubS: case Opcode::FnmsubS: case Opcode::FnmaddS: case Opcode::FmaddD: case Opcode::FmsubD: case Opcode::FnmsubD: case Opcode::FnmaddD: {
+            const bool single = op == Opcode::FmaddS || op == Opcode::FmsubS ||
+                op == Opcode::FnmsubS || op == Opcode::FnmaddS;
+            const bool neg_product = op == Opcode::FnmsubS || op == Opcode::FnmaddS ||
+                op == Opcode::FnmsubD || op == Opcode::FnmaddD;
+            const bool neg_addend = op == Opcode::FmsubS || op == Opcode::FnmaddS ||
+                op == Opcode::FmsubD || op == Opcode::FnmaddD;
+            const auto value = FPU::fused_multiply_add(id_ex_.fp_lhs, id_ex_.fp_rhs,
+                id_ex_.fp_third, single ? FpFormat::Binary32 : FpFormat::Binary64,
+                static_cast<FpRoundingMode>(id_ex_.rounding_mode), neg_product, neg_addend);
+            result = value.value; next_ex_mem.fp_flags = value.flags;
+            break;
+        }
         case Opcode::FaddS: case Opcode::FsubS: case Opcode::FmulS: case Opcode::FdivS:
         case Opcode::FminS: case Opcode::FmaxS: case Opcode::FsgnjS: case Opcode::FsgnjnS:
         case Opcode::FsgnjxS: case Opcode::FeqS: case Opcode::FltS: case Opcode::FleS:
@@ -837,12 +861,19 @@ void PipelineCPU::tick() {
         };
         const bool reads_fp1 = uses_fp_rs1(consumer.opcode);
         const bool reads_fp2 = uses_fp_rs2(consumer.opcode);
+        const bool reads_fp3 = consumer.opcode == Opcode::FmaddS || consumer.opcode == Opcode::FmsubS ||
+            consumer.opcode == Opcode::FnmsubS || consumer.opcode == Opcode::FnmaddS ||
+            consumer.opcode == Opcode::FmaddD || consumer.opcode == Opcode::FmsubD ||
+            consumer.opcode == Opcode::FnmsubD || consumer.opcode == Opcode::FnmaddD;
+        const u8 rs3 = static_cast<u8>(consumer.raw >> 27U);
         const bool dep_id = pending_fp_write(id_ex_) &&
             ((reads_fp1 && consumer.rs1 == id_ex_.instruction.rd) ||
-             (reads_fp2 && consumer.rs2 == id_ex_.instruction.rd));
+             (reads_fp2 && consumer.rs2 == id_ex_.instruction.rd) ||
+             (reads_fp3 && rs3 == id_ex_.instruction.rd));
         const bool dep_ex = pending_fp_write(ex_mem_) &&
             ((reads_fp1 && consumer.rs1 == ex_mem_.instruction.rd) ||
-             (reads_fp2 && consumer.rs2 == ex_mem_.instruction.rd));
+             (reads_fp2 && consumer.rs2 == ex_mem_.instruction.rd) ||
+             (reads_fp3 && rs3 == ex_mem_.instruction.rd));
         stall = dep_id || dep_ex;
     }
 
@@ -865,7 +896,12 @@ void PipelineCPU::tick() {
                 trapped_in_decode = true;
             } else {
                 const Instruction ins = decoder_.decode(if_id_.instruction.raw);
-                const bool fp_rounding = ins.opcode == Opcode::FaddS || ins.opcode == Opcode::FsubS ||
+                const bool fp_rounding = ins.opcode == Opcode::FsqrtS || ins.opcode == Opcode::FsqrtD ||
+                    ins.opcode == Opcode::FmaddS || ins.opcode == Opcode::FmsubS ||
+                    ins.opcode == Opcode::FnmsubS || ins.opcode == Opcode::FnmaddS ||
+                    ins.opcode == Opcode::FmaddD || ins.opcode == Opcode::FmsubD ||
+                    ins.opcode == Opcode::FnmsubD || ins.opcode == Opcode::FnmaddD ||
+                    ins.opcode == Opcode::FaddS || ins.opcode == Opcode::FsubS ||
                     ins.opcode == Opcode::FmulS || ins.opcode == Opcode::FdivS ||
                     ins.opcode == Opcode::FaddD || ins.opcode == Opcode::FsubD ||
                     ins.opcode == Opcode::FmulD || ins.opcode == Opcode::FdivD ||
@@ -897,6 +933,7 @@ void PipelineCPU::tick() {
                     next_id_ex.store_value = next_id_ex.rhs;
                     next_id_ex.fp_lhs = fp_registers_[ins.rs1];
                     next_id_ex.fp_rhs = fp_registers_[ins.rs2];
+                    next_id_ex.fp_third = fp_registers_[static_cast<u8>(ins.raw >> 27U)];
                     next_id_ex.rounding_mode = fp_rounding ? effective_rm : 0;
                 }
             }

@@ -143,6 +143,21 @@ int main() {
     dynamic_pipeline.run(100);
     if (FPU::unbox_single(dynamic_pipeline.read_fp_register(3)) != 0x3F800001U) return 15;
 
+
+    // FSQRT.S and FMADD.S travel through the actual pipeline and retire FP flags/results.
+    memory::Memory fused_pipeline_memory(128);
+    fused_pipeline_memory.write32(0, encode_fp(0x2C, 0, 5, 0, 6)); // FSQRT.S f6,f5
+    const u32 fmadd = (3U << 27U) | (2U << 20U) | (1U << 15U) | (0U << 12U) | (7U << 7U) | 0x43U;
+    fused_pipeline_memory.write32(4, fmadd); // FMADD.S f7,f1,f2,f3
+    fused_pipeline_memory.write32(8, 0x00100073U);
+    cpu::PipelineCPU fused_pipeline(fused_pipeline_memory);
+    fused_pipeline.write_fp_register(5, FPU::box_single(0x40800000U)); // 4
+    fused_pipeline.write_fp_register(1, FPU::box_single(0x3FC00000U)); // 1.5
+    fused_pipeline.write_fp_register(2, FPU::box_single(0x40000000U)); // 2
+    fused_pipeline.write_fp_register(3, FPU::box_single(0x40400000U)); // 3
+    fused_pipeline.run(100);
+    if (FPU::unbox_single(fused_pipeline.read_fp_register(6)) != 0x40000000U) return 16;
+    if (FPU::unbox_single(fused_pipeline.read_fp_register(7)) != 0x40E00000U) return 17;
     std::cout << "RV64F/D pipeline subset tests passed.\n";
     return 0;
 }

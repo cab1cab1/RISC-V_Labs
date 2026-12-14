@@ -62,6 +62,7 @@ private:
         u64 store_value = 0;
         u64 fp_lhs = 0;
         u64 fp_rhs = 0;
+        u64 fp_third = 0;
         bool writes_fp = false;
         u8 fp_flags = 0;
         u8 rounding_mode = 0;
