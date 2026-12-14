@@ -142,6 +142,29 @@ int main() {
         one, half_ulp, FpFormat::Binary32);
     CHECK((inexact_sum.flags & 0x01U) != 0); // NX
 
+    const auto sqrt_single = FPU::square_root(FPU::box_single(0x40800000U), FpFormat::Binary32);
+    CHECK(FPU::unbox_single(sqrt_single.value) == 0x40000000U); // sqrt(4) = 2
+    const auto sqrt_negative = FPU::square_root(FPU::box_single(0xBF800000U), FpFormat::Binary32);
+    CHECK(FPU::unbox_single(sqrt_negative.value) == 0x7FC00000U);
+    CHECK((sqrt_negative.flags & 0x10U) != 0);
+    const auto sqrt_double = FPU::square_root(0x4010000000000000ULL, FpFormat::Binary64);
+    CHECK(sqrt_double.value == 0x4000000000000000ULL); // sqrt(4) = 2
+
+    // Fused operation must perform one rounding, not a multiply followed by add.
+    const auto fused_single = FPU::fused_multiply_add(
+        FPU::box_single(0x3FC00000U), FPU::box_single(0x40000000U),
+        FPU::box_single(0x40400000U), FpFormat::Binary32);
+    CHECK(FPU::unbox_single(fused_single.value) == 0x40E00000U); // 1.5*2+3 = 6
+    const auto fused_double = FPU::fused_multiply_add(
+        0x3FF8000000000000ULL, 0x4000000000000000ULL,
+        0x4008000000000000ULL, FpFormat::Binary64);
+    CHECK(fused_double.value == 0x4018000000000000ULL);
+    const auto fused_negative = FPU::fused_multiply_add(
+        FPU::box_single(0x3FC00000U), FPU::box_single(0x40000000U),
+        FPU::box_single(0x40400000U), FpFormat::Binary32,
+        FpRoundingMode::NearestEven, true, true);
+    CHECK(FPU::unbox_single(fused_negative.value) == 0xC0E00000U);
+
     CSRFile csrs;
     csrs.write(CSRFile::FCSR, 0xA5U);
     CHECK(csrs.read(CSRFile::FFLAGS) == 5U);
