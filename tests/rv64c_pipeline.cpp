@@ -74,9 +74,9 @@ int main() {
     compressed_fp_memory.write16(8, 0x9002U);    // C.EBREAK
     cpu::PipelineCPU compressed_fp_pipeline(compressed_fp_memory);
     compressed_fp_pipeline.run(100);
-    if (!compressed_fp_pipeline.halted() || !compressed_fp_pipeline.drained()) return 9;
-    if (compressed_fp_pipeline.read_fp_register(8) != 0x3FF4000000000000ULL) return 10;
-    if (compressed_fp_memory.read64(72) != 0x3FF4000000000000ULL) return 11;
+    if (!compressed_fp_pipeline.halted() || !compressed_fp_pipeline.drained()) { std::cerr << "compressed FP pipeline halt/drain failed\n"; return 9; }
+    if (compressed_fp_pipeline.read_fp_register(8) != 0x3FF4000000000000ULL) { std::cerr << "compressed FP pipeline FLD value: " << std::hex << compressed_fp_pipeline.read_fp_register(8) << "\n"; return 10; }
+    if (compressed_fp_memory.read64(72) != 0x3FF4000000000000ULL) { std::cerr << "compressed FP pipeline FSD value: " << std::hex << compressed_fp_memory.read64(72) << "\n"; return 11; }
 
     memory::Memory compressed_fp_interpreter_memory(256);
     compressed_fp_interpreter_memory.write64(64, 0xC004000000000000ULL); // -2.5
@@ -86,9 +86,9 @@ int main() {
     compressed_fp_interpreter_memory.write16(8, 0x9002U);
     cpu::CPU compressed_fp_interpreter(compressed_fp_interpreter_memory);
     compressed_fp_interpreter.run(20);
-    if (!compressed_fp_interpreter.halted()) return 12;
-    if (compressed_fp_interpreter.read_fp_register(8) != 0xC004000000000000ULL) return 13;
-    if (compressed_fp_interpreter_memory.read64(72) != 0xC004000000000000ULL) return 14;
+    if (!compressed_fp_interpreter.halted()) { std::cerr << "compressed FP interpreter halt failed\n"; return 12; }
+    if (compressed_fp_interpreter.read_fp_register(8) != 0xC004000000000000ULL) { std::cerr << "compressed FP interpreter FLD value: " << std::hex << compressed_fp_interpreter.read_fp_register(8) << "\n"; return 13; }
+    if (compressed_fp_interpreter_memory.read64(72) != 0xC004000000000000ULL) { std::cerr << "compressed FP interpreter FSD value: " << std::hex << compressed_fp_interpreter_memory.read64(72) << "\n"; return 14; }
 
     std::cout << "RV64C variable-length CPU fetch tests passed.\n";
     return 0;
