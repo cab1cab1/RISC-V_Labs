@@ -61,17 +61,24 @@ namespace {
         op == Opcode::Vse8IndexedOrdered || op == Opcode::Vse16IndexedOrdered ||
         op == Opcode::Vse32IndexedOrdered || op == Opcode::Vse64IndexedOrdered;
 }
+[[nodiscard]] constexpr bool is_vector_special_load(Opcode op) noexcept {
+    return op == Opcode::VleMask || op == Opcode::VleWhole ||
+        op == Opcode::Vle8FF || op == Opcode::Vle16FF || op == Opcode::Vle32FF || op == Opcode::Vle64FF;
+}
+[[nodiscard]] constexpr bool is_vector_special_store(Opcode op) noexcept {
+    return op == Opcode::VseMask || op == Opcode::VseWhole;
+}
 [[nodiscard]] constexpr bool is_vector_load_opcode(Opcode op) noexcept {
     return op == Opcode::Vle8 || op == Opcode::Vle16 || op == Opcode::Vle32 || op == Opcode::Vle64 ||
         op == Opcode::Vle8Strided || op == Opcode::Vle16Strided ||
         op == Opcode::Vle32Strided || op == Opcode::Vle64Strided ||
-        is_vector_indexed_load(op);
+        is_vector_indexed_load(op) || is_vector_special_load(op);
 }
 [[nodiscard]] constexpr bool is_vector_store_opcode(Opcode op) noexcept {
     return op == Opcode::Vse8 || op == Opcode::Vse16 || op == Opcode::Vse32 || op == Opcode::Vse64 ||
         op == Opcode::Vse8Strided || op == Opcode::Vse16Strided ||
         op == Opcode::Vse32Strided || op == Opcode::Vse64Strided ||
-        is_vector_indexed_store(op);
+        is_vector_indexed_store(op) || is_vector_special_store(op);
 }
 
 } // namespace
@@ -135,28 +142,35 @@ Instruction Decoder::decode(u32 raw) const {
         if (out.funct3 == 3) { out.opcode = Opcode::Fld; break; }
         // nf=0, mew=0. mop=00 unit, 10 strided, 01 unordered-indexed,
         // 11 ordered-indexed.
-        if (bits(raw, 31, 28) != 0) break;
+        if (bits(raw, 28, 28) != 0) break;
         const u8 mop = static_cast<u8>(bits(raw, 27, 26));
-        const bool unit = mop == 0U && bits(raw, 24, 20) == 0;
-        const bool strided = mop == 2U;
-        const bool indexed_unordered = mop == 1U;
-        const bool indexed_ordered = mop == 3U;
-        if (!unit && !strided && !indexed_unordered && !indexed_ordered) break;
+        const u8 lumop = static_cast<u8>(bits(raw, 24, 20));
+        const bool nf_zero = bits(raw, 31, 29) == 0U;
+        const bool unit = nf_zero && mop == 0U && lumop == 0U;
+        const bool whole = mop == 0U && lumop == 8U;
+        const bool mask_load = nf_zero && mop == 0U && lumop == 11U && out.funct3 == 0U;
+        const bool fault_first = nf_zero && mop == 0U && lumop == 16U;
+        const bool strided = nf_zero && mop == 2U;
+        const bool indexed_unordered = nf_zero && mop == 1U;
+        const bool indexed_ordered = nf_zero && mop == 3U;
+        if (mask_load) { out.opcode = Opcode::VleMask; break; }
+        if (whole) { out.opcode = Opcode::VleWhole; break; }
+        if (!unit && !strided && !indexed_unordered && !indexed_ordered && !fault_first) break;
         switch (out.funct3) {
         case 0:
-            out.opcode = unit ? Opcode::Vle8 : strided ? Opcode::Vle8Strided :
+            out.opcode = fault_first ? Opcode::Vle8FF : unit ? Opcode::Vle8 : strided ? Opcode::Vle8Strided :
                 indexed_unordered ? Opcode::Vle8IndexedUnordered : Opcode::Vle8IndexedOrdered;
             break;
         case 5:
-            out.opcode = unit ? Opcode::Vle16 : strided ? Opcode::Vle16Strided :
+            out.opcode = fault_first ? Opcode::Vle16FF : unit ? Opcode::Vle16 : strided ? Opcode::Vle16Strided :
                 indexed_unordered ? Opcode::Vle16IndexedUnordered : Opcode::Vle16IndexedOrdered;
             break;
         case 6:
-            out.opcode = unit ? Opcode::Vle32 : strided ? Opcode::Vle32Strided :
+            out.opcode = fault_first ? Opcode::Vle32FF : unit ? Opcode::Vle32 : strided ? Opcode::Vle32Strided :
                 indexed_unordered ? Opcode::Vle32IndexedUnordered : Opcode::Vle32IndexedOrdered;
             break;
         case 7:
-            out.opcode = unit ? Opcode::Vle64 : strided ? Opcode::Vle64Strided :
+            out.opcode = fault_first ? Opcode::Vle64FF : unit ? Opcode::Vle64 : strided ? Opcode::Vle64Strided :
                 indexed_unordered ? Opcode::Vle64IndexedUnordered : Opcode::Vle64IndexedOrdered;
             break;
         default: break;
@@ -167,12 +181,18 @@ Instruction Decoder::decode(u32 raw) const {
         out.immediate = imm_s(raw);
         if (out.funct3 == 2) { out.opcode = Opcode::Fsw; break; }
         if (out.funct3 == 3) { out.opcode = Opcode::Fsd; break; }
-        if (bits(raw, 31, 28) != 0) break;
+        if (bits(raw, 28, 28) != 0) break;
         const u8 mop = static_cast<u8>(bits(raw, 27, 26));
-        const bool unit = mop == 0U && bits(raw, 24, 20) == 0;
-        const bool strided = mop == 2U;
-        const bool indexed_unordered = mop == 1U;
-        const bool indexed_ordered = mop == 3U;
+        const u8 sumop = static_cast<u8>(bits(raw, 24, 20));
+        const bool nf_zero = bits(raw, 31, 29) == 0U;
+        const bool unit = nf_zero && mop == 0U && sumop == 0U;
+        const bool whole = mop == 0U && sumop == 8U;
+        const bool mask_store = nf_zero && mop == 0U && sumop == 11U && out.funct3 == 0U;
+        const bool strided = nf_zero && mop == 2U;
+        const bool indexed_unordered = nf_zero && mop == 1U;
+        const bool indexed_ordered = nf_zero && mop == 3U;
+        if (mask_store) { out.opcode = Opcode::VseMask; break; }
+        if (whole) { out.opcode = Opcode::VseWhole; break; }
         if (!unit && !strided && !indexed_unordered && !indexed_ordered) break;
         switch (out.funct3) {
         case 0:
@@ -1167,29 +1187,67 @@ void CPU::step() {
         case Opcode::Vse8IndexedUnordered: case Opcode::Vse16IndexedUnordered:
         case Opcode::Vse32IndexedUnordered: case Opcode::Vse64IndexedUnordered:
         case Opcode::Vse8IndexedOrdered: case Opcode::Vse16IndexedOrdered:
-        case Opcode::Vse32IndexedOrdered: case Opcode::Vse64IndexedOrdered: {
+        case Opcode::Vse32IndexedOrdered: case Opcode::Vse64IndexedOrdered:
+        case Opcode::VleMask: case Opcode::VseMask: case Opcode::VleWhole: case Opcode::VseWhole:
+        case Opcode::Vle8FF: case Opcode::Vle16FF: case Opcode::Vle32FF: case Opcode::Vle64FF: {
             const bool store = is_vector_store_opcode(ins.opcode);
             const bool indexed = is_vector_indexed_load(ins.opcode) || is_vector_indexed_store(ins.opcode);
+            const bool whole = ins.opcode == Opcode::VleWhole || ins.opcode == Opcode::VseWhole;
+            const bool mask_memory = ins.opcode == Opcode::VleMask || ins.opcode == Opcode::VseMask;
+            const bool fault_first = ins.opcode == Opcode::Vle8FF || ins.opcode == Opcode::Vle16FF ||
+                ins.opcode == Opcode::Vle32FF || ins.opcode == Opcode::Vle64FF;
             const bool strided = !indexed && (ins.opcode == Opcode::Vle8Strided ||
                 ins.opcode == Opcode::Vle16Strided || ins.opcode == Opcode::Vle32Strided ||
                 ins.opcode == Opcode::Vle64Strided || ins.opcode == Opcode::Vse8Strided ||
                 ins.opcode == Opcode::Vse16Strided || ins.opcode == Opcode::Vse32Strided ||
                 ins.opcode == Opcode::Vse64Strided);
-            const std::size_t encoded_width =
-                (ins.opcode == Opcode::Vle8 || ins.opcode == Opcode::Vle8Strided ||
-                 ins.opcode == Opcode::Vle8IndexedUnordered || ins.opcode == Opcode::Vle8IndexedOrdered ||
-                 ins.opcode == Opcode::Vse8 || ins.opcode == Opcode::Vse8Strided ||
-                 ins.opcode == Opcode::Vse8IndexedUnordered || ins.opcode == Opcode::Vse8IndexedOrdered) ? 1U :
-                (ins.opcode == Opcode::Vle16 || ins.opcode == Opcode::Vle16Strided ||
-                 ins.opcode == Opcode::Vle16IndexedUnordered || ins.opcode == Opcode::Vle16IndexedOrdered ||
-                 ins.opcode == Opcode::Vse16 || ins.opcode == Opcode::Vse16Strided ||
-                 ins.opcode == Opcode::Vse16IndexedUnordered || ins.opcode == Opcode::Vse16IndexedOrdered) ? 2U :
-                (ins.opcode == Opcode::Vle32 || ins.opcode == Opcode::Vle32Strided ||
-                 ins.opcode == Opcode::Vle32IndexedUnordered || ins.opcode == Opcode::Vle32IndexedOrdered ||
-                 ins.opcode == Opcode::Vse32 || ins.opcode == Opcode::Vse32Strided ||
-                 ins.opcode == Opcode::Vse32IndexedUnordered || ins.opcode == Opcode::Vse32IndexedOrdered) ? 4U : 8U;
+            const std::size_t encoded_width = ins.funct3 == 0U ? 1U :
+                ins.funct3 == 5U ? 2U : ins.funct3 == 6U ? 4U : 8U;
             const std::size_t data_width = indexed ? vector_unit_.element_bytes() : encoded_width;
             const i64 stride = strided ? std::bit_cast<i64>(b) : static_cast<i64>(data_width);
+            if (whole || mask_memory) {
+                if (mask_memory) {
+                    if (!store) vector_unit_.load_mask(ins.rd, a,
+                        [this, &fault_address](address_t address) -> u8 {
+                            fault_address = address;
+                            return coherent_ ? coherent_->read8(core_id_, address) : memory_.read8(address);
+                        });
+                    else vector_unit_.store_mask(ins.rd, a,
+                        [this, &fault_address](address_t address, u8 value) {
+                            fault_address = address;
+                            if (coherent_) coherent_->write8(core_id_, address, value);
+                            else memory_.write8(address, value);
+                        });
+                } else {
+                    const std::size_t nregs = static_cast<std::size_t>(bits(ins.raw, 31, 29)) + 1U;
+                    if (!store) vector_unit_.load_whole_registers(ins.rd, a, nregs, encoded_width,
+                        [this, &fault_address](address_t address, std::size_t width) -> u64 {
+                            fault_address = address;
+                            if (width == 1U) return coherent_ ? coherent_->read8(core_id_, address) : memory_.read8(address);
+                            if (width == 2U) return coherent_ ? coherent_->read16(core_id_, address) : memory_.read16(address);
+                            if (width == 4U) return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
+                            return coherent_ ? coherent_->read64(core_id_, address) : memory_.read64(address);
+                        });
+                    else vector_unit_.store_whole_registers(ins.rd, a, nregs, encoded_width,
+                        [this, &fault_address](address_t address, u64 value, std::size_t width) {
+                            fault_address = address;
+                            if (width == 1U) {
+                                if (coherent_) coherent_->write8(core_id_, address, static_cast<u8>(value));
+                                else memory_.write8(address, static_cast<u8>(value));
+                            } else if (width == 2U) {
+                                if (coherent_) coherent_->write16(core_id_, address, static_cast<u16>(value));
+                                else memory_.write16(address, static_cast<u16>(value));
+                            } else if (width == 4U) {
+                                if (coherent_) coherent_->write32(core_id_, address, static_cast<u32>(value));
+                                else memory_.write32(address, static_cast<u32>(value));
+                            } else {
+                                if (coherent_) coherent_->write64(core_id_, address, value);
+                                else memory_.write64(address, value);
+                            }
+                        });
+                }
+                break;
+            }
             fault_address = a;
             auto read_element = [this, &fault_address](address_t address, std::size_t element_width) -> u64 {
                 fault_address = address;
@@ -1218,6 +1276,8 @@ void CPU::step() {
             if (indexed) {
                 if (!store) vector_unit_.load_indexed(ins.rd, a, ins.rs2, encoded_width, read_element, unmasked);
                 else vector_unit_.store_indexed(ins.rd, a, ins.rs2, encoded_width, write_element, unmasked);
+            } else if (fault_first) {
+                vector_unit_.load_fault_only_first(ins.rd, a, data_width, read_element, unmasked);
             } else if (!store) {
                 vector_unit_.load_elements(ins.rd, a, stride, data_width, read_element, unmasked);
             } else {

@@ -218,6 +218,56 @@ int main() {
     if (double_memory.read64(96) != 0x0123456789ABCDEFULL ||
         double_memory.read64(104) != 0xFEDCBA9876543210ULL) return fail(67);
 
+    // Mask load/store transfers ceil(vl/8) packed bytes; tail bits are agnostic.
+    memory::Memory mask_mem_memory(128);
+    mask_mem_memory.write32(0, 0x00900093U); // AVL=9
+    mask_mem_memory.write32(4, 0x04000113U); // x2=64
+    mask_mem_memory.write32(8, 0x06000193U); // x3=96
+    mask_mem_memory.write32(12, vsetvli(0, 1, 0x00)); // e8,m1 => vl=9
+    mask_mem_memory.write32(16, vector_load(0, 4, 2, 0, 11)); // vlm.v v4,(x2)
+    mask_mem_memory.write32(20, vector_store(0, 4, 3, 0, 11)); // vsm.v v4,(x3)
+    mask_mem_memory.write32(24, 0x00100073U);
+    mask_mem_memory.write8(64, 0xB2U);
+    mask_mem_memory.write8(65, 0x01U);
+    cpu::CPU mask_mem_cpu(mask_mem_memory);
+    mask_mem_cpu.run(30);
+    if (mask_mem_cpu.vector_unit().read(4)[0] != 0xFFFFFFB2U) return fail(126);
+    if (mask_mem_memory.read8(96) != 0xB2U || mask_mem_memory.read8(97) != 0xFFU) return fail(127);
+
+    // Whole-register transfers ignore vl/vtype and transfer all physical bytes.
+    memory::Memory whole_memory(128);
+    whole_memory.write32(0, 0x04000113U); // x2=64
+    whole_memory.write32(4, 0x06000193U); // x3=96
+    whole_memory.write32(8, vsetvli(0, 0, 0x00)); // vl=VLMAX, not used by whole transfers
+    // nf=1 => two registers; lumop/sumop=8, EEW=32.
+    whole_memory.write32(12, (1U << 29U) | (1U << 25U) | (8U << 20U) |
+        (2U << 15U) | (6U << 12U) | (8U << 7U) | 0x07U);
+    whole_memory.write32(16, (1U << 29U) | (1U << 25U) | (8U << 20U) |
+        (3U << 15U) | (6U << 12U) | (8U << 7U) | 0x27U);
+    whole_memory.write32(20, 0x00100073U);
+    for (u32 i = 0; i < 8U; ++i) whole_memory.write32(64U + i * 4U, 0x100U + i);
+    cpu::CPU whole_cpu(whole_memory);
+    whole_cpu.run(30);
+    if (whole_cpu.vector_unit().read(8) != std::array<u32, 4>{0x100U, 0x101U, 0x102U, 0x103U}) return fail(128);
+    if (whole_cpu.vector_unit().read(9) != std::array<u32, 4>{0x104U, 0x105U, 0x106U, 0x107U}) return fail(129);
+    for (u32 i = 0; i < 8U; ++i)
+        if (whole_memory.read32(96U + i * 4U) != 0x100U + i) return fail(130);
+
+    // Fault-only-first suppresses a fault at a nonzero active element and trims vl.
+    memory::Memory fof_memory(88);
+    fof_memory.write32(0, 0x00400093U); // AVL=4
+    fof_memory.write32(4, 0x05000113U); // x2=80
+    fof_memory.write32(8, vsetvli(0, 1, 0x10)); // e32,m1
+    fof_memory.write32(12, (1U << 25U) | (16U << 20U) | (2U << 15U) |
+        (6U << 12U) | (4U << 7U) | 0x07U); // vle32ff.v
+    fof_memory.write32(16, 0x00100073U);
+    fof_memory.write32(80, 11U);
+    fof_memory.write32(84, 22U);
+    cpu::CPU fof_cpu(fof_memory);
+    fof_cpu.run(20);
+    if (fof_cpu.vector_unit().vl() != 2U ||
+        fof_cpu.vector_unit().read(4) != std::array<u32, 4>{11U, 22U, 0U, 0U}) return fail(131);
+
     // Indexed memory uses an independent EEW for byte offsets. Data is e32,
     // index elements are e16, and the resulting index EMUL is mf2.
     memory::Memory indexed_memory(256);

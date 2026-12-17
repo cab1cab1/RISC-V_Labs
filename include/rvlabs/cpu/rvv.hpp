@@ -675,6 +675,129 @@ public:
     }
 
     template <typename Reader>
+    void load_mask(u8 vd, address_t base, Reader&& reader) {
+        require_supported();
+        validate_register(vd);
+        const std::size_t byte_count = static_cast<std::size_t>((vl_ + 7U) / 8U);
+        if (vstart_ >= byte_count) { vstart_ = 0; return; }
+        auto destination = registers_[vd];
+        for (std::size_t i = static_cast<std::size_t>(vstart_); i < byte_count; ++i) {
+            try {
+                const u8 value = static_cast<u8>(reader(base + i));
+                write_bytes(destination, i, 1U, value);
+            } catch (...) {
+                vstart_ = i; // Mask memory operations count vstart in bytes.
+                registers_[vd] = destination;
+                throw;
+            }
+        }
+        // Mask loads always make all tail bits agnostic, irrespective of VTA.
+        for (std::size_t bit = static_cast<std::size_t>(vl_); bit < VLEN_BITS; ++bit)
+            set_mask_bit(destination, bit, true);
+        registers_[vd] = destination;
+        vstart_ = 0;
+    }
+
+    template <typename Writer>
+    void store_mask(u8 vs3, address_t base, Writer&& writer) {
+        require_supported();
+        validate_register(vs3);
+        const std::size_t byte_count = static_cast<std::size_t>((vl_ + 7U) / 8U);
+        const auto source = registers_[vs3];
+        for (std::size_t i = static_cast<std::size_t>(vstart_); i < byte_count; ++i) {
+            const u8 value = static_cast<u8>(read_bytes(source, i, 1U));
+            try {
+                writer(base + i, value);
+            } catch (...) {
+                vstart_ = i;
+                throw;
+            }
+        }
+        vstart_ = 0;
+    }
+
+    template <typename Reader>
+    void load_whole_registers(u8 vd, address_t base, std::size_t register_count,
+                              std::size_t eew_bytes, Reader&& reader) {
+        require_supported();
+        validate_memory_width(eew_bytes);
+        validate_whole_register_count(register_count);
+        validate_group_with_count(vd, register_count);
+        const std::size_t evl = register_count * (VLEN_BITS / 8U) / eew_bytes;
+        if (vstart_ >= evl) { vstart_ = 0; return; }
+        auto destination = read_group_with_count(vd, register_count);
+        for (std::size_t i = static_cast<std::size_t>(vstart_); i < evl; ++i) {
+            try {
+                const u64 value = static_cast<u64>(reader(base + i * eew_bytes, eew_bytes));
+                write_bytes(destination, i * eew_bytes, eew_bytes, value);
+            } catch (...) {
+                vstart_ = i;
+                write_group_with_count(vd, destination, register_count);
+                throw;
+            }
+        }
+        write_group_with_count(vd, destination, register_count);
+        vstart_ = 0;
+    }
+
+    template <typename Writer>
+    void store_whole_registers(u8 vs3, address_t base, std::size_t register_count,
+                               std::size_t eew_bytes, Writer&& writer) {
+        require_supported();
+        validate_memory_width(eew_bytes);
+        validate_whole_register_count(register_count);
+        validate_group_with_count(vs3, register_count);
+        const std::size_t evl = register_count * (VLEN_BITS / 8U) / eew_bytes;
+        if (vstart_ >= evl) { vstart_ = 0; return; }
+        const auto source = read_group_with_count(vs3, register_count);
+        for (std::size_t i = static_cast<std::size_t>(vstart_); i < evl; ++i) {
+            const u64 value = read_bytes(source, i * eew_bytes, eew_bytes);
+            try {
+                writer(base + i * eew_bytes, value, eew_bytes);
+            } catch (...) {
+                vstart_ = i;
+                throw;
+            }
+        }
+        vstart_ = 0;
+    }
+
+    template <typename Reader>
+    void load_fault_only_first(u8 vd, address_t base, std::size_t bytes,
+                               Reader&& reader, bool unmasked) {
+        require_supported();
+        validate_vector_group(vd);
+        validate_memory_width(bytes);
+        if (bytes != element_bytes())
+            throw Error(ErrorCode::IllegalOperation, "Fault-only-first EEW must match SEW in this execution model");
+        const auto predicate = registers_[0];
+        auto destination = read_group(vd);
+        const std::size_t data_bytes = element_bytes();
+        const u64 original_vl = vl_;
+        for (u64 i = vstart_; i < original_vl; ++i) {
+            if (!unmasked && !read_mask_bit(predicate, static_cast<std::size_t>(i))) continue;
+            try {
+                const u64 value = static_cast<u64>(reader(base + i * data_bytes, data_bytes));
+                write_bytes(destination, static_cast<std::size_t>(i) * data_bytes, data_bytes, value);
+            } catch (...) {
+                if (i == 0U) {
+                    vstart_ = 0;
+                    throw;
+                }
+                // Fault-only-first suppresses synchronous faults after element zero.
+                vl_ = i;
+                vstart_ = 0;
+                write_group(vd, destination);
+                return;
+            }
+        }
+        if ((vtype_ & (u16{1} << 6U)) != 0)
+            apply_tail_agnostic(destination, true, vl_, data_bytes, sew_bits(), tail_limit());
+        write_group(vd, destination);
+        vstart_ = 0;
+    }
+
+    template <typename Reader>
     void load_indexed(u8 vd, address_t base, u8 index_reg, std::size_t index_bytes,
                       Reader&& reader, bool unmasked) {
         require_supported();
@@ -810,6 +933,11 @@ private:
         return emul_log2 > 0 ? (std::size_t{1} << static_cast<unsigned>(emul_log2)) : 1U;
     }
 
+    static void validate_whole_register_count(std::size_t count) {
+        if (count != 1U && count != 2U && count != 4U && count != 8U)
+            throw Error(ErrorCode::IllegalOperation, "Whole-register transfer count must be 1, 2, 4, or 8");
+    }
+
     void validate_group_with_count(u8 index, std::size_t count) const {
         validate_register(index);
         if (count == 0U || count > REGISTER_COUNT ||
@@ -825,6 +953,13 @@ private:
             for (std::size_t word = 0; word < ELEMENT_COUNT; ++word)
                 result[reg * ELEMENT_COUNT + word] = registers_[index + reg][word];
         return result;
+    }
+
+    void write_group_with_count(u8 index, const VectorGroup& value, std::size_t count) {
+        validate_group_with_count(index, count);
+        for (std::size_t reg = 0; reg < count; ++reg)
+            for (std::size_t word = 0; word < ELEMENT_COUNT; ++word)
+                registers_[index + reg][word] = value[reg * ELEMENT_COUNT + word];
     }
 
     [[nodiscard]] static bool vector_groups_overlap_with_counts(

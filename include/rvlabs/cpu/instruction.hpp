@@ -89,6 +89,8 @@ enum class Opcode : u16 {
     Vse8Strided, Vse16Strided, Vse32Strided, Vse64Strided,
     Vle8IndexedUnordered, Vle16IndexedUnordered, Vle32IndexedUnordered, Vle64IndexedUnordered,
     Vle8IndexedOrdered, Vle16IndexedOrdered, Vle32IndexedOrdered, Vle64IndexedOrdered,
+    VleMask, VseMask, VleWhole, VseWhole,
+    Vle8FF, Vle16FF, Vle32FF, Vle64FF,
     Vse8IndexedUnordered, Vse16IndexedUnordered, Vse32IndexedUnordered, Vse64IndexedUnordered,
     Vse8IndexedOrdered, Vse16IndexedOrdered, Vse32IndexedOrdered, Vse64IndexedOrdered,
 
