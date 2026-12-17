@@ -37,6 +37,10 @@ namespace {
     case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
     case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV: case Opcode::VmsltVV:
     case Opcode::VmsleuVV: case Opcode::VmsleVV: case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+    case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX: case Opcode::VmsltVX:
+    case Opcode::VmsleuVX: case Opcode::VmsleVX: case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+    case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI: case Opcode::VmsleVI:
+    case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
     case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
     case Opcode::Vle8Strided: case Opcode::Vle16Strided:
     case Opcode::Vle32Strided: case Opcode::Vle64Strided:
@@ -819,6 +823,10 @@ void PipelineCPU::tick() {
         case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
         case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV: case Opcode::VmsltVV:
         case Opcode::VmsleuVV: case Opcode::VmsleVV: case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX: case Opcode::VmsltVX:
+        case Opcode::VmsleuVX: case Opcode::VmsleVX: case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+        case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI: case Opcode::VmsleVI:
+        case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
         case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
         case Opcode::Vle8Strided: case Opcode::Vle16Strided:
         case Opcode::Vle32Strided: case Opcode::Vle64Strided:

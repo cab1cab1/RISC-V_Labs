@@ -436,6 +436,12 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x09: out.opcode = Opcode::VandVI; break;
             case 0x0A: out.opcode = Opcode::VorVI; break;
             case 0x0B: out.opcode = Opcode::VxorVI; break;
+            case 0x18: out.opcode = Opcode::VmseqVI; break;
+            case 0x19: out.opcode = Opcode::VmsneVI; break;
+            case 0x1C: out.opcode = Opcode::VmsleuVI; break;
+            case 0x1D: out.opcode = Opcode::VmsleVI; break;
+            case 0x1E: out.opcode = Opcode::VmsgtuVI; break;
+            case 0x1F: out.opcode = Opcode::VmsgtVI; break;
             case 0x25: out.opcode = Opcode::VshiftLeftVI; break;
             case 0x28: out.opcode = Opcode::VshiftRightVI; break;
             case 0x29: out.opcode = Opcode::VshiftRightArithmeticVI; break;
@@ -452,6 +458,14 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x09: out.opcode = Opcode::VandVX; break;
             case 0x0A: out.opcode = Opcode::VorVX; break;
             case 0x0B: out.opcode = Opcode::VxorVX; break;
+            case 0x18: out.opcode = Opcode::VmseqVX; break;
+            case 0x19: out.opcode = Opcode::VmsneVX; break;
+            case 0x1A: out.opcode = Opcode::VmsltuVX; break;
+            case 0x1B: out.opcode = Opcode::VmsltVX; break;
+            case 0x1C: out.opcode = Opcode::VmsleuVX; break;
+            case 0x1D: out.opcode = Opcode::VmsleVX; break;
+            case 0x1E: out.opcode = Opcode::VmsgtuVX; break;
+            case 0x1F: out.opcode = Opcode::VmsgtVX; break;
             case 0x25: out.opcode = Opcode::VshiftLeftVX; break;
             case 0x28: out.opcode = Opcode::VshiftRightVX; break;
             case 0x29: out.opcode = Opcode::VshiftRightArithmeticVX; break;
@@ -927,21 +941,54 @@ void CPU::step() {
         }
         case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV:
         case Opcode::VmsltVV: case Opcode::VmsleuVV: case Opcode::VmsleVV:
-        case Opcode::VmsgtuVV: case Opcode::VmsgtVV: {
+        case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX:
+        case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
+        case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+        case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI:
+        case Opcode::VmsleVI: case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
+        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX:
+        case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
+        case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+        case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI:
+        case Opcode::VmsleVI: case Opcode::VmsgtuVI: case Opcode::VmsgtVI: {
             using Compare = RVVUnit::Compare;
             Compare operation = Compare::Equal;
             switch (ins.opcode) {
-            case Opcode::VmsneVV: operation = Compare::NotEqual; break;
-            case Opcode::VmsltuVV: operation = Compare::LessUnsigned; break;
-            case Opcode::VmsltVV: operation = Compare::LessSigned; break;
-            case Opcode::VmsleuVV: operation = Compare::LessEqualUnsigned; break;
-            case Opcode::VmsleVV: operation = Compare::LessEqualSigned; break;
-            case Opcode::VmsgtuVV: operation = Compare::GreaterUnsigned; break;
-            case Opcode::VmsgtVV: operation = Compare::GreaterSigned; break;
+            case Opcode::VmsneVV: case Opcode::VmsneVX: case Opcode::VmsneVI:
+                operation = Compare::NotEqual; break;
+            case Opcode::VmsltuVV: case Opcode::VmsltuVX:
+                operation = Compare::LessUnsigned; break;
+            case Opcode::VmsltVV: case Opcode::VmsltVX:
+                operation = Compare::LessSigned; break;
+            case Opcode::VmsleuVV: case Opcode::VmsleuVX: case Opcode::VmsleuVI:
+                operation = Compare::LessEqualUnsigned; break;
+            case Opcode::VmsleVV: case Opcode::VmsleVX: case Opcode::VmsleVI:
+                operation = Compare::LessEqualSigned; break;
+            case Opcode::VmsgtuVV: case Opcode::VmsgtuVX: case Opcode::VmsgtuVI:
+                operation = Compare::GreaterUnsigned; break;
+            case Opcode::VmsgtVV: case Opcode::VmsgtVX: case Opcode::VmsgtVI:
+                operation = Compare::GreaterSigned; break;
             default: break;
             }
-            vector_unit_.execute_compare(operation, ins.rd, ins.rs2, ins.rs1,
-                ((ins.raw >> 25U) & 1U) != 0);
+            const bool vx = ins.opcode == Opcode::VmseqVX || ins.opcode == Opcode::VmsneVX ||
+                ins.opcode == Opcode::VmsltuVX || ins.opcode == Opcode::VmsltVX ||
+                ins.opcode == Opcode::VmsleuVX || ins.opcode == Opcode::VmsleVX ||
+                ins.opcode == Opcode::VmsgtuVX || ins.opcode == Opcode::VmsgtVX;
+            const bool vi = ins.opcode == Opcode::VmseqVI || ins.opcode == Opcode::VmsneVI ||
+                ins.opcode == Opcode::VmsleuVI || ins.opcode == Opcode::VmsleVI ||
+                ins.opcode == Opcode::VmsgtuVI || ins.opcode == Opcode::VmsgtVI;
+            const bool unmasked = ((ins.raw >> 25U) & 1U) != 0;
+            if (vx) {
+                vector_unit_.execute_compare_scalar(operation, ins.rd, ins.rs2, a, unmasked);
+            } else if (vi) {
+                i32 immediate = static_cast<i32>(ins.rs1 & 0x1FU);
+                if ((immediate & 0x10) != 0) immediate |= ~0x1F;
+                vector_unit_.execute_compare_scalar(operation, ins.rd, ins.rs2,
+                    static_cast<u64>(static_cast<i64>(immediate)), unmasked);
+            } else {
+                vector_unit_.execute_compare(operation, ins.rd, ins.rs2, ins.rs1, unmasked);
+            }
             break;
         }
         case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:

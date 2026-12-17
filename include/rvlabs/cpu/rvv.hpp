@@ -234,6 +234,36 @@ public:
         vstart_ = 0;
     }
 
+    void execute_compare_scalar(Compare operation, u8 vd, u8 vs2,
+                                u64 scalar, bool unmasked) {
+        require_supported();
+        validate_register(vd); validate_register(vs2);
+        const auto lhs = registers_[vs2];
+        const u32 mask_bits = registers_[0][0];
+        auto destination = registers_[vd];
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
+        scalar &= width_mask(bits);
+        const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
+        const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
+        for (u64 i = vstart_; i < vl_; ++i) {
+            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
+            if (!active) {
+                if (mask_agnostic) set_mask_bit(destination, static_cast<std::size_t>(i), true);
+                continue;
+            }
+            const u64 left = read_bytes(lhs, static_cast<std::size_t>(i) * bytes, bytes);
+            set_mask_bit(destination, static_cast<std::size_t>(i),
+                compare(operation, left, scalar, bits));
+        }
+        if (tail_agnostic) {
+            for (std::size_t i = static_cast<std::size_t>(vl_); i < vlmax(); ++i)
+                set_mask_bit(destination, i, true);
+        }
+        registers_[vd] = destination;
+        vstart_ = 0;
+    }
+
     // Generic element memory operations. The callback owns the actual memory
     // policy (including coherent-memory access and access-fault generation).
     template <typename Reader>

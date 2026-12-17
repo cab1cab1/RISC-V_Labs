@@ -469,6 +469,24 @@ int main() {
     if (invalid_fractional.configure(8, 0x15) != 0U || !invalid_fractional.vill()) return fail(75);
     if (invalid_fractional.configure(2, 0x1F) != 0U || !invalid_fractional.vill()) return fail(76);
 
+    // The comparison .vx and .vi forms produce packed mask bits.
+    memory::Memory compare_memory(128);
+    compare_memory.write32(0, 0x00400093U); // AVL=4
+    compare_memory.write32(4, 0x00200113U); // x2=2
+    compare_memory.write32(8, vsetvli(0, 1, 0x10));
+    compare_memory.write32(12, vector_vx(0x1A, 1, 1, 2, 10)); // vmsltu.vx
+    compare_memory.write32(16, vector_vi(0x1D, 1, 1, 2, 11)); // vmsle.vi
+    compare_memory.write32(20, vector_vi(0x1F, 1, 1, 2, 12)); // vmsgt.vi
+    compare_memory.write32(24, vector_vx(0x19, 1, 1, 2, 13)); // vmsne.vx
+    compare_memory.write32(28, 0x00100073U);
+    cpu::CPU compare_cpu(compare_memory);
+    compare_cpu.vector_unit().write(1, {1U, 2U, 3U, 4U});
+    compare_cpu.run(40);
+    if (compare_cpu.vector_unit().read(10)[0] != 1U) return fail(77);
+    if (compare_cpu.vector_unit().read(11)[0] != 3U) return fail(78);
+    if (compare_cpu.vector_unit().read(12)[0] != 12U) return fail(79);
+    if (compare_cpu.vector_unit().read(13)[0] != 13U) return fail(80);
+
     std::cout << "RVV bounded integer subset tests passed.\n";
     return 0;
 }
