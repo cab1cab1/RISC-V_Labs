@@ -6,18 +6,20 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 namespace rvlabs::cpu {
 
-// Bounded RVV 1.0 execution model: VLEN=128, SEW=32, LMUL=1. It models a
-// useful integer-vector subset, vector CSRs, restartable memory operations,
-// and unit-stride/strided e32 memory forms. Unsupported vtypes set vill.
+// Functional RVV register file with VLEN=128. This unit implements m1 and
+// fractional LMUL configurations (mf2/mf4/mf8) for SEW=8/16/32/64.
+// Unsupported integer register groups (m2/m4/m8) and reserved vtypes set vill.
 class RVVUnit {
 public:
     static constexpr std::size_t REGISTER_COUNT = 32;
     static constexpr std::size_t VLEN_BITS = 128;
-    static constexpr std::size_t ELEMENT_COUNT = 4;
+    static constexpr std::size_t ELEMENT_COUNT = 4; // legacy e32 view
     static constexpr u16 VSTART = 0x008;
     static constexpr u16 VXSAT = 0x009;
     static constexpr u16 VXRM = 0x00A;
@@ -49,10 +51,14 @@ public:
     [[nodiscard]] u64 configure(u64 avl, u16 type) noexcept {
         const u8 lmul = static_cast<u8>(type & 7U);
         const u8 sew = static_cast<u8>((type >> 3U) & 7U);
-        const bool reserved = (type & 0x700U) != 0;
-        vill_ = reserved || lmul != 0 || sew != 2;
+        // VTYPE[10:8] are reserved in RVV 1.0. LMUL=4 is reserved;
+        // integer LMUL>1 would require multi-register operand groups.
+        const bool reserved = (type & 0x0700U) != 0;
+        const bool supported_lmul = lmul == 0U || lmul == 5U || lmul == 6U || lmul == 7U;
+        vill_ = reserved || !supported_lmul || sew > 3U;
         vtype_ = vill_ ? 0 : type;
-        vl_ = vill_ ? 0 : (avl < ELEMENT_COUNT ? avl : ELEMENT_COUNT);
+        const u64 maximum = vill_ ? 0U : static_cast<u64>(vlmax());
+        vl_ = avl < maximum ? avl : maximum;
         vstart_ = 0;
         return vl_;
     }
@@ -64,6 +70,22 @@ public:
     }
     [[nodiscard]] u64 vlenb() const noexcept { return VLEN_BITS / 8U; }
     [[nodiscard]] bool vill() const noexcept { return vill_; }
+    [[nodiscard]] unsigned sew_bits() const noexcept {
+        return vill_ ? 0U : (8U << static_cast<unsigned>((vtype_ >> 3U) & 7U));
+    }
+    [[nodiscard]] std::size_t element_bytes() const noexcept { return sew_bits() / 8U; }
+    [[nodiscard]] std::size_t vlmax() const noexcept {
+        if (vill_) return 0;
+        const unsigned sew = 8U << static_cast<unsigned>((vtype_ >> 3U) & 7U);
+        const std::size_t m1 = VLEN_BITS / sew;
+        switch (vtype_ & 7U) {
+        case 0: return m1;
+        case 5: return m1 / 8U;
+        case 6: return m1 / 4U;
+        case 7: return m1 / 2U;
+        default: return 0;
+        }
+    }
 
     [[nodiscard]] u64 read_csr(u16 address) const {
         switch (address) {
@@ -93,151 +115,210 @@ public:
         }
     }
 
+    // Compatibility view: four little-endian 32-bit words per architectural
+    // vector register. The bytes are also used to pack smaller/larger SEWs.
     [[nodiscard]] const std::array<u32, ELEMENT_COUNT>& read(u8 index) const {
-        if (index >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
+        validate_register(index);
         return registers_[index];
     }
 
     void write(u8 index, const std::array<u32, ELEMENT_COUNT>& value) {
-        if (index >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
+        validate_register(index);
         registers_[index] = value;
+    }
+
+    [[nodiscard]] u64 read_element(u8 reg, std::size_t index) const {
+        validate_register(reg);
+        const std::size_t bytes = element_bytes();
+        if (bytes == 0 || index >= VLEN_BITS / (bytes * 8U))
+            throw std::out_of_range("RVV element index out of range");
+        return read_bytes(reg, index * bytes, bytes);
+    }
+
+    void write_element(u8 reg, std::size_t index, u64 value) {
+        validate_register(reg);
+        const std::size_t bytes = element_bytes();
+        if (bytes == 0 || index >= VLEN_BITS / (bytes * 8U))
+            throw std::out_of_range("RVV element index out of range");
+        write_bytes(reg, index * bytes, bytes, value);
     }
 
     void execute(Operation operation, u8 vd, u8 vs1, u8 vs2, bool unmasked) {
         require_supported();
-        validate_registers(vd, vs1, vs2);
+        validate_register(vd); validate_register(vs1); validate_register(vs2);
         const auto lhs = registers_[vs2];
         const auto rhs = registers_[vs1];
         const u32 mask_bits = registers_[0][0];
         auto destination = registers_[vd];
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
             if (!active) {
-                if (mask_agnostic) destination[static_cast<std::size_t>(i)] = 0xFFFF'FFFFU;
+                if (mask_agnostic) write_bytes(destination, static_cast<std::size_t>(i) * bytes,
+                    bytes, width_mask(bits));
                 continue;
             }
-            destination[static_cast<std::size_t>(i)] = apply(operation,
-                lhs[static_cast<std::size_t>(i)], rhs[static_cast<std::size_t>(i)]);
+            const u64 left = read_bytes(lhs, static_cast<std::size_t>(i) * bytes, bytes);
+            const u64 right = read_bytes(rhs, static_cast<std::size_t>(i) * bytes, bytes);
+            write_bytes(destination, static_cast<std::size_t>(i) * bytes, bytes,
+                apply(operation, left, right, bits));
         }
-        apply_tail_agnostic(destination, tail_agnostic, vl_);
+        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits);
         registers_[vd] = destination;
         vstart_ = 0;
     }
 
-    void execute_scalar(Operation operation, u8 vd, u8 vs2, u32 scalar, bool unmasked) {
+    void execute_scalar(Operation operation, u8 vd, u8 vs2, u64 scalar, bool unmasked) {
         require_supported();
-        if (vd >= REGISTER_COUNT || vs2 >= REGISTER_COUNT)
-            throw std::out_of_range("RVV register index out of range");
+        validate_register(vd); validate_register(vs2);
         const auto source = registers_[vs2];
         const u32 mask_bits = registers_[0][0];
         auto destination = registers_[vd];
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
+        scalar &= width_mask(bits);
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
             if (!active) {
-                if (mask_agnostic) destination[static_cast<std::size_t>(i)] = 0xFFFF'FFFFU;
+                if (mask_agnostic) write_bytes(destination, static_cast<std::size_t>(i) * bytes,
+                    bytes, width_mask(bits));
                 continue;
             }
-            const u32 element = source[static_cast<std::size_t>(i)];
-            destination[static_cast<std::size_t>(i)] = operation == Operation::ReverseSubtract
-                ? scalar - element : apply(operation, element, scalar);
+            const u64 element = read_bytes(source, static_cast<std::size_t>(i) * bytes, bytes);
+            const u64 value = operation == Operation::ReverseSubtract
+                ? (scalar - element) & width_mask(bits)
+                : apply(operation, element, scalar, bits);
+            write_bytes(destination, static_cast<std::size_t>(i) * bytes, bytes, value);
         }
-        apply_tail_agnostic(destination, tail_agnostic, vl_);
+        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits);
         registers_[vd] = destination;
         vstart_ = 0;
     }
 
     void execute_compare(Compare operation, u8 vd, u8 vs2, u8 vs1, bool unmasked) {
         require_supported();
-        validate_registers(vd, vs2, vs1);
+        validate_register(vd); validate_register(vs2); validate_register(vs1);
         const auto lhs = registers_[vs2];
         const auto rhs = registers_[vs1];
         const u32 mask_bits = registers_[0][0];
-        u32 destination = registers_[vd][0];
+        auto destination = registers_[vd];
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const u32 bit = u32{1} << static_cast<unsigned>(i);
-            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
             if (!active) {
-                if (mask_agnostic) destination |= bit;
+                if (mask_agnostic) set_mask_bit(destination, static_cast<std::size_t>(i), true);
                 continue;
             }
-            if (compare(operation, lhs[static_cast<std::size_t>(i)],
-                        rhs[static_cast<std::size_t>(i)]))
-                destination |= bit;
-            else destination &= ~bit;
+            const u64 left = read_bytes(lhs, static_cast<std::size_t>(i) * bytes, bytes);
+            const u64 right = read_bytes(rhs, static_cast<std::size_t>(i) * bytes, bytes);
+            const bool result = compare(operation, left, right, bits);
+            set_mask_bit(destination, static_cast<std::size_t>(i), result);
         }
-        if (tail_agnostic)
-            for (u64 i = vl_; i < ELEMENT_COUNT; ++i)
-                destination |= u32{1} << static_cast<unsigned>(i);
-        registers_[vd][0] = destination;
+        if (tail_agnostic) {
+            for (std::size_t i = static_cast<std::size_t>(vl_); i < vlmax(); ++i)
+                set_mask_bit(destination, i, true);
+        }
+        registers_[vd] = destination;
         vstart_ = 0;
     }
 
-    template <typename Read32>
-    void load32(u8 vd, address_t base, Read32&& read32, bool unmasked) {
-        load32_strided(vd, base, sizeof(u32), static_cast<Read32&&>(read32), unmasked);
-    }
-
-    template <typename Read32, typename Write32>
-    void store32(u8 vs3, address_t base, Read32&& read32, Write32&& write32, bool unmasked) {
-        store32_strided(vs3, base, sizeof(u32), static_cast<Read32&&>(read32),
-            static_cast<Write32&&>(write32), unmasked);
-    }
-
-    template <typename Read32>
-    void load32_strided(u8 vd, address_t base, u64 stride, Read32&& read32, bool unmasked) {
+    // Generic element memory operations. The callback owns the actual memory
+    // policy (including coherent-memory access and access-fault generation).
+    template <typename Reader>
+    void load_elements(u8 vd, address_t base, i64 stride, std::size_t bytes,
+                       Reader&& reader, bool unmasked) {
         require_supported();
-        if (vd >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
+        validate_register(vd);
+        validate_memory_width(bytes);
         auto destination = registers_[vd];
         const u32 mask_bits = registers_[0][0];
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
-        const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
             if (!active) {
-                if (mask_agnostic) destination[static_cast<std::size_t>(i)] = 0xFFFF'FFFFU;
+                if (mask_agnostic) write_bytes(destination, static_cast<std::size_t>(i) * element_bytes(),
+                    element_bytes(), width_mask(sew_bits()));
                 continue;
             }
             try {
-                destination[static_cast<std::size_t>(i)] =
-                    read32(strided_address(base, stride, i));
+                const address_t address = base + static_cast<u64>(stride) * i;
+                const u64 value = static_cast<u64>(reader(address, bytes));
+                write_bytes(destination, static_cast<std::size_t>(i) * element_bytes(),
+                    element_bytes(), value);
             } catch (...) {
                 vstart_ = i;
                 registers_[vd] = destination;
                 throw;
             }
         }
-        apply_tail_agnostic(destination, tail_agnostic, vl_);
+        apply_tail_agnostic(destination, (vtype_ & (u16{1} << 6U)) != 0,
+            vl_, element_bytes(), sew_bits());
         registers_[vd] = destination;
         vstart_ = 0;
     }
 
-    template <typename Read32, typename Write32>
-    void store32_strided(u8 vs3, address_t base, u64 stride, Read32&& read32,
-                         Write32&& write32, bool unmasked) {
+    template <typename Writer>
+    void store_elements(u8 vs3, address_t base, i64 stride, std::size_t bytes,
+                        Writer&& writer, bool unmasked) {
         require_supported();
-        if (vs3 >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
+        validate_register(vs3);
+        validate_memory_width(bytes);
         const auto source = registers_[vs3];
         const u32 mask_bits = registers_[0][0];
-        // Commit each active element as it is processed. A fault leaves prior
-        // stores visible and vstart points at the first element to retry.
-        (void)read32; // Kept in the API for symmetry with vector loads.
+        const std::size_t element_size = element_bytes();
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
+            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
             if (!active) continue;
+            const address_t address = base + static_cast<u64>(stride) * i;
+            const u64 value = read_bytes(source, static_cast<std::size_t>(i) * element_size,
+                element_size);
             try {
-                write32(strided_address(base, stride, i), source[static_cast<std::size_t>(i)]);
+                writer(address, value, bytes);
             } catch (...) {
                 vstart_ = i;
                 throw;
             }
         }
         vstart_ = 0;
+    }
+
+    template <typename Read32>
+    void load32(u8 vd, address_t base, Read32&& read32, bool unmasked) {
+        load_elements(vd, base, static_cast<i64>(sizeof(u32)), sizeof(u32),
+            [&read32](address_t address, std::size_t) { return read32(address); }, unmasked);
+    }
+
+    template <typename Read32, typename Write32>
+    void store32(u8 vs3, address_t base, Read32&& read32, Write32&& write32, bool unmasked) {
+        (void)read32;
+        store_elements(vs3, base, static_cast<i64>(sizeof(u32)), sizeof(u32),
+            [&write32](address_t address, u64 value, std::size_t) {
+                write32(address, static_cast<u32>(value));
+            }, unmasked);
+    }
+
+    template <typename Read32>
+    void load32_strided(u8 vd, address_t base, u64 stride, Read32&& read32, bool unmasked) {
+        load_elements(vd, base, std::bit_cast<i64>(stride), sizeof(u32),
+            [&read32](address_t address, std::size_t) { return read32(address); }, unmasked);
+    }
+
+    template <typename Read32, typename Write32>
+    void store32_strided(u8 vs3, address_t base, u64 stride, Read32&& read32,
+                         Write32&& write32, bool unmasked) {
+        (void)read32;
+        store_elements(vs3, base, std::bit_cast<i64>(stride), sizeof(u32),
+            [&write32](address_t address, u64 value, std::size_t) {
+                write32(address, static_cast<u32>(value));
+            }, unmasked);
     }
 
 private:
@@ -253,55 +334,108 @@ private:
         if (vill_) throw Error(ErrorCode::IllegalOperation, "RVV instruction with unsupported vtype");
     }
 
-    static void validate_registers(u8 vd, u8 vs1, u8 vs2) {
-        if (vd >= REGISTER_COUNT || vs1 >= REGISTER_COUNT || vs2 >= REGISTER_COUNT)
-            throw std::out_of_range("RVV register index out of range");
+    static void validate_register(u8 index) {
+        if (index >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
     }
 
-    static u32 apply(Operation operation, u32 lhs, u32 rhs) noexcept {
-        switch (operation) {
-        case Operation::Add: return lhs + rhs;
-        case Operation::Subtract: return lhs - rhs;
-        case Operation::ReverseSubtract: return rhs - lhs;
-        case Operation::Multiply: return lhs * rhs;
-        case Operation::BitAnd: return lhs & rhs;
-        case Operation::BitOr: return lhs | rhs;
-        case Operation::BitXor: return lhs ^ rhs;
-        case Operation::MinUnsigned: return lhs < rhs ? lhs : rhs;
-        case Operation::MinSigned: return std::bit_cast<i32>(lhs) < std::bit_cast<i32>(rhs) ? lhs : rhs;
-        case Operation::MaxUnsigned: return lhs > rhs ? lhs : rhs;
-        case Operation::MaxSigned: return std::bit_cast<i32>(lhs) > std::bit_cast<i32>(rhs) ? lhs : rhs;
-        case Operation::ShiftLeft: return lhs << (rhs & 31U);
-        case Operation::ShiftRightLogical: return lhs >> (rhs & 31U);
-        case Operation::ShiftRightArithmetic:
-            return std::bit_cast<u32>(std::bit_cast<i32>(lhs) >> (rhs & 31U));
+    static void validate_memory_width(std::size_t bytes) {
+        if (bytes != 1U && bytes != 2U && bytes != 4U && bytes != 8U)
+            throw Error(ErrorCode::IllegalOperation, "Unsupported RVV memory element width");
+    }
+
+    [[nodiscard]] static u64 width_mask(unsigned bits) noexcept {
+        return bits >= 64U ? std::numeric_limits<u64>::max() : ((u64{1} << bits) - 1U);
+    }
+
+    [[nodiscard]] static u64 read_bytes(const std::array<u32, ELEMENT_COUNT>& reg,
+                                        std::size_t offset, std::size_t count) noexcept {
+        u64 value = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t word = (offset + i) / 4U;
+            const unsigned shift = static_cast<unsigned>(((offset + i) % 4U) * 8U);
+            const u8 byte = static_cast<u8>((reg[word] >> shift) & 0xFFU);
+            value |= static_cast<u64>(byte) << static_cast<unsigned>(i * 8U);
         }
-        return 0;
+        return value;
     }
 
-    static bool compare(Compare operation, u32 lhs, u32 rhs) noexcept {
+    static void write_bytes(std::array<u32, ELEMENT_COUNT>& reg, std::size_t offset,
+                            std::size_t count, u64 value) noexcept {
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t word = (offset + i) / 4U;
+            const unsigned shift = static_cast<unsigned>(((offset + i) % 4U) * 8U);
+            const u32 mask = u32{0xFFU} << shift;
+            const u32 byte = static_cast<u32>((value >> static_cast<unsigned>(i * 8U)) & 0xFFU);
+            reg[word] = (reg[word] & ~mask) | (byte << shift);
+        }
+    }
+
+    [[nodiscard]] static i64 sign_extend(u64 value, unsigned bits) noexcept {
+        if (bits >= 64U) return std::bit_cast<i64>(value);
+        const unsigned shift = 64U - bits;
+        return std::bit_cast<i64>(value << shift) >> shift;
+    }
+
+    static void set_mask_bit(std::array<u32, ELEMENT_COUNT>& reg,
+                             std::size_t bit, bool value) noexcept {
+        const std::size_t word = bit / 32U;
+        const u32 mask = u32{1} << static_cast<unsigned>(bit % 32U);
+        if (value) reg[word] |= mask;
+        else reg[word] &= ~mask;
+    }
+
+    [[nodiscard]] static bool compare(Compare operation, u64 lhs, u64 rhs,
+                                      unsigned bits) noexcept {
+        lhs &= width_mask(bits);
+        rhs &= width_mask(bits);
         switch (operation) {
         case Compare::Equal: return lhs == rhs;
         case Compare::NotEqual: return lhs != rhs;
         case Compare::LessUnsigned: return lhs < rhs;
-        case Compare::LessSigned: return std::bit_cast<i32>(lhs) < std::bit_cast<i32>(rhs);
+        case Compare::LessSigned: return sign_extend(lhs, bits) < sign_extend(rhs, bits);
         case Compare::LessEqualUnsigned: return lhs <= rhs;
-        case Compare::LessEqualSigned: return std::bit_cast<i32>(lhs) <= std::bit_cast<i32>(rhs);
+        case Compare::LessEqualSigned: return sign_extend(lhs, bits) <= sign_extend(rhs, bits);
         case Compare::GreaterUnsigned: return lhs > rhs;
-        case Compare::GreaterSigned: return std::bit_cast<i32>(lhs) > std::bit_cast<i32>(rhs);
+        case Compare::GreaterSigned: return sign_extend(lhs, bits) > sign_extend(rhs, bits);
         }
         return false;
     }
 
-    static void apply_tail_agnostic(std::array<u32, ELEMENT_COUNT>& destination,
-                                    bool tail_agnostic, u64 vl) noexcept {
-        if (tail_agnostic)
-            for (u64 i = vl; i < ELEMENT_COUNT; ++i)
-                destination[static_cast<std::size_t>(i)] = 0xFFFF'FFFFU;
+    [[nodiscard]] static u64 apply(Operation operation, u64 lhs, u64 rhs,
+                                   unsigned bits) noexcept {
+        const u64 mask = width_mask(bits);
+        lhs &= mask;
+        rhs &= mask;
+        const unsigned shift = static_cast<unsigned>(rhs & (bits - 1U));
+        switch (operation) {
+        case Operation::Add: return (lhs + rhs) & mask;
+        case Operation::Subtract: return (lhs - rhs) & mask;
+        case Operation::ReverseSubtract: return (rhs - lhs) & mask;
+        case Operation::Multiply: return (lhs * rhs) & mask;
+        case Operation::BitAnd: return lhs & rhs;
+        case Operation::BitOr: return lhs | rhs;
+        case Operation::BitXor: return lhs ^ rhs;
+        case Operation::MinUnsigned: return lhs < rhs ? lhs : rhs;
+        case Operation::MinSigned: return sign_extend(lhs, bits) < sign_extend(rhs, bits) ? lhs : rhs;
+        case Operation::MaxUnsigned: return lhs > rhs ? lhs : rhs;
+        case Operation::MaxSigned: return sign_extend(lhs, bits) > sign_extend(rhs, bits) ? lhs : rhs;
+        case Operation::ShiftLeft: return (lhs << shift) & mask;
+        case Operation::ShiftRightLogical: return lhs >> shift;
+        case Operation::ShiftRightArithmetic:
+            return static_cast<u64>(sign_extend(lhs, bits) >> shift) & mask;
+        }
+        return 0;
     }
 
-    static address_t strided_address(address_t base, u64 stride, u64 index) noexcept {
-        return base + stride * index;
+    static void apply_tail_agnostic(std::array<u32, ELEMENT_COUNT>& destination,
+                                    bool tail_agnostic, u64 vl,
+                                    std::size_t bytes, unsigned bits) noexcept {
+        if (tail_agnostic) {
+            const u64 all_ones = width_mask(bits);
+            for (std::size_t i = static_cast<std::size_t>(vl);
+                 i < VLEN_BITS / (bytes * 8U); ++i)
+                write_bytes(destination, i * bytes, bytes, all_ones);
+        }
     }
 };
 

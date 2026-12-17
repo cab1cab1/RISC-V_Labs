@@ -49,6 +49,17 @@ namespace {
     return std::bit_cast<u64>(static_cast<i64>(std::bit_cast<std::int32_t>(value)));
 }
 
+[[nodiscard]] constexpr bool is_vector_load_opcode(Opcode op) noexcept {
+    return op == Opcode::Vle8 || op == Opcode::Vle16 || op == Opcode::Vle32 || op == Opcode::Vle64 ||
+        op == Opcode::Vle8Strided || op == Opcode::Vle16Strided ||
+        op == Opcode::Vle32Strided || op == Opcode::Vle64Strided;
+}
+[[nodiscard]] constexpr bool is_vector_store_opcode(Opcode op) noexcept {
+    return op == Opcode::Vse8 || op == Opcode::Vse16 || op == Opcode::Vse32 || op == Opcode::Vse64 ||
+        op == Opcode::Vse8Strided || op == Opcode::Vse16Strided ||
+        op == Opcode::Vse32Strided || op == Opcode::Vse64Strided;
+}
+
 } // namespace
 
 u64 Registers::read(u8 index) const {
@@ -104,24 +115,43 @@ Instruction Decoder::decode(u32 raw) const {
         default: break;
         }
         break;
-    case 0x07:
+    case 0x07: {
         out.immediate = imm_i(raw);
-        if (out.funct3 == 2) out.opcode = Opcode::Flw;
-        else if (out.funct3 == 3) out.opcode = Opcode::Fld;
-        else if (out.funct3 == 6 && bits(raw, 31, 26) == 0 && bits(raw, 24, 20) == 0)
-            out.opcode = Opcode::Vle32;
-        else if (out.funct3 == 6 && bits(raw, 31, 26) == 2)
-            out.opcode = Opcode::Vle32Strided;
+        if (out.funct3 == 2) { out.opcode = Opcode::Flw; break; }
+        if (out.funct3 == 3) { out.opcode = Opcode::Fld; break; }
+        // nf=0, mew=0; mop=00 is unit stride, mop=10 is strided.
+        if (bits(raw, 31, 28) != 0) break;
+        const u8 mop = static_cast<u8>(bits(raw, 27, 26));
+        const bool unit = mop == 0U && bits(raw, 24, 20) == 0;
+        const bool strided = mop == 2U;
+        if (!unit && !strided) break;
+        switch (out.funct3) {
+        case 0: out.opcode = unit ? Opcode::Vle8 : Opcode::Vle8Strided; break;
+        case 5: out.opcode = unit ? Opcode::Vle16 : Opcode::Vle16Strided; break;
+        case 6: out.opcode = unit ? Opcode::Vle32 : Opcode::Vle32Strided; break;
+        case 7: out.opcode = unit ? Opcode::Vle64 : Opcode::Vle64Strided; break;
+        default: break;
+        }
         break;
-    case 0x27:
+    }
+    case 0x27: {
         out.immediate = imm_s(raw);
-        if (out.funct3 == 2) out.opcode = Opcode::Fsw;
-        else if (out.funct3 == 3) out.opcode = Opcode::Fsd;
-        else if (out.funct3 == 6 && bits(raw, 31, 26) == 0)
-            out.opcode = Opcode::Vse32;
-        else if (out.funct3 == 6 && bits(raw, 31, 26) == 2)
-            out.opcode = Opcode::Vse32Strided;
+        if (out.funct3 == 2) { out.opcode = Opcode::Fsw; break; }
+        if (out.funct3 == 3) { out.opcode = Opcode::Fsd; break; }
+        if (bits(raw, 31, 28) != 0) break;
+        const u8 mop = static_cast<u8>(bits(raw, 27, 26));
+        const bool unit = mop == 0U;
+        const bool strided = mop == 2U;
+        if (!unit && !strided) break;
+        switch (out.funct3) {
+        case 0: out.opcode = unit ? Opcode::Vse8 : Opcode::Vse8Strided; break;
+        case 5: out.opcode = unit ? Opcode::Vse16 : Opcode::Vse16Strided; break;
+        case 6: out.opcode = unit ? Opcode::Vse32 : Opcode::Vse32Strided; break;
+        case 7: out.opcode = unit ? Opcode::Vse64 : Opcode::Vse64Strided; break;
+        default: break;
+        }
         break;
+    }
     case 0x43: case 0x47: case 0x4B: case 0x4F: {
         const u8 fmt = static_cast<u8>(bits(raw, 26, 25));
         if (fmt > 1U) break;
@@ -892,50 +922,59 @@ void CPU::step() {
                 ((ins.raw >> 25U) & 1U) != 0);
             break;
         }
-        case Opcode::Vle32:
+        case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
+        case Opcode::Vle8Strided: case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided: case Opcode::Vle64Strided:
+        case Opcode::Vse8: case Opcode::Vse16: case Opcode::Vse32: case Opcode::Vse64:
+        case Opcode::Vse8Strided: case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided: case Opcode::Vse64Strided: {
+            const bool store = ins.opcode == Opcode::Vse8 || ins.opcode == Opcode::Vse16 ||
+                ins.opcode == Opcode::Vse32 || ins.opcode == Opcode::Vse64 ||
+                ins.opcode == Opcode::Vse8Strided || ins.opcode == Opcode::Vse16Strided ||
+                ins.opcode == Opcode::Vse32Strided || ins.opcode == Opcode::Vse64Strided;
+            const bool strided = ins.opcode == Opcode::Vle8Strided ||
+                ins.opcode == Opcode::Vle16Strided || ins.opcode == Opcode::Vle32Strided ||
+                ins.opcode == Opcode::Vle64Strided || ins.opcode == Opcode::Vse8Strided ||
+                ins.opcode == Opcode::Vse16Strided || ins.opcode == Opcode::Vse32Strided ||
+                ins.opcode == Opcode::Vse64Strided;
+            const std::size_t width = (ins.opcode == Opcode::Vle8 || ins.opcode == Opcode::Vle8Strided ||
+                ins.opcode == Opcode::Vse8 || ins.opcode == Opcode::Vse8Strided) ? 1U :
+                (ins.opcode == Opcode::Vle16 || ins.opcode == Opcode::Vle16Strided ||
+                 ins.opcode == Opcode::Vse16 || ins.opcode == Opcode::Vse16Strided) ? 2U :
+                (ins.opcode == Opcode::Vle32 || ins.opcode == Opcode::Vle32Strided ||
+                 ins.opcode == Opcode::Vse32 || ins.opcode == Opcode::Vse32Strided) ? 4U : 8U;
+            const i64 stride = strided ? std::bit_cast<i64>(b) : static_cast<i64>(width);
             fault_address = a;
-            if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector load");
-            vector_unit_.load32(ins.rd, a,
-                [this, &fault_address](address_t address) {
-                    fault_address = address;
-                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
-                }, ((ins.raw >> 25U) & 1U) != 0);
+            if (!store) {
+                vector_unit_.load_elements(ins.rd, a, stride, width,
+                    [this, &fault_address](address_t address, std::size_t element_width) -> u64 {
+                        fault_address = address;
+                        if (element_width == 1U) return coherent_ ? coherent_->read8(core_id_, address) : memory_.read8(address);
+                        if (element_width == 2U) return coherent_ ? coherent_->read16(core_id_, address) : memory_.read16(address);
+                        if (element_width == 4U) return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
+                        return coherent_ ? coherent_->read64(core_id_, address) : memory_.read64(address);
+                    }, ((ins.raw >> 25U) & 1U) != 0);
+            } else {
+                vector_unit_.store_elements(ins.rd, a, stride, width,
+                    [this, &fault_address](address_t address, u64 value, std::size_t element_width) {
+                        fault_address = address;
+                        if (element_width == 1U) {
+                            if (coherent_) coherent_->write8(core_id_, address, static_cast<u8>(value));
+                            else memory_.write8(address, static_cast<u8>(value));
+                        } else if (element_width == 2U) {
+                            if (coherent_) coherent_->write16(core_id_, address, static_cast<u16>(value));
+                            else memory_.write16(address, static_cast<u16>(value));
+                        } else if (element_width == 4U) {
+                            if (coherent_) coherent_->write32(core_id_, address, static_cast<u32>(value));
+                            else memory_.write32(address, static_cast<u32>(value));
+                        } else {
+                            if (coherent_) coherent_->write64(core_id_, address, value);
+                            else memory_.write64(address, value);
+                        }
+                    }, ((ins.raw >> 25U) & 1U) != 0);
+            }
             break;
-        case Opcode::Vse32:
-            fault_address = a;
-            if ((a & 3U) != 0) throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned RVV vector store");
-            vector_unit_.store32(ins.rd, a,
-                [this, &fault_address](address_t address) {
-                    fault_address = address;
-                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
-                },
-                [this, &fault_address](address_t address, u32 value) {
-                    fault_address = address;
-                    if (coherent_) coherent_->write32(core_id_, address, value);
-                    else memory_.write32(address, value);
-                }, ((ins.raw >> 25U) & 1U) != 0);
-            break;
-        case Opcode::Vle32Strided:
-            fault_address = a;
-            vector_unit_.load32_strided(ins.rd, a, b,
-                [this, &fault_address](address_t address) {
-                    fault_address = address;
-                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
-                }, ((ins.raw >> 25U) & 1U) != 0);
-            break;
-        case Opcode::Vse32Strided:
-            fault_address = a;
-            vector_unit_.store32_strided(ins.rd, a, b,
-                [this, &fault_address](address_t address) {
-                    fault_address = address;
-                    return coherent_ ? coherent_->read32(core_id_, address) : memory_.read32(address);
-                },
-                [this, &fault_address](address_t address, u32 value) {
-                    fault_address = address;
-                    if (coherent_) coherent_->write32(core_id_, address, value);
-                    else memory_.write32(address, value);
-                }, ((ins.raw >> 25U) & 1U) != 0);
-            break;
+        }
         case Opcode::Fence: break;
         case Opcode::Ebreak: halted_ = true; break;
         case Opcode::Invalid: throw DecodeError("Invalid instruction");
@@ -963,12 +1002,11 @@ void CPU::step() {
                 active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
                 active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
                 active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld ||
-                active_opcode == Opcode::Vle32 || active_opcode == Opcode::Vle32Strided)
+                is_vector_load_opcode(active_opcode))
                 cause = TrapCause::LoadAddressMisaligned;
             else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
                      active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw ||
-                     active_opcode == Opcode::Fsd || active_opcode == Opcode::Vse32 ||
-                     active_opcode == Opcode::Vse32Strided)
+                     active_opcode == Opcode::Fsd || is_vector_store_opcode(active_opcode))
                 cause = TrapCause::StoreAddressMisaligned;
             else
                 cause = TrapCause::InstructionAddressMisaligned;
@@ -980,11 +1018,11 @@ void CPU::step() {
                 active_opcode == Opcode::Lw || active_opcode == Opcode::Ld ||
                 active_opcode == Opcode::Lbu || active_opcode == Opcode::Lhu ||
                 active_opcode == Opcode::Lwu || active_opcode == Opcode::Flw || active_opcode == Opcode::Fld ||
-                active_opcode == Opcode::Vle32)
+                is_vector_load_opcode(active_opcode))
                 cause = TrapCause::LoadAccessFault;
             else if (active_opcode == Opcode::Sb || active_opcode == Opcode::Sh ||
                      active_opcode == Opcode::Sw || active_opcode == Opcode::Sd || active_opcode == Opcode::Fsw ||
-                     active_opcode == Opcode::Fsd || active_opcode == Opcode::Vse32)
+                     active_opcode == Opcode::Fsd || is_vector_store_opcode(active_opcode))
                 cause = TrapCause::StoreAccessFault;
             else
                 cause = TrapCause::InstructionAccessFault;

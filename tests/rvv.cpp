@@ -121,13 +121,43 @@ int main() {
     register_config.run(8);
     if (register_config.vector_unit().vl() != 4U || register_config.vector_unit().vill()) return fail(14);
 
-    // Unsupported SEW configurations set vill and force vl=0.
+    // Reserved LMUL configurations set vill and force vl=0.
     memory::Memory invalid_memory(32);
     invalid_memory.write32(0, 0x00100073U);
     cpu::CPU invalid(invalid_memory);
-    if (invalid.vector_unit().configure(4, 0x00) != 0U) return fail(5);
+    if (invalid.vector_unit().configure(4, 0x01) != 0U) return fail(5);
     if (!invalid.vector_unit().vill()) return fail(6);
 
+
+    // SEW is selected by VTYPE and packs elements little-endian in each register.
+    cpu::RVVUnit narrow;
+    if (narrow.configure(16, 0x00) != 16U || narrow.sew_bits() != 8U) return fail(57);
+    narrow.write(1, {0x04030201U, 0x08070605U, 0x0C0B0A09U, 0x100F0E0DU});
+    narrow.write(2, {0x01010101U, 0x01010101U, 0x01010101U, 0x01010101U});
+    narrow.execute(cpu::RVVUnit::Operation::Add, 3, 2, 1, true);
+    if (narrow.read(3) != std::array<u32, 4>{0x05040302U, 0x09080706U,
+            0x0D0C0B0AU, 0x11100F0EU}) return fail(58);
+
+    cpu::RVVUnit halfwords;
+    if (halfwords.configure(8, 0x08) != 8U || halfwords.sew_bits() != 16U) return fail(59);
+    halfwords.write(1, {0x00040003U, 0x00020001U, 0x00080007U, 0x00060005U});
+    halfwords.write(2, {0x000A000AU, 0x000A000AU, 0x000A000AU, 0x000A000AU});
+    halfwords.execute(cpu::RVVUnit::Operation::Add, 3, 2, 1, true);
+    if (halfwords.read(3) != std::array<u32, 4>{0x000E000DU, 0x000C000BU,
+            0x00120011U, 0x0010000FU}) return fail(60);
+
+    cpu::RVVUnit doublewords;
+    if (doublewords.configure(2, 0x18) != 2U || doublewords.sew_bits() != 64U) return fail(61);
+    doublewords.write_element(1, 0, 0xFFFF'FFFF'FFFF'FFFFULL);
+    doublewords.write_element(1, 1, 0x7FFF'FFFF'FFFF'FFFFULL);
+    doublewords.write_element(2, 0, 1U);
+    doublewords.write_element(2, 1, 1U);
+    doublewords.execute(cpu::RVVUnit::Operation::Add, 3, 2, 1, true);
+    if (doublewords.read_element(3, 0) != 0U ||
+        doublewords.read_element(3, 1) != 0x8000'0000'0000'0000ULL) return fail(62);
+
+    cpu::RVVUnit fractional;
+    if (fractional.configure(99, 0x07) != 8U || fractional.vlmax() != 8U) return fail(63);
 
     // Vector memory operations on an attached core must participate in the
     // shared coherent-memory protocol, not bypass it through backing memory.

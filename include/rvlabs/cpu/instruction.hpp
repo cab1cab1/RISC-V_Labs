@@ -73,7 +73,9 @@ enum class Opcode : u8 {
     VshiftLeftVX, VshiftRightVX, VshiftRightArithmeticVX,
     VshiftLeftVI, VshiftRightVI, VshiftRightArithmeticVI,
     VmseqVV, VmsneVV, VmsltuVV, VmsltVV, VmsleuVV, VmsleVV, VmsgtuVV, VmsgtVV,
-    Vle32, Vse32, Vle32Strided, Vse32Strided,
+    Vle8, Vle16, Vle32, Vle64, Vse8, Vse16, Vse32, Vse64,
+    Vle8Strided, Vle16Strided, Vle32Strided, Vle64Strided,
+    Vse8Strided, Vse16Strided, Vse32Strided, Vse64Strided,
 
     Addiw,
     Slliw,
