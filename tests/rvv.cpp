@@ -58,6 +58,18 @@ using rvlabs::u32;
     return ((csr & 0xFFFU) << 20U) | ((rs1 & 31U) << 15U) |
         ((funct3 & 7U) << 12U) | ((rd & 31U) << 7U) | 0x73U;
 }
+[[nodiscard]] constexpr u32 vector_load(unsigned width, unsigned vd, unsigned base,
+                                         unsigned mop = 0, unsigned stride = 0) {
+    return ((mop & 3U) << 26U) | (1U << 25U) | ((stride & 31U) << 20U) |
+        ((base & 31U) << 15U) | ((width & 7U) << 12U) |
+        ((vd & 31U) << 7U) | 0x07U;
+}
+[[nodiscard]] constexpr u32 vector_store(unsigned width, unsigned vs3, unsigned base,
+                                          unsigned mop = 0, unsigned stride = 0) {
+    return ((mop & 3U) << 26U) | (1U << 25U) | ((stride & 31U) << 20U) |
+        ((base & 31U) << 15U) | ((width & 7U) << 12U) |
+        ((vs3 & 31U) << 7U) | 0x27U;
+}
 
 int main() {
     using namespace rvlabs;
@@ -158,6 +170,73 @@ int main() {
 
     cpu::RVVUnit fractional;
     if (fractional.configure(99, 0x07) != 8U || fractional.vlmax() != 8U) return fail(63);
+
+    // Instruction-level vector loads/stores cover the supported element widths.
+    memory::Memory byte_memory(256);
+    for (u32 i = 0; i < 16U; ++i) byte_memory.write8(64U + i, static_cast<u8>(i + 1U));
+    byte_memory.write32(0, 0x01000093U); // AVL=16
+    byte_memory.write32(4, 0x04000113U); // x2=64
+    byte_memory.write32(8, 0x06000193U); // x3=96
+    byte_memory.write32(12, vsetvli(0, 1, 0x00)); // e8,m1
+    byte_memory.write32(16, vector_load(0, 4, 2));
+    byte_memory.write32(20, vector_store(0, 4, 3));
+    byte_memory.write32(24, 0x00100073U);
+    cpu::CPU byte_cpu(byte_memory);
+    byte_cpu.run(20);
+    if (byte_cpu.vector_unit().read(4) != std::array<u32, 4>{
+            0x04030201U, 0x08070605U, 0x0C0B0A09U, 0x100F0E0DU}) return fail(64);
+    for (u32 i = 0; i < 16U; ++i)
+        if (byte_memory.read8(96U + i) != static_cast<u8>(i + 1U)) return fail(65);
+
+    memory::Memory half_memory(256);
+    for (u32 i = 0; i < 8U; ++i) half_memory.write16(64U + i * 2U, static_cast<u16>(0x1200U + i));
+    half_memory.write32(0, 0x00800093U); // AVL=8
+    half_memory.write32(4, 0x04000113U);
+    half_memory.write32(8, 0x06000193U);
+    half_memory.write32(12, vsetvli(0, 1, 0x08)); // e16,m1
+    half_memory.write32(16, vector_load(5, 4, 2));
+    half_memory.write32(20, vector_store(5, 4, 3));
+    half_memory.write32(24, 0x00100073U);
+    cpu::CPU half_cpu(half_memory);
+    half_cpu.run(20);
+    for (u32 i = 0; i < 8U; ++i)
+        if (half_memory.read16(96U + i * 2U) != static_cast<u16>(0x1200U + i)) return fail(66);
+
+    memory::Memory double_memory(256);
+    double_memory.write64(64, 0x0123456789ABCDEFULL);
+    double_memory.write64(72, 0xFEDCBA9876543210ULL);
+    double_memory.write32(0, 0x00200093U); // AVL=2
+    double_memory.write32(4, 0x04000113U);
+    double_memory.write32(8, 0x06000193U);
+    double_memory.write32(12, vsetvli(0, 1, 0x18)); // e64,m1
+    double_memory.write32(16, vector_load(7, 4, 2));
+    double_memory.write32(20, vector_store(7, 4, 3));
+    double_memory.write32(24, 0x00100073U);
+    cpu::CPU double_cpu(double_memory);
+    double_cpu.run(20);
+    if (double_memory.read64(96) != 0x0123456789ABCDEFULL ||
+        double_memory.read64(104) != 0xFEDCBA9876543210ULL) return fail(67);
+
+    // Strided e16 load preserves lane order and the signed byte stride.
+    memory::Memory narrow_stride_memory(256);
+    narrow_stride_memory.write16(64, 0x1111U);
+    narrow_stride_memory.write16(68, 0x2222U);
+    narrow_stride_memory.write16(72, 0x3333U);
+    narrow_stride_memory.write16(76, 0x4444U);
+    narrow_stride_memory.write32(0, 0x00400093U); // AVL=4
+    narrow_stride_memory.write32(4, 0x04000113U); // base=64
+    narrow_stride_memory.write32(8, 0x00400193U); // stride=4
+    narrow_stride_memory.write32(12, 0x06000293U); // output base=96
+    narrow_stride_memory.write32(16, vsetvli(0, 1, 0x08));
+    narrow_stride_memory.write32(20, vector_load(5, 4, 2, 2, 3));
+    narrow_stride_memory.write32(24, vector_store(5, 4, 5));
+    narrow_stride_memory.write32(28, 0x00100073U);
+    cpu::CPU narrow_stride_cpu(narrow_stride_memory);
+    narrow_stride_cpu.run(20);
+    if (narrow_stride_memory.read16(96) != 0x1111U ||
+        narrow_stride_memory.read16(98) != 0x2222U ||
+        narrow_stride_memory.read16(100) != 0x3333U ||
+        narrow_stride_memory.read16(102) != 0x4444U) return fail(68);
 
     // Vector memory operations on an attached core must participate in the
     // shared coherent-memory protocol, not bypass it through backing memory.

@@ -130,7 +130,7 @@ public:
     [[nodiscard]] u64 read_element(u8 reg, std::size_t index) const {
         validate_register(reg);
         const std::size_t bytes = element_bytes();
-        if (bytes == 0 || index >= VLEN_BITS / (bytes * 8U))
+        if (bytes == 0 || index >= vlmax())
             throw std::out_of_range("RVV element index out of range");
         return read_bytes(reg, index * bytes, bytes);
     }
@@ -138,7 +138,7 @@ public:
     void write_element(u8 reg, std::size_t index, u64 value) {
         validate_register(reg);
         const std::size_t bytes = element_bytes();
-        if (bytes == 0 || index >= VLEN_BITS / (bytes * 8U))
+        if (bytes == 0 || index >= vlmax())
             throw std::out_of_range("RVV element index out of range");
         write_bytes(reg, index * bytes, bytes, value);
     }
@@ -166,7 +166,7 @@ public:
             write_bytes(destination, static_cast<std::size_t>(i) * bytes, bytes,
                 apply(operation, left, right, bits));
         }
-        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits);
+        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, vlmax());
         registers_[vd] = destination;
         vstart_ = 0;
     }
@@ -195,7 +195,7 @@ public:
                 : apply(operation, element, scalar, bits);
             write_bytes(destination, static_cast<std::size_t>(i) * bytes, bytes, value);
         }
-        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits);
+        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, vlmax());
         registers_[vd] = destination;
         vstart_ = 0;
     }
@@ -238,6 +238,8 @@ public:
         require_supported();
         validate_register(vd);
         validate_memory_width(bytes);
+        if (bytes != element_bytes())
+            throw Error(ErrorCode::IllegalOperation, "Vector load EEW must match the active SEW in this execution model");
         auto destination = registers_[vd];
         const u32 mask_bits = registers_[0][0];
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
@@ -260,7 +262,7 @@ public:
             }
         }
         apply_tail_agnostic(destination, (vtype_ & (u16{1} << 6U)) != 0,
-            vl_, element_bytes(), sew_bits());
+            vl_, element_bytes(), sew_bits(), vlmax());
         registers_[vd] = destination;
         vstart_ = 0;
     }
@@ -271,6 +273,8 @@ public:
         require_supported();
         validate_register(vs3);
         validate_memory_width(bytes);
+        if (bytes != element_bytes())
+            throw Error(ErrorCode::IllegalOperation, "Vector store EEW must match the active SEW in this execution model");
         const auto source = registers_[vs3];
         const u32 mask_bits = registers_[0][0];
         const std::size_t element_size = element_bytes();
@@ -429,11 +433,12 @@ private:
 
     static void apply_tail_agnostic(std::array<u32, ELEMENT_COUNT>& destination,
                                     bool tail_agnostic, u64 vl,
-                                    std::size_t bytes, unsigned bits) noexcept {
+                                    std::size_t bytes, unsigned bits,
+                                    std::size_t maximum) noexcept {
         if (tail_agnostic) {
             const u64 all_ones = width_mask(bits);
             for (std::size_t i = static_cast<std::size_t>(vl);
-                 i < VLEN_BITS / (bytes * 8U); ++i)
+                 i < maximum; ++i)
                 write_bytes(destination, i * bytes, bytes, all_ones);
         }
     }

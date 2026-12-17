@@ -815,7 +815,12 @@ void PipelineCPU::tick() {
         case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
         case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV: case Opcode::VmsltVV:
         case Opcode::VmsleuVV: case Opcode::VmsleVV: case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
-        case Opcode::Vle32: case Opcode::Vse32: case Opcode::Vle32Strided: case Opcode::Vse32Strided:
+        case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
+        case Opcode::Vle8Strided: case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided: case Opcode::Vle64Strided:
+        case Opcode::Vse8: case Opcode::Vse16: case Opcode::Vse32: case Opcode::Vse64:
+        case Opcode::Vse8Strided: case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided: case Opcode::Vse64Strided:
             throw DecodeError("RVV instructions are not supported by the five-stage pipeline");
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
