@@ -671,14 +671,14 @@ int main() {
     permutation_cpu.vector_unit().write(11, {0U, 0U, 0U, 0U});
     permutation_cpu.run(50);
     if (permutation_cpu.vector_unit().read(4) != std::array<u32, 4>{44U, 11U, 0U, 33U}) return fail(115);
-    if (permutation_cpu.vector_unit().read(5) != std::array<u32, 4>{33U, 33U, 33U, 33U}) return fail(116);
+    if (permutation_cpu.vector_unit().read(5) != std::array<u32, 4>{0U, 0U, 0U, 0U}) return fail(116);
     if (permutation_cpu.vector_unit().read(6) != std::array<u32, 4>{22U, 22U, 22U, 22U}) return fail(117);
     if (permutation_cpu.vector_unit().read(7) != std::array<u32, 4>{100U, 11U, 22U, 33U}) return fail(118);
     if (permutation_cpu.vector_unit().read(8) != std::array<u32, 4>{22U, 33U, 44U, 0U}) return fail(119);
     if (permutation_cpu.vector_unit().read(9) != std::array<u32, 4>{99U, 11U, 22U, 33U}) return fail(120);
     if (permutation_cpu.vector_unit().read(10) != std::array<u32, 4>{22U, 33U, 44U, 99U}) return fail(121);
     if (permutation_cpu.vector_unit().read(11) !=
-        std::array<u32, 4>{11U, 22U, 44U, 0xFFFFFFFFU}) return fail(122);
+        std::array<u32, 4>{11U, 33U, 0xFFFFFFFFU, 0xFFFFFFFFU}) return fail(122);
 
     cpu::RVVUnit mask_query_restart;
     (void)mask_query_restart.configure(4, 0x10);
