@@ -300,6 +300,109 @@ public:
         vstart_ = 0;
     }
 
+    enum class MaskPrefix { BeforeFirst, OnlyFirst, ThroughFirst };
+
+    void execute_mask_prefix(MaskPrefix operation, u8 vd, u8 vs2, bool unmasked) {
+        require_supported();
+        validate_register(vd);
+        validate_register(vs2);
+        if (vd == vs2 || (!unmasked && vd == 0U))
+            throw Error(ErrorCode::IllegalOperation, "Mask prefix destination overlaps a source mask");
+        if (vstart_ != 0)
+            throw Error(ErrorCode::IllegalOperation, "Mask prefix instructions require vstart=0");
+        if (vl_ == 0U) return;
+
+        const auto source = registers_[vs2];
+        const auto predicate = registers_[0];
+        auto destination = registers_[vd];
+        const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
+        bool found_first = false;
+        for (u64 i = 0; i < vl_; ++i) {
+            const std::size_t bit = static_cast<std::size_t>(i);
+            const bool active = unmasked || read_mask_bit(predicate, bit);
+            if (!active) {
+                if (mask_agnostic) set_mask_bit(destination, bit, true);
+                continue;
+            }
+            const bool source_set = read_mask_bit(source, bit);
+            bool result = false;
+            if (!found_first) {
+                if (source_set) {
+                    found_first = true;
+                    result = operation != MaskPrefix::BeforeFirst;
+                } else {
+                    result = operation != MaskPrefix::OnlyFirst;
+                }
+            }
+            set_mask_bit(destination, bit, result);
+        }
+        // Mask destination tails are always tail-agnostic, independent of vta.
+        for (std::size_t bit = static_cast<std::size_t>(vl_); bit < tail_limit(); ++bit)
+            set_mask_bit(destination, bit, true);
+        registers_[vd] = destination;
+        vstart_ = 0;
+    }
+
+    void execute_iota(u8 vd, u8 vs2, bool unmasked) {
+        require_supported();
+        validate_vector_group(vd);
+        validate_register(vs2);
+        if (vstart_ != 0)
+            throw Error(ErrorCode::IllegalOperation, "viota.m requires vstart=0");
+        if (vl_ == 0U) return;
+        if (vector_group_overlaps_register(vd, vs2) ||
+            (!unmasked && vector_group_overlaps_register(vd, 0U)))
+            throw Error(ErrorCode::IllegalOperation, "viota.m destination overlaps a source mask");
+
+        const auto source = registers_[vs2];
+        const auto predicate = registers_[0];
+        auto destination = read_group(vd);
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
+        const u64 mask = width_mask(bits);
+        const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
+        u64 prefix_count = 0;
+        for (u64 i = 0; i < vl_; ++i) {
+            const std::size_t lane = static_cast<std::size_t>(i);
+            const bool active = unmasked || read_mask_bit(predicate, lane);
+            if (active) {
+                write_bytes(destination, lane * bytes, bytes, prefix_count & mask);
+            } else if (mask_agnostic) {
+                write_bytes(destination, lane * bytes, bytes, mask);
+            }
+            if (read_mask_bit(source, lane) && active) ++prefix_count;
+        }
+        if ((vtype_ & (u16{1} << 6U)) != 0)
+            apply_tail_agnostic(destination, true, vl_, bytes, bits, tail_limit());
+        write_group(vd, destination);
+        vstart_ = 0;
+    }
+
+    void execute_vid(u8 vd, bool unmasked) {
+        require_supported();
+        validate_vector_group(vd);
+        if (vector_group_overlaps_register(vd, 0U) && !unmasked)
+            throw Error(ErrorCode::IllegalOperation, "vid.v destination overlaps v0 while masked");
+        auto destination = read_group(vd);
+        const auto predicate = registers_[0];
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
+        const u64 mask = width_mask(bits);
+        const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
+        for (u64 i = vstart_; i < vl_; ++i) {
+            const std::size_t lane = static_cast<std::size_t>(i);
+            const bool active = unmasked || read_mask_bit(predicate, lane);
+            if (active)
+                write_bytes(destination, lane * bytes, bytes, i & mask);
+            else if (mask_agnostic)
+                write_bytes(destination, lane * bytes, bytes, mask);
+        }
+        if (vstart_ < vl_ && (vtype_ & (u16{1} << 6U)) != 0)
+            apply_tail_agnostic(destination, true, vl_, bytes, bits, tail_limit());
+        if (vstart_ < vl_) write_group(vd, destination);
+        vstart_ = 0;
+    }
+
     [[nodiscard]] u64 count_mask(u8 source_register, bool find_first,
                                   bool unmasked) const {
         require_supported();
@@ -510,6 +613,12 @@ private:
         if ((static_cast<std::size_t>(index) % count) != 0U ||
             static_cast<std::size_t>(index) + count > REGISTER_COUNT)
             throw Error(ErrorCode::IllegalOperation, "Misaligned or out-of-range RVV register group");
+    }
+
+    [[nodiscard]] bool vector_group_overlaps_register(u8 index, u8 reg) const {
+        const std::size_t count = group_register_count();
+        return static_cast<std::size_t>(reg) >= index &&
+            static_cast<std::size_t>(reg) < static_cast<std::size_t>(index) + count;
     }
 
     [[nodiscard]] VectorGroup read_group(u8 index) const {

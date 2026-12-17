@@ -430,6 +430,18 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x05: out.opcode = Opcode::VredminVS; break;
             case 0x06: out.opcode = Opcode::VredmaxuVS; break;
             case 0x07: out.opcode = Opcode::VredmaxVS; break;
+            case 0x14:
+                switch (out.rs1) {
+                case 1: out.opcode = Opcode::VmsbfM; break;
+                case 2: out.opcode = Opcode::VmsofM; break;
+                case 3: out.opcode = Opcode::VmsifM; break;
+                case 16: out.opcode = Opcode::ViotaM; break;
+                case 17:
+                    if (out.rs2 == 0) out.opcode = Opcode::VidV;
+                    break;
+                default: break;
+                }
+                break;
             case 0x18: out.opcode = Opcode::VmandnotMM; break;
             case 0x19: out.opcode = Opcode::VmandMM; break;
             case 0x1A: out.opcode = Opcode::VmorMM; break;
@@ -957,6 +969,20 @@ void CPU::step() {
                 ((ins.raw >> 25U) & 1U) != 0);
             break;
         }
+        case Opcode::VmsbfM: case Opcode::VmsofM: case Opcode::VmsifM: {
+            using Prefix = RVVUnit::MaskPrefix;
+            const Prefix operation = ins.opcode == Opcode::VmsbfM ? Prefix::BeforeFirst :
+                ins.opcode == Opcode::VmsofM ? Prefix::OnlyFirst : Prefix::ThroughFirst;
+            vector_unit_.execute_mask_prefix(operation, ins.rd, ins.rs2,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::ViotaM:
+            vector_unit_.execute_iota(ins.rd, ins.rs2, ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        case Opcode::VidV:
+            vector_unit_.execute_vid(ins.rd, ((ins.raw >> 25U) & 1U) != 0);
+            break;
         case Opcode::VmandnotMM: case Opcode::VmandMM: case Opcode::VmorMM: case Opcode::VmxorMM:
         case Opcode::VmornotMM: case Opcode::VmnandMM: case Opcode::VmnorMM: case Opcode::VmxnorMM: {
             using MaskOperation = RVVUnit::MaskOperation;

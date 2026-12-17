@@ -605,6 +605,51 @@ int main() {
     if (mask_query_cpu.registers().read(6) != 1U) return fail(105);
     if (mask_query_cpu.registers().read(7) != std::numeric_limits<u64>::max()) return fail(106);
 
+    // The prefix-mask instructions search only active source lanes.
+    memory::Memory prefix_memory(128);
+    prefix_memory.write32(0, 0x00400093U); // AVL=4
+    prefix_memory.write32(4, vsetvli(0, 1, 0x10));
+    prefix_memory.write32(8, vector_rr(0x14, 1, 2, 1, 4, 2)); // vmsbf.m
+    prefix_memory.write32(12, vector_rr(0x14, 1, 2, 2, 5, 2)); // vmsof.m
+    prefix_memory.write32(16, vector_rr(0x14, 1, 2, 3, 6, 2)); // vmsif.m
+    prefix_memory.write32(20, vector_rr(0x14, 1, 2, 16, 7, 2)); // viota.m
+    prefix_memory.write32(24, vector_rr(0x14, 1, 0, 17, 8, 2)); // vid.v
+    prefix_memory.write32(28, 0x00100073U);
+    cpu::CPU prefix_cpu(prefix_memory);
+    prefix_cpu.vector_unit().write(2, {0b0100U, 0U, 0U, 0U});
+    prefix_cpu.run(40);
+    if ((prefix_cpu.vector_unit().read(4)[0] & 0xFU) != 0b0011U) return fail(108);
+    if ((prefix_cpu.vector_unit().read(5)[0] & 0xFU) != 0b0100U) return fail(109);
+    if ((prefix_cpu.vector_unit().read(6)[0] & 0xFU) != 0b0111U) return fail(110);
+    if (prefix_cpu.vector_unit().read(7) != std::array<u32, 4>{0U, 0U, 1U, 1U}) return fail(111);
+    if (prefix_cpu.vector_unit().read(8) != std::array<u32, 4>{0U, 1U, 2U, 3U}) return fail(112);
+
+    // Masked viota counts only enabled source bits and preserves inactive lanes.
+    memory::Memory masked_iota_memory(128);
+    masked_iota_memory.write32(0, 0x00400093U); // AVL=4
+    masked_iota_memory.write32(4, vsetvli(0, 1, 0x10));
+    masked_iota_memory.write32(8, vector_rr(0x14, 0, 2, 16, 9, 2));
+    masked_iota_memory.write32(12, 0x00100073U);
+    cpu::CPU masked_iota_cpu(masked_iota_memory);
+    masked_iota_cpu.vector_unit().write(0, {0b0111U, 0U, 0U, 0U});
+    masked_iota_cpu.vector_unit().write(2, {0b1010U, 0U, 0U, 0U});
+    masked_iota_cpu.vector_unit().write(9, {77U, 77U, 77U, 77U});
+    masked_iota_cpu.run(20);
+    if (masked_iota_cpu.vector_unit().read(9) != std::array<u32, 4>{0U, 0U, 1U, 77U}) return fail(113);
+
+    // A set bit in a masked-off source lane is ignored by vmsbf.m.
+    memory::Memory masked_prefix_memory(128);
+    masked_prefix_memory.write32(0, 0x00400093U);
+    masked_prefix_memory.write32(4, vsetvli(0, 1, 0x10));
+    masked_prefix_memory.write32(8, vector_rr(0x14, 0, 2, 1, 8, 2));
+    masked_prefix_memory.write32(12, 0x00100073U);
+    cpu::CPU masked_prefix_cpu(masked_prefix_memory);
+    masked_prefix_cpu.vector_unit().write(0, {0b1011U, 0U, 0U, 0U});
+    masked_prefix_cpu.vector_unit().write(2, {0b0100U, 0U, 0U, 0U});
+    masked_prefix_cpu.vector_unit().write(8, {0U, 0U, 0U, 0U});
+    masked_prefix_cpu.run(20);
+    if ((masked_prefix_cpu.vector_unit().read(8)[0] & 0xFU) != 0b1011U) return fail(114);
+
     cpu::RVVUnit mask_query_restart;
     (void)mask_query_restart.configure(4, 0x10);
     mask_query_restart.write_csr(cpu::RVVUnit::VSTART, 1);

@@ -80,6 +80,7 @@ enum class Opcode : u8 {
     VmandnotMM, VmandMM, VmorMM, VmxorMM,
     VmornotMM, VmnandMM, VmnorMM, VmxnorMM,
     VcpopM, VfirstM,
+    VmsbfM, VmsofM, VmsifM, ViotaM, VidV,
     Vle8, Vle16, Vle32, Vle64, Vse8, Vse16, Vse32, Vse64,
     Vle8Strided, Vle16Strided, Vle32Strided, Vle64Strided,
     Vse8Strided, Vse16Strided, Vse32Strided, Vse64Strided,
