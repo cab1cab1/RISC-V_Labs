@@ -420,8 +420,15 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x29: out.opcode = Opcode::VshiftRightArithmeticVV; break;
             default: break;
             }
-        } else if (out.funct3 == 2 && funct6 == 0x25) {
-            out.opcode = Opcode::VmulVV;
+        } else if (out.funct3 == 2) {
+            switch (funct6) {
+            case 0x20: out.opcode = Opcode::VdivuVV; break;
+            case 0x21: out.opcode = Opcode::VdivVV; break;
+            case 0x22: out.opcode = Opcode::VremuVV; break;
+            case 0x23: out.opcode = Opcode::VremVV; break;
+            case 0x25: out.opcode = Opcode::VmulVV; break;
+            default: break;
+            }
         } else if (out.funct3 == 3) {
             switch (funct6) {
             case 0x00: out.opcode = Opcode::VaddVI; break;
@@ -450,8 +457,15 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x29: out.opcode = Opcode::VshiftRightArithmeticVX; break;
             default: break;
             }
-        } else if (out.funct3 == 6 && funct6 == 0x25) {
-            out.opcode = Opcode::VmulVX;
+        } else if (out.funct3 == 6) {
+            switch (funct6) {
+            case 0x20: out.opcode = Opcode::VdivuVX; break;
+            case 0x21: out.opcode = Opcode::VdivVX; break;
+            case 0x22: out.opcode = Opcode::VremuVX; break;
+            case 0x23: out.opcode = Opcode::VremVX; break;
+            case 0x25: out.opcode = Opcode::VmulVX; break;
+            default: break;
+            }
         }
         break;
     }
@@ -852,8 +866,10 @@ void CPU::step() {
             write_rd = true;
             break;
         case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+        case Opcode::VdivuVV: case Opcode::VdivVV: case Opcode::VremuVV: case Opcode::VremVV:
         case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
         case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+        case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
         case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
         case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
         case Opcode::VorVI: case Opcode::VxorVI:
@@ -867,6 +883,10 @@ void CPU::step() {
             switch (ins.opcode) {
             case Opcode::VsubVV: case Opcode::VsubVX: operation = Op::Subtract; break;
             case Opcode::VmulVV: case Opcode::VmulVX: operation = Op::Multiply; break;
+            case Opcode::VdivuVV: case Opcode::VdivuVX: operation = Op::DivideUnsigned; break;
+            case Opcode::VdivVV: case Opcode::VdivVX: operation = Op::DivideSigned; break;
+            case Opcode::VremuVV: case Opcode::VremuVX: operation = Op::RemainderUnsigned; break;
+            case Opcode::VremVV: case Opcode::VremVX: operation = Op::RemainderSigned; break;
             case Opcode::VandVV: case Opcode::VandVX: case Opcode::VandVI: operation = Op::BitAnd; break;
             case Opcode::VorVV: case Opcode::VorVX: case Opcode::VorVI: operation = Op::BitOr; break;
             case Opcode::VxorVV: case Opcode::VxorVX: case Opcode::VxorVI: operation = Op::BitXor; break;
@@ -882,7 +902,9 @@ void CPU::step() {
             default: break;
             }
             const bool vx = ins.opcode == Opcode::VaddVX || ins.opcode == Opcode::VsubVX ||
-                ins.opcode == Opcode::VmulVX || ins.opcode == Opcode::VandVX ||
+                ins.opcode == Opcode::VmulVX || ins.opcode == Opcode::VdivuVX ||
+                ins.opcode == Opcode::VdivVX || ins.opcode == Opcode::VremuVX ||
+                ins.opcode == Opcode::VremVX || ins.opcode == Opcode::VandVX ||
                 ins.opcode == Opcode::VorVX || ins.opcode == Opcode::VxorVX ||
                 ins.opcode == Opcode::VminuVX || ins.opcode == Opcode::VminVX ||
                 ins.opcode == Opcode::VmaxuVX || ins.opcode == Opcode::VmaxVX ||
@@ -893,12 +915,12 @@ void CPU::step() {
                 ins.opcode == Opcode::VxorVI || ins.opcode == Opcode::VshiftLeftVI ||
                 ins.opcode == Opcode::VshiftRightVI || ins.opcode == Opcode::VshiftRightArithmeticVI;
             if (vx) vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
-                static_cast<u32>(a), ((ins.raw >> 25U) & 1U) != 0);
+                a, ((ins.raw >> 25U) & 1U) != 0);
             else if (vi) {
                 i32 immediate = static_cast<i32>(ins.rs1 & 0x1FU);
                 if ((immediate & 0x10) != 0) immediate |= ~0x1F;
                 vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
-                    static_cast<u32>(immediate), ((ins.raw >> 25U) & 1U) != 0);
+                    static_cast<u64>(static_cast<i64>(immediate)), ((ins.raw >> 25U) & 1U) != 0);
             } else vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
                 ((ins.raw >> 25U) & 1U) != 0);
             break;

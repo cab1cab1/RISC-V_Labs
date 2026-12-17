@@ -437,6 +437,38 @@ int main() {
     if (restart_store.vstart() != 0U) return fail(55);
     if (restart_store_data != std::array<u32, 4>{101U, 202U, 303U, 404U}) return fail(56);
 
-    std::cout << "RVV bounded e32 subset tests passed.\n";
+    // Vector divide/remainder follow scalar integer extreme-input rules.
+    // Divide by zero returns all ones, remainder by zero returns the dividend.
+    memory::Memory divide_memory(128);
+    divide_memory.write32(0, 0x00400093U); // AVL=4
+    divide_memory.write32(4, 0x00300113U); // x2=3 (vector scalar divisor)
+    divide_memory.write32(8, vsetvli(0, 1, 0x10));
+    divide_memory.write32(12, vector_rr(0x20, 1, 2, 1, 4, 2)); // vdivu.vv
+    divide_memory.write32(16, vector_rr(0x21, 1, 2, 1, 5, 2)); // vdiv.vv
+    divide_memory.write32(20, vector_rr(0x22, 1, 2, 1, 6, 2)); // vremu.vv
+    divide_memory.write32(24, vector_rr(0x23, 1, 2, 1, 7, 2)); // vrem.vv
+    divide_memory.write32(28, vector_vx(0x21, 1, 2, 2, 8, 6)); // vdiv.vx
+    divide_memory.write32(32, 0x00100073U);
+    cpu::CPU divide_cpu(divide_memory);
+    divide_cpu.vector_unit().write(1, {3U, 3U, 0xFFFFFFFFU, 0U});
+    divide_cpu.vector_unit().write(2, {20U, 0xFFFFFFECU, 0x80000000U, 7U});
+    divide_cpu.run(40);
+    if (divide_cpu.vector_unit().read(4) !=
+        std::array<u32, 4>{6U, 0x5555554EU, 0U, 0xFFFFFFFFU}) return fail(70);
+    if (divide_cpu.vector_unit().read(5) !=
+        std::array<u32, 4>{6U, 0xFFFFFFFAU, 0x80000000U, 0xFFFFFFFFU}) return fail(71);
+    if (divide_cpu.vector_unit().read(6) !=
+        std::array<u32, 4>{2U, 2U, 0x80000000U, 7U}) return fail(72);
+    if (divide_cpu.vector_unit().read(7) !=
+        std::array<u32, 4>{2U, 0xFFFFFFFEU, 0U, 7U}) return fail(73);
+    if (divide_cpu.vector_unit().read(8) !=
+        std::array<u32, 4>{6U, 0xFFFFFFFAU, 0xD5555556U, 2U}) return fail(74);
+
+    // Fractional LMUL must satisfy LMUL >= SEW/ELEN (ELEN=64).
+    cpu::RVVUnit invalid_fractional;
+    if (invalid_fractional.configure(8, 0x15) != 0U || !invalid_fractional.vill()) return fail(75);
+    if (invalid_fractional.configure(2, 0x1F) != 0U || !invalid_fractional.vill()) return fail(76);
+
+    std::cout << "RVV bounded integer subset tests passed.\n";
     return 0;
 }

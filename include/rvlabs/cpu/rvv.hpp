@@ -29,7 +29,8 @@ public:
     static constexpr u16 VLENB = 0xC22;
 
     enum class Operation {
-        Add, Subtract, ReverseSubtract, Multiply, BitAnd, BitOr, BitXor,
+        Add, Subtract, ReverseSubtract, Multiply, DivideUnsigned, DivideSigned,
+        RemainderUnsigned, RemainderSigned, BitAnd, BitOr, BitXor,
         MinUnsigned, MinSigned, MaxUnsigned, MaxSigned,
         ShiftLeft, ShiftRightLogical, ShiftRightArithmetic
     };
@@ -54,7 +55,10 @@ public:
         // VTYPE[10:8] are reserved in RVV 1.0. LMUL=4 is reserved;
         // integer LMUL>1 would require multi-register operand groups.
         const bool reserved = (type & 0x0700U) != 0;
-        const bool supported_lmul = lmul == 0U || lmul == 5U || lmul == 6U || lmul == 7U;
+        const bool supported_lmul = lmul == 0U ||
+            (lmul == 7U && sew <= 2U) ||  // mf2: e8/e16/e32
+            (lmul == 6U && sew <= 1U) ||  // mf4: e8/e16
+            (lmul == 5U && sew == 0U);    // mf8: e8 only
         vill_ = reserved || !supported_lmul || sew > 3U;
         vtype_ = vill_ ? 0 : type;
         const u64 maximum = vill_ ? 0U : static_cast<u64>(vlmax());
@@ -416,6 +420,28 @@ private:
         case Operation::Subtract: return (lhs - rhs) & mask;
         case Operation::ReverseSubtract: return (rhs - lhs) & mask;
         case Operation::Multiply: return (lhs * rhs) & mask;
+        case Operation::DivideUnsigned: return rhs == 0U ? mask : lhs / rhs;
+        case Operation::DivideSigned: {
+            if (rhs == 0U) return mask;
+            const i64 signed_lhs = sign_extend(lhs, bits);
+            const i64 signed_rhs = sign_extend(rhs, bits);
+            const i64 minimum = bits == 64U
+                ? std::numeric_limits<i64>::min()
+                : -(i64{1} << (bits - 1U));
+            if (signed_lhs == minimum && signed_rhs == -1) return lhs;
+            return static_cast<u64>(signed_lhs / signed_rhs) & mask;
+        }
+        case Operation::RemainderUnsigned: return rhs == 0U ? lhs : lhs % rhs;
+        case Operation::RemainderSigned: {
+            if (rhs == 0U) return lhs;
+            const i64 signed_lhs = sign_extend(lhs, bits);
+            const i64 signed_rhs = sign_extend(rhs, bits);
+            const i64 minimum = bits == 64U
+                ? std::numeric_limits<i64>::min()
+                : -(i64{1} << (bits - 1U));
+            if (signed_lhs == minimum && signed_rhs == -1) return 0U;
+            return static_cast<u64>(signed_lhs % signed_rhs) & mask;
+        }
         case Operation::BitAnd: return lhs & rhs;
         case Operation::BitOr: return lhs | rhs;
         case Operation::BitXor: return lhs ^ rhs;

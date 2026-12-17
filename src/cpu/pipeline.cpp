@@ -23,8 +23,10 @@ namespace {
     switch (op) {
     case Opcode::Vsetvli: case Opcode::Vsetivli: case Opcode::Vsetvl:
     case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+    case Opcode::VdivuVV: case Opcode::VdivVV: case Opcode::VremuVV: case Opcode::VremVV:
     case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
     case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+    case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
     case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
     case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
     case Opcode::VorVI: case Opcode::VxorVI:
@@ -803,8 +805,10 @@ void PipelineCPU::tick() {
             break;
         case Opcode::Vsetvli: case Opcode::Vsetivli: case Opcode::Vsetvl:
         case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+        case Opcode::VdivuVV: case Opcode::VdivVV: case Opcode::VremuVV: case Opcode::VremVV:
         case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
         case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+        case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
         case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
         case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
         case Opcode::VorVI: case Opcode::VxorVI:
