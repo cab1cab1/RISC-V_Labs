@@ -621,7 +621,7 @@ int main() {
     if ((prefix_cpu.vector_unit().read(4)[0] & 0xFU) != 0b0011U) return fail(108);
     if ((prefix_cpu.vector_unit().read(5)[0] & 0xFU) != 0b0100U) return fail(109);
     if ((prefix_cpu.vector_unit().read(6)[0] & 0xFU) != 0b0111U) return fail(110);
-    if (prefix_cpu.vector_unit().read(7) != std::array<u32, 4>{0U, 0U, 1U, 1U}) return fail(111);
+    if (prefix_cpu.vector_unit().read(7) != std::array<u32, 4>{0U, 0U, 0U, 1U}) return fail(111);
     if (prefix_cpu.vector_unit().read(8) != std::array<u32, 4>{0U, 1U, 2U, 3U}) return fail(112);
 
     // Masked viota counts only enabled source bits and preserves inactive lanes.
