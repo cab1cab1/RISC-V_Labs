@@ -946,11 +946,6 @@ void CPU::step() {
         case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
         case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
         case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI:
-        case Opcode::VmsleVI: case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
-        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX:
-        case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
-        case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
-        case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI:
         case Opcode::VmsleVI: case Opcode::VmsgtuVI: case Opcode::VmsgtVI: {
             using Compare = RVVUnit::Compare;
             Compare operation = Compare::Equal;
