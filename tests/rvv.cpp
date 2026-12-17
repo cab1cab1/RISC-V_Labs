@@ -685,11 +685,12 @@ int main() {
     permutation_memory.write32(28, vector_vi(0x0F, 1, 2, 1, 8)); // vslidedown.vi
     permutation_memory.write32(32, vector_vx(0x0E, 1, 2, 4, 9, 6)); // vslide1up.vx
     permutation_memory.write32(36, vector_vx(0x0F, 1, 2, 4, 10, 6)); // vslide1down.vx
-    permutation_memory.write32(40, vector_rr(0x17, 1, 2, 3, 11, 2)); // vcompress.vm
+    permutation_memory.write32(40, vector_rr(0x17, 1, 2, 12, 11, 2)); // vcompress.vm
     permutation_memory.write32(44, 0x00100073U);
     cpu::CPU permutation_cpu(permutation_memory);
     permutation_cpu.vector_unit().write(2, {11U, 22U, 33U, 44U});
     permutation_cpu.vector_unit().write(3, {3U, 0U, 5U, 2U});
+    permutation_cpu.vector_unit().write(12, {0b0101U, 0U, 0U, 0U}); // select lanes 0 and 2 for compress
     permutation_cpu.vector_unit().write(7, {100U, 100U, 100U, 100U});
     permutation_cpu.vector_unit().write(11, {0U, 0U, 0U, 0U});
     permutation_cpu.run(50);
