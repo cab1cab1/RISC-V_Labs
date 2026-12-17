@@ -51,6 +51,14 @@ namespace {
     case Opcode::VmsleuVX: case Opcode::VmsleVX: case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
     case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI: case Opcode::VmsleVI:
     case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
+            case Opcode::Vle8IndexedUnordered: case Opcode::Vle16IndexedUnordered:
+            case Opcode::Vle32IndexedUnordered: case Opcode::Vle64IndexedUnordered:
+            case Opcode::Vle8IndexedOrdered: case Opcode::Vle16IndexedOrdered:
+            case Opcode::Vle32IndexedOrdered: case Opcode::Vle64IndexedOrdered:
+            case Opcode::Vse8IndexedUnordered: case Opcode::Vse16IndexedUnordered:
+            case Opcode::Vse32IndexedUnordered: case Opcode::Vse64IndexedUnordered:
+            case Opcode::Vse8IndexedOrdered: case Opcode::Vse16IndexedOrdered:
+            case Opcode::Vse32IndexedOrdered: case Opcode::Vse64IndexedOrdered:
     case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
     case Opcode::Vle8Strided: case Opcode::Vle16Strided:
     case Opcode::Vle32Strided: case Opcode::Vle64Strided:
@@ -847,6 +855,14 @@ void PipelineCPU::tick() {
         case Opcode::VmsleuVX: case Opcode::VmsleVX: case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
         case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI: case Opcode::VmsleVI:
         case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
+                case Opcode::Vle8IndexedUnordered: case Opcode::Vle16IndexedUnordered:
+                case Opcode::Vle32IndexedUnordered: case Opcode::Vle64IndexedUnordered:
+                case Opcode::Vle8IndexedOrdered: case Opcode::Vle16IndexedOrdered:
+                case Opcode::Vle32IndexedOrdered: case Opcode::Vle64IndexedOrdered:
+                case Opcode::Vse8IndexedUnordered: case Opcode::Vse16IndexedUnordered:
+                case Opcode::Vse32IndexedUnordered: case Opcode::Vse64IndexedUnordered:
+                case Opcode::Vse8IndexedOrdered: case Opcode::Vse16IndexedOrdered:
+                case Opcode::Vse32IndexedOrdered: case Opcode::Vse64IndexedOrdered:
         case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
         case Opcode::Vle8Strided: case Opcode::Vle16Strided:
         case Opcode::Vle32Strided: case Opcode::Vle64Strided:

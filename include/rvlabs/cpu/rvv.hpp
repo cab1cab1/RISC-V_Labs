@@ -674,6 +674,69 @@ public:
         vstart_ = 0;
     }
 
+    template <typename Reader>
+    void load_indexed(u8 vd, address_t base, u8 index_reg, std::size_t index_bytes,
+                      Reader&& reader, bool unmasked) {
+        require_supported();
+        validate_vector_group(vd);
+        const std::size_t index_count = index_group_register_count(index_bytes);
+        validate_group_with_count(index_reg, index_count);
+        if (vector_groups_overlap_with_counts(vd, group_register_count(), index_reg, index_count))
+            throw Error(ErrorCode::IllegalOperation, "Indexed load destination overlaps index group");
+
+        auto destination = read_group(vd);
+        const auto indices = read_group_with_count(index_reg, index_count);
+        const auto predicate = registers_[0];
+        const std::size_t data_bytes = element_bytes();
+        for (u64 i = vstart_; i < vl_; ++i) {
+            if (!unmasked && !read_mask_bit(predicate, static_cast<std::size_t>(i))) continue;
+            const u64 offset = read_bytes(indices, static_cast<std::size_t>(i) * index_bytes, index_bytes);
+            const address_t address = base + offset;
+            try {
+                const u64 value = static_cast<u64>(reader(address, data_bytes));
+                write_bytes(destination, static_cast<std::size_t>(i) * data_bytes, data_bytes, value);
+            } catch (...) {
+                vstart_ = i;
+                write_group(vd, destination);
+                throw;
+            }
+        }
+        if (vstart_ < vl_)
+            apply_tail_agnostic(destination, (vtype_ & (u16{1} << 6U)) != 0,
+                vl_, data_bytes, sew_bits(), tail_limit());
+        write_group(vd, destination);
+        vstart_ = 0;
+    }
+
+    template <typename Writer>
+    void store_indexed(u8 vs3, address_t base, u8 index_reg, std::size_t index_bytes,
+                       Writer&& writer, bool unmasked) {
+        require_supported();
+        validate_vector_group(vs3);
+        const std::size_t index_count = index_group_register_count(index_bytes);
+        validate_group_with_count(index_reg, index_count);
+        if (vector_groups_overlap_with_counts(vs3, group_register_count(), index_reg, index_count))
+            throw Error(ErrorCode::IllegalOperation, "Indexed store source overlaps index group");
+
+        const auto source = read_group(vs3);
+        const auto indices = read_group_with_count(index_reg, index_count);
+        const auto predicate = registers_[0];
+        const std::size_t data_bytes = element_bytes();
+        for (u64 i = vstart_; i < vl_; ++i) {
+            if (!unmasked && !read_mask_bit(predicate, static_cast<std::size_t>(i))) continue;
+            const u64 offset = read_bytes(indices, static_cast<std::size_t>(i) * index_bytes, index_bytes);
+            const address_t address = base + offset;
+            const u64 value = read_bytes(source, static_cast<std::size_t>(i) * data_bytes, data_bytes);
+            try {
+                writer(address, value, data_bytes);
+            } catch (...) {
+                vstart_ = i;
+                throw;
+            }
+        }
+        vstart_ = 0;
+    }
+
     template <typename Read32>
     void load32(u8 vd, address_t base, Read32&& read32, bool unmasked) {
         load_elements(vd, base, static_cast<i64>(sizeof(u32)), sizeof(u32),
@@ -721,6 +784,54 @@ private:
 
     static void validate_register(u8 index) {
         if (index >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
+    }
+
+    [[nodiscard]] int lmul_log2() const noexcept {
+        switch (vtype_ & 7U) {
+        case 0: return 0;
+        case 1: return 1;
+        case 2: return 2;
+        case 3: return 3;
+        case 5: return -3;
+        case 6: return -2;
+        case 7: return -1;
+        default: return -99;
+        }
+    }
+
+    [[nodiscard]] std::size_t index_group_register_count(std::size_t index_bytes) const {
+        validate_memory_width(index_bytes);
+        const int index_log2 = index_bytes == 1U ? 0 :
+            index_bytes == 2U ? 1 : index_bytes == 4U ? 2 : 3;
+        const int sew_log2 = static_cast<int>(std::countr_zero(static_cast<unsigned>(element_bytes())));
+        const int emul_log2 = lmul_log2() + index_log2 - sew_log2;
+        if (emul_log2 < -3 || emul_log2 > 3)
+            throw Error(ErrorCode::IllegalOperation, "Indexed memory EMUL is outside [1/8,8]");
+        return emul_log2 > 0 ? (std::size_t{1} << static_cast<unsigned>(emul_log2)) : 1U;
+    }
+
+    void validate_group_with_count(u8 index, std::size_t count) const {
+        validate_register(index);
+        if (count == 0U || count > REGISTER_COUNT ||
+            (static_cast<std::size_t>(index) % count) != 0U ||
+            static_cast<std::size_t>(index) + count > REGISTER_COUNT)
+            throw Error(ErrorCode::IllegalOperation, "Misaligned or out-of-range indexed-memory group");
+    }
+
+    [[nodiscard]] VectorGroup read_group_with_count(u8 index, std::size_t count) const {
+        validate_group_with_count(index, count);
+        VectorGroup result{};
+        for (std::size_t reg = 0; reg < count; ++reg)
+            for (std::size_t word = 0; word < ELEMENT_COUNT; ++word)
+                result[reg * ELEMENT_COUNT + word] = registers_[index + reg][word];
+        return result;
+    }
+
+    [[nodiscard]] static bool vector_groups_overlap_with_counts(
+        u8 lhs, std::size_t lhs_count, u8 rhs, std::size_t rhs_count) noexcept {
+        const std::size_t left = lhs;
+        const std::size_t right = rhs;
+        return left < right + rhs_count && right < left + lhs_count;
     }
 
     [[nodiscard]] std::size_t group_register_count() const noexcept {

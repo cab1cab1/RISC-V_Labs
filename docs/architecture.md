@@ -81,7 +81,7 @@ with VLEN=128 and SEW=8/16/32/64. It supports LMUL=1/2/4/8 and legal
 fractional LMUL (mf2/mf4/mf8), including aligned multi-register groups,
 VSETVLI/VSETIVLI/VSETVL, selected VV/VX/VI integer arithmetic,
 min/max and shifts, integer vector divide/remainder and reductions, all eight packed-mask Boolean operations, vcpop.m and vfirst.m (vmandn/vmand/vmor/vmxor/vmorn/vmnand/vmnor/vmxnor), vmsbf.m/vmsof.m/vmsif.m, viota.m/vid.v, vrgather, vslideup/vslidedown, vslide1up/vslide1down, vcompress.vm, packed VV/VX/VI mask comparisons, vector CSRs including vstart,
-and unit-stride plus strided loads/stores when EEW matches SEW. Vector memory
+and unit-stride, strided, ordered-indexed and unordered-indexed loads/stores with independently checked index EMUL. Vector memory
 operations preserve completed elements and vstart on a fault so execution can
 restart. This remains a bounded subset, not full RVV support: EEW/SEW
 widening/narrowing, broader permutation

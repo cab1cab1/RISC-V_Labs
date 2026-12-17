@@ -218,6 +218,29 @@ int main() {
     if (double_memory.read64(96) != 0x0123456789ABCDEFULL ||
         double_memory.read64(104) != 0xFEDCBA9876543210ULL) return fail(67);
 
+    // Indexed memory uses an independent EEW for byte offsets. Data is e32,
+    // index elements are e16, and the resulting index EMUL is mf2.
+    memory::Memory indexed_memory(256);
+    indexed_memory.write32(0, 0x00400093U); // AVL=4
+    indexed_memory.write32(4, 0x04000113U); // x2=64
+    indexed_memory.write32(8, vsetvli(0, 1, 0x10)); // e32,m1
+    indexed_memory.write32(12, vector_load(5, 4, 2, 1, 3)); // vluxei16.v v4,(x2),v3
+    indexed_memory.write32(16, vector_load(5, 6, 2, 3, 3)); // vloxei16.v v6,(x2),v3
+    indexed_memory.write32(20, vector_store(5, 5, 2, 1, 3)); // vsuxei16.v v5,(x2),v3
+    indexed_memory.write32(24, 0x00100073U);
+    indexed_memory.write32(64, 10U);
+    indexed_memory.write32(68, 20U);
+    indexed_memory.write32(72, 30U);
+    indexed_memory.write32(76, 40U);
+    cpu::CPU indexed_cpu(indexed_memory);
+    indexed_cpu.vector_unit().write(3, {0x00080000U, 0x0004000CU, 0U, 0U}); // u16 offsets 0,8,12,4
+    indexed_cpu.vector_unit().write(5, {101U, 202U, 303U, 404U});
+    indexed_cpu.run(30);
+    if (indexed_cpu.vector_unit().read(4) != std::array<u32, 4>{10U, 30U, 40U, 20U}) return fail(123);
+    if (indexed_cpu.vector_unit().read(6) != std::array<u32, 4>{10U, 30U, 40U, 20U}) return fail(124);
+    if (indexed_memory.read32(64) != 101U || indexed_memory.read32(72) != 202U ||
+        indexed_memory.read32(76) != 303U || indexed_memory.read32(68) != 404U) return fail(125);
+
     // Strided e16 load preserves lane order and the signed byte stride.
     memory::Memory narrow_stride_memory(256);
     narrow_stride_memory.write16(64, 0x1111U);
