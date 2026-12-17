@@ -4,7 +4,7 @@
 
 namespace rvlabs::cpu {
 
-enum class Opcode : u8 {
+enum class Opcode : u16 {
     Invalid,
 
     Lui,
