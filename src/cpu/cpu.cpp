@@ -488,7 +488,9 @@ Instruction Decoder::decode(u32 raw) const {
             default: break;
             }
         } else if (out.funct3 == 6) {
-            switch (funct6) {
+            if (funct6 == 0x10U && out.rs1 == 16U) out.opcode = Opcode::VcpopM;
+            else if (funct6 == 0x10U && out.rs1 == 17U) out.opcode = Opcode::VfirstM;
+            else switch (funct6) {
             case 0x20: out.opcode = Opcode::VdivuVX; break;
             case 0x21: out.opcode = Opcode::VdivVX; break;
             case 0x22: out.opcode = Opcode::VremuVX; break;
@@ -972,6 +974,11 @@ void CPU::step() {
             vector_unit_.execute_mask_logical(operation, ins.rd, ins.rs1, ins.rs2);
             break;
         }
+        case Opcode::VcpopM: case Opcode::VfirstM:
+            result = vector_unit_.count_mask(ins.rs2, ins.opcode == Opcode::VfirstM,
+                ((ins.raw >> 25U) & 1U) != 0);
+            write_rd = true;
+            break;
         case Opcode::VredsumVS: case Opcode::VredandVS: case Opcode::VredorVS:
         case Opcode::VredxorVS: case Opcode::VredminuVS: case Opcode::VredminVS:
         case Opcode::VredmaxuVS: case Opcode::VredmaxVS: {

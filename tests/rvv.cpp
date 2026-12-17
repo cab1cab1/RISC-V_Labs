@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 
 namespace {
 using rvlabs::u32;
@@ -587,6 +588,33 @@ int main() {
         rejected_misaligned_group = true;
     }
     if (!rejected_misaligned_group) return fail(102);
+
+    // vcpop.m and vfirst.m write scalar integer results and respect vm/v0.
+    memory::Memory mask_query_memory(128);
+    mask_query_memory.write32(0, 0x00400093U); // AVL=4
+    mask_query_memory.write32(4, vsetvli(0, 1, 0x10));
+    mask_query_memory.write32(8, vector_vx(0x10, 0, 2, 16, 5, 6)); // vcpop.m x5,v2,v0
+    mask_query_memory.write32(12, vector_vx(0x10, 1, 2, 17, 6, 6)); // vfirst.m x6,v2
+    mask_query_memory.write32(16, vector_vx(0x10, 1, 3, 17, 7, 6)); // vfirst.m x7,v3
+    mask_query_memory.write32(20, 0x00100073U);
+    cpu::CPU mask_query_cpu(mask_query_memory);
+    mask_query_cpu.vector_unit().write(0, {0b1101U, 0U, 0U, 0U}); // lanes 0,2,3 active
+    mask_query_cpu.vector_unit().write(2, {0b1010U, 0U, 0U, 0U}); // source lanes 1,3 set
+    mask_query_cpu.run(30);
+    if (mask_query_cpu.registers().read(5) != 1U) return fail(104);
+    if (mask_query_cpu.registers().read(6) != 1U) return fail(105);
+    if (mask_query_cpu.registers().read(7) != std::numeric_limits<u64>::max()) return fail(106);
+
+    cpu::RVVUnit mask_query_restart;
+    (void)mask_query_restart.configure(4, 0x10);
+    mask_query_restart.write_csr(cpu::RVVUnit::VSTART, 1);
+    bool rejected_nonzero_vstart = false;
+    try {
+        (void)mask_query_restart.count_mask(2, false, true);
+    } catch (const Error&) {
+        rejected_nonzero_vstart = true;
+    }
+    if (!rejected_nonzero_vstart) return fail(107);
 
     std::cout << "RVV bounded integer subset tests passed.\n";
     return 0;

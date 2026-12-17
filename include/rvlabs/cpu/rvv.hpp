@@ -300,6 +300,24 @@ public:
         vstart_ = 0;
     }
 
+    [[nodiscard]] u64 count_mask(u8 source_register, bool find_first,
+                                  bool unmasked) const {
+        require_supported();
+        validate_register(source_register);
+        if (vstart_ != 0)
+            throw Error(ErrorCode::IllegalOperation, "Mask population/first requires vstart=0");
+        const auto source = registers_[source_register];
+        const auto predicate = registers_[0];
+        u64 result = 0;
+        for (u64 i = 0; i < vl_; ++i) {
+            if (!unmasked && !read_mask_bit(predicate, static_cast<std::size_t>(i))) continue;
+            if (!read_mask_bit(source, static_cast<std::size_t>(i))) continue;
+            if (find_first) return i;
+            ++result;
+        }
+        return find_first ? std::numeric_limits<u64>::max() : result;
+    }
+
     void execute_mask_logical(MaskOperation operation, u8 vd, u8 vs1, u8 vs2) {
         require_supported();
         validate_register(vd); validate_register(vs1); validate_register(vs2);
