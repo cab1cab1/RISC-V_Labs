@@ -140,7 +140,7 @@ Instruction Decoder::decode(u32 raw) const {
         if (out.funct3 == 3) { out.opcode = Opcode::Fsd; break; }
         if (bits(raw, 31, 28) != 0) break;
         const u8 mop = static_cast<u8>(bits(raw, 27, 26));
-        const bool unit = mop == 0U;
+        const bool unit = mop == 0U && bits(raw, 24, 20) == 0;
         const bool strided = mop == 2U;
         if (!unit && !strided) break;
         switch (out.funct3) {

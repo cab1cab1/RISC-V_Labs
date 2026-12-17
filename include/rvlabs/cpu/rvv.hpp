@@ -132,7 +132,7 @@ public:
         const std::size_t bytes = element_bytes();
         if (bytes == 0 || index >= vlmax())
             throw std::out_of_range("RVV element index out of range");
-        return read_bytes(reg, index * bytes, bytes);
+        return read_bytes(registers_[reg], index * bytes, bytes);
     }
 
     void write_element(u8 reg, std::size_t index, u64 value) {
@@ -140,7 +140,7 @@ public:
         const std::size_t bytes = element_bytes();
         if (bytes == 0 || index >= vlmax())
             throw std::out_of_range("RVV element index out of range");
-        write_bytes(reg, index * bytes, bytes, value);
+        write_bytes(registers_[reg], index * bytes, bytes, value);
     }
 
     void execute(Operation operation, u8 vd, u8 vs1, u8 vs2, bool unmasked) {
