@@ -137,7 +137,7 @@ int main() {
     memory::Memory invalid_memory(32);
     invalid_memory.write32(0, 0x00100073U);
     cpu::CPU invalid(invalid_memory);
-    if (invalid.vector_unit().configure(4, 0x01) != 0U) return fail(5);
+    if (invalid.vector_unit().configure(4, 0x04) != 0U) return fail(5);
     if (!invalid.vector_unit().vill()) return fail(6);
 
 
@@ -559,6 +559,19 @@ int main() {
     for (u32 i = 0; i < 8U; ++i)
         if (group_memory.read32(128U + i * 4U) != 100U + i) return fail(97);
 
+    // Reduction seed/result operands stay single registers even when vs2 is m2.
+    memory::Memory group_reduction_memory(64);
+    group_reduction_memory.write32(0, 0x00800093U); // AVL=8
+    group_reduction_memory.write32(4, vsetvli(0, 1, 0x11)); // e32,m2
+    group_reduction_memory.write32(8, vector_rr(0x00, 1, 4, 1, 3, 2)); // vredsum.vs v3,v4,v1
+    group_reduction_memory.write32(12, 0x00100073U);
+    cpu::CPU group_reduction_cpu(group_reduction_memory);
+    group_reduction_cpu.vector_unit().write(1, {10U, 0U, 0U, 0U});
+    group_reduction_cpu.vector_unit().write(4, {1U, 2U, 3U, 4U});
+    group_reduction_cpu.vector_unit().write(5, {5U, 6U, 7U, 8U});
+    group_reduction_cpu.run(20);
+    if (group_reduction_cpu.vector_unit().read(3)[0] != 46U) return fail(103);
+
     // m4/m8 VLMAX scaling and the physical eight-register group boundary.
     cpu::RVVUnit wide_groups;
     if (wide_groups.configure(99, 0x12) != 16U) return fail(98); // e32,m4
@@ -568,7 +581,7 @@ int main() {
     if (wide_groups.read_element(8, 127) != 0xA5U) return fail(101);
     bool rejected_misaligned_group = false;
     try {
-        wide_groups.configure(16, 0x11);
+        (void)wide_groups.configure(16, 0x11);
         wide_groups.execute(cpu::RVVUnit::Operation::Add, 7, 2, 4, true);
     } catch (const rvlabs::Error&) {
         rejected_misaligned_group = true;

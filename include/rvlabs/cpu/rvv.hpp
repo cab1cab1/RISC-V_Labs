@@ -101,6 +101,13 @@ public:
         }
     }
 
+    [[nodiscard]] std::size_t tail_limit() const noexcept {
+        if (vill_ || sew_bits() == 0U) return 0U;
+        const std::size_t one_register = VLEN_BITS / sew_bits();
+        const std::size_t maximum = vlmax();
+        return maximum > one_register ? maximum : one_register;
+    }
+
     [[nodiscard]] u64 read_csr(u16 address) const {
         switch (address) {
         case VSTART: return vstart_;
@@ -183,7 +190,8 @@ public:
             write_bytes(destination, static_cast<std::size_t>(i) * bytes, bytes,
                 apply(operation, left, right, bits));
         }
-        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, vlmax());
+        if (vstart_ < vl_)
+            apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, tail_limit());
         write_group(vd, destination);
         vstart_ = 0;
     }
@@ -212,7 +220,8 @@ public:
                 : apply(operation, element, scalar, bits);
             write_bytes(destination, static_cast<std::size_t>(i) * bytes, bytes, value);
         }
-        apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, vlmax());
+        if (vstart_ < vl_)
+            apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, tail_limit());
         write_group(vd, destination);
         vstart_ = 0;
     }
@@ -240,7 +249,7 @@ public:
                 compare(operation, left, right, bits));
         }
         if (tail_agnostic) {
-            for (std::size_t i = static_cast<std::size_t>(vl_); i < vlmax(); ++i)
+            for (std::size_t i = static_cast<std::size_t>(vl_); i < tail_limit(); ++i)
                 set_mask_bit(destination, i, true);
         }
         registers_[vd] = destination;
@@ -250,12 +259,15 @@ public:
     void execute_reduce(Reduction operation, u8 vd, u8 vs1, u8 vs2,
                         bool unmasked) {
         require_supported();
-        validate_vector_group(vd); validate_vector_group(vs1); validate_vector_group(vs2);
+        // Unlike the vector source operand, the reduction seed and result are
+        // scalar elements in single vector registers, independent of LMUL.
+        validate_register(vd); validate_register(vs1); validate_vector_group(vs2);
         if (vstart_ != 0)
             throw Error(ErrorCode::IllegalOperation, "Vector reduction requires vstart=0");
-        const auto seed = read_group(vs1);
+        if (vl_ == 0U) return;
+        const auto seed = registers_[vs1];
         const auto source = read_group(vs2);
-        auto destination = read_group(vd);
+        auto destination = registers_[vd];
         const auto mask_register = registers_[0];
         const unsigned bits = sew_bits();
         const std::size_t bytes = bits / 8U;
@@ -281,10 +293,10 @@ public:
         }
         write_bytes(destination, 0, bytes, accumulator);
         if ((vtype_ & (u16{1} << 6U)) != 0) {
-            for (std::size_t i = 1; i < vlmax(); ++i)
+            for (std::size_t i = 1; i < VLEN_BITS / bits; ++i)
                 write_bytes(destination, i * bytes, bytes, mask);
         }
-        write_group(vd, destination);
+        registers_[vd] = destination;
         vstart_ = 0;
     }
 
@@ -344,7 +356,7 @@ public:
                 compare(operation, left, scalar, bits));
         }
         if (tail_agnostic) {
-            for (std::size_t i = static_cast<std::size_t>(vl_); i < vlmax(); ++i)
+            for (std::size_t i = static_cast<std::size_t>(vl_); i < tail_limit(); ++i)
                 set_mask_bit(destination, i, true);
         }
         registers_[vd] = destination;
@@ -382,8 +394,9 @@ public:
                 throw;
             }
         }
-        apply_tail_agnostic(destination, (vtype_ & (u16{1} << 6U)) != 0,
-            vl_, element_bytes(), sew_bits(), vlmax());
+        if (vstart_ < vl_)
+            apply_tail_agnostic(destination, (vtype_ & (u16{1} << 6U)) != 0,
+                vl_, element_bytes(), sew_bits(), tail_limit());
         write_group(vd, destination);
         vstart_ = 0;
     }
