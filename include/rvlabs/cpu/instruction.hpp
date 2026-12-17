@@ -75,6 +75,8 @@ enum class Opcode : u8 {
     VmseqVV, VmsneVV, VmsltuVV, VmsltVV, VmsleuVV, VmsleVV, VmsgtuVV, VmsgtVV,
     VmseqVX, VmsneVX, VmsltuVX, VmsltVX, VmsleuVX, VmsleVX, VmsgtuVX, VmsgtVX,
     VmseqVI, VmsneVI, VmsleuVI, VmsleVI, VmsgtuVI, VmsgtVI,
+    VredsumVS, VredandVS, VredorVS, VredxorVS,
+    VredminuVS, VredminVS, VredmaxuVS, VredmaxVS,
     Vle8, Vle16, Vle32, Vle64, Vse8, Vse16, Vse32, Vse64,
     Vle8Strided, Vle16Strided, Vle32Strided, Vle64Strided,
     Vse8Strided, Vse16Strided, Vse32Strided, Vse64Strided,

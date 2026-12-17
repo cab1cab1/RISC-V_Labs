@@ -487,6 +487,25 @@ int main() {
     if (compare_cpu.vector_unit().read(12)[0] != 12U) return fail(79);
     if (compare_cpu.vector_unit().read(13)[0] != 13U) return fail(80);
 
+    // Integer reductions use vs1[0] as the seed and respect v0 when masked.
+    memory::Memory reduction_memory(128);
+    reduction_memory.write32(0, 0x00400093U); // AVL=4
+    reduction_memory.write32(4, vsetvli(0, 1, 0x10));
+    reduction_memory.write32(8, vector_rr(0x00, 1, 2, 1, 4, 2)); // vredsum.vs
+    reduction_memory.write32(12, vector_rr(0x04, 1, 2, 1, 5, 2)); // vredminu.vs
+    reduction_memory.write32(16, vector_rr(0x06, 1, 2, 1, 6, 2)); // vredmaxu.vs
+    reduction_memory.write32(20, vector_rr(0x02, 0, 2, 1, 7, 2)); // masked vredor.vs
+    reduction_memory.write32(24, 0x00100073U);
+    cpu::CPU reduction_cpu(reduction_memory);
+    reduction_cpu.vector_unit().write(0, {0b0101U, 0U, 0U, 0U});
+    reduction_cpu.vector_unit().write(1, {10U, 0U, 0U, 0U});
+    reduction_cpu.vector_unit().write(2, {1U, 9U, 3U, 4U});
+    reduction_cpu.run(40);
+    if (reduction_cpu.vector_unit().read(4)[0] != 27U) return fail(81);
+    if (reduction_cpu.vector_unit().read(5)[0] != 1U) return fail(82);
+    if (reduction_cpu.vector_unit().read(6)[0] != 10U) return fail(83);
+    if (reduction_cpu.vector_unit().read(7)[0] != 11U) return fail(84);
+
     std::cout << "RVV bounded integer subset tests passed.\n";
     return 0;
 }

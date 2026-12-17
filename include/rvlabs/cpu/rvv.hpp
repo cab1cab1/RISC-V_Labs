@@ -38,6 +38,9 @@ public:
         Equal, NotEqual, LessUnsigned, LessSigned,
         LessEqualUnsigned, LessEqualSigned, GreaterUnsigned, GreaterSigned
     };
+    enum class Reduction {
+        Sum, And, Or, Xor, MinUnsigned, MinSigned, MaxUnsigned, MaxSigned
+    };
 
     void reset() noexcept {
         registers_ = {};
@@ -229,6 +232,47 @@ public:
         if (tail_agnostic) {
             for (std::size_t i = static_cast<std::size_t>(vl_); i < vlmax(); ++i)
                 set_mask_bit(destination, i, true);
+        }
+        registers_[vd] = destination;
+        vstart_ = 0;
+    }
+
+    void execute_reduce(Reduction operation, u8 vd, u8 vs1, u8 vs2,
+                        bool unmasked) {
+        require_supported();
+        validate_register(vd); validate_register(vs1); validate_register(vs2);
+        if (vstart_ != 0)
+            throw Error(ErrorCode::IllegalOperation, "Vector reduction requires vstart=0");
+        const auto seed = registers_[vs1];
+        const auto source = registers_[vs2];
+        auto destination = registers_[vd];
+        const u32 mask_bits = registers_[0][0];
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
+        const u64 mask = width_mask(bits);
+        u64 accumulator = read_bytes(seed, 0, bytes) & mask;
+        for (u64 i = 0; i < vl_; ++i) {
+            if (!unmasked && ((mask_bits >> (i & 31U)) & 1U) == 0U) continue;
+            const u64 value = read_bytes(source, static_cast<std::size_t>(i) * bytes, bytes) & mask;
+            switch (operation) {
+            case Reduction::Sum: accumulator = (accumulator + value) & mask; break;
+            case Reduction::And: accumulator &= value; break;
+            case Reduction::Or: accumulator |= value; break;
+            case Reduction::Xor: accumulator ^= value; break;
+            case Reduction::MinUnsigned: accumulator = accumulator < value ? accumulator : value; break;
+            case Reduction::MinSigned:
+                accumulator = sign_extend(accumulator, bits) < sign_extend(value, bits) ? accumulator : value;
+                break;
+            case Reduction::MaxUnsigned: accumulator = accumulator > value ? accumulator : value; break;
+            case Reduction::MaxSigned:
+                accumulator = sign_extend(accumulator, bits) > sign_extend(value, bits) ? accumulator : value;
+                break;
+            }
+        }
+        write_bytes(destination, 0, bytes, accumulator);
+        if ((vtype_ & (u16{1} << 6U)) != 0) {
+            for (std::size_t i = 1; i < vlmax(); ++i)
+                write_bytes(destination, i * bytes, bytes, mask);
         }
         registers_[vd] = destination;
         vstart_ = 0;

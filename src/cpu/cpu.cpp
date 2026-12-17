@@ -422,6 +422,14 @@ Instruction Decoder::decode(u32 raw) const {
             }
         } else if (out.funct3 == 2) {
             switch (funct6) {
+            case 0x00: out.opcode = Opcode::VredsumVS; break;
+            case 0x01: out.opcode = Opcode::VredandVS; break;
+            case 0x02: out.opcode = Opcode::VredorVS; break;
+            case 0x03: out.opcode = Opcode::VredxorVS; break;
+            case 0x04: out.opcode = Opcode::VredminuVS; break;
+            case 0x05: out.opcode = Opcode::VredminVS; break;
+            case 0x06: out.opcode = Opcode::VredmaxuVS; break;
+            case 0x07: out.opcode = Opcode::VredmaxVS; break;
             case 0x20: out.opcode = Opcode::VdivuVV; break;
             case 0x21: out.opcode = Opcode::VdivVV; break;
             case 0x22: out.opcode = Opcode::VremuVV; break;
@@ -936,6 +944,25 @@ void CPU::step() {
                 vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
                     static_cast<u64>(static_cast<i64>(immediate)), ((ins.raw >> 25U) & 1U) != 0);
             } else vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::VredsumVS: case Opcode::VredandVS: case Opcode::VredorVS:
+        case Opcode::VredxorVS: case Opcode::VredminuVS: case Opcode::VredminVS:
+        case Opcode::VredmaxuVS: case Opcode::VredmaxVS: {
+            using Reduction = RVVUnit::Reduction;
+            Reduction operation = Reduction::Sum;
+            switch (ins.opcode) {
+            case Opcode::VredandVS: operation = Reduction::And; break;
+            case Opcode::VredorVS: operation = Reduction::Or; break;
+            case Opcode::VredxorVS: operation = Reduction::Xor; break;
+            case Opcode::VredminuVS: operation = Reduction::MinUnsigned; break;
+            case Opcode::VredminVS: operation = Reduction::MinSigned; break;
+            case Opcode::VredmaxuVS: operation = Reduction::MaxUnsigned; break;
+            case Opcode::VredmaxVS: operation = Reduction::MaxSigned; break;
+            default: break;
+            }
+            vector_unit_.execute_reduce(operation, ins.rd, ins.rs1, ins.rs2,
                 ((ins.raw >> 25U) & 1U) != 0);
             break;
         }
