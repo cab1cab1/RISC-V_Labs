@@ -430,6 +430,14 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x05: out.opcode = Opcode::VredminVS; break;
             case 0x06: out.opcode = Opcode::VredmaxuVS; break;
             case 0x07: out.opcode = Opcode::VredmaxVS; break;
+            case 0x10: out.opcode = Opcode::VmandnotMM; break;
+            case 0x11: out.opcode = Opcode::VmandMM; break;
+            case 0x12: out.opcode = Opcode::VmorMM; break;
+            case 0x13: out.opcode = Opcode::VmxorMM; break;
+            case 0x14: out.opcode = Opcode::VmornotMM; break;
+            case 0x15: out.opcode = Opcode::VmnandMM; break;
+            case 0x16: out.opcode = Opcode::VmnorMM; break;
+            case 0x17: out.opcode = Opcode::VmxnorMM; break;
             case 0x20: out.opcode = Opcode::VdivuVV; break;
             case 0x21: out.opcode = Opcode::VdivVV; break;
             case 0x22: out.opcode = Opcode::VremuVV; break;
@@ -945,6 +953,23 @@ void CPU::step() {
                     static_cast<u64>(static_cast<i64>(immediate)), ((ins.raw >> 25U) & 1U) != 0);
             } else vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
                 ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::VmandnotMM: case Opcode::VmandMM: case Opcode::VmorMM: case Opcode::VmxorMM:
+        case Opcode::VmornotMM: case Opcode::VmnandMM: case Opcode::VmnorMM: case Opcode::VmxnorMM: {
+            using MaskOperation = RVVUnit::MaskOperation;
+            MaskOperation operation = MaskOperation::And;
+            switch (ins.opcode) {
+            case Opcode::VmandnotMM: operation = MaskOperation::AndNot; break;
+            case Opcode::VmorMM: operation = MaskOperation::Or; break;
+            case Opcode::VmxorMM: operation = MaskOperation::Xor; break;
+            case Opcode::VmornotMM: operation = MaskOperation::OrNot; break;
+            case Opcode::VmnandMM: operation = MaskOperation::Nand; break;
+            case Opcode::VmnorMM: operation = MaskOperation::Nor; break;
+            case Opcode::VmxnorMM: operation = MaskOperation::Xnor; break;
+            default: break;
+            }
+            vector_unit_.execute_mask_logical(operation, ins.rd, ins.rs1, ins.rs2);
             break;
         }
         case Opcode::VredsumVS: case Opcode::VredandVS: case Opcode::VredorVS:

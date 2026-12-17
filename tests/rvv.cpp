@@ -506,6 +506,32 @@ int main() {
     if (reduction_cpu.vector_unit().read(6)[0] != 10U) return fail(83);
     if (reduction_cpu.vector_unit().read(7)[0] != 11U) return fail(84);
 
+    // The eight mask logical instructions operate on packed mask bits.
+    memory::Memory mask_logic_memory(128);
+    mask_logic_memory.write32(0, 0x00400093U); // AVL=4
+    mask_logic_memory.write32(4, vsetvli(0, 1, 0x10));
+    mask_logic_memory.write32(8, vector_rr(0x10, 1, 1, 2, 4, 2)); // vmandnot.mm
+    mask_logic_memory.write32(12, vector_rr(0x11, 1, 1, 2, 5, 2)); // vmand.mm
+    mask_logic_memory.write32(16, vector_rr(0x12, 1, 1, 2, 6, 2)); // vmor.mm
+    mask_logic_memory.write32(20, vector_rr(0x13, 1, 1, 2, 7, 2)); // vmxor.mm
+    mask_logic_memory.write32(24, vector_rr(0x14, 1, 1, 2, 8, 2)); // vmornot.mm
+    mask_logic_memory.write32(28, vector_rr(0x15, 1, 1, 2, 9, 2)); // vmnand.mm
+    mask_logic_memory.write32(32, vector_rr(0x16, 1, 1, 2, 10, 2)); // vmnor.mm
+    mask_logic_memory.write32(36, vector_rr(0x17, 1, 1, 2, 11, 2)); // vmxnor.mm
+    mask_logic_memory.write32(40, 0x00100073U);
+    cpu::CPU mask_logic_cpu(mask_logic_memory);
+    mask_logic_cpu.vector_unit().write(1, {0b1100U, 0U, 0U, 0U});
+    mask_logic_cpu.vector_unit().write(2, {0b1010U, 0U, 0U, 0U});
+    mask_logic_cpu.run(50);
+    if (mask_logic_cpu.vector_unit().read(4)[0] != 0b0100U) return fail(85);
+    if (mask_logic_cpu.vector_unit().read(5)[0] != 0b1000U) return fail(86);
+    if (mask_logic_cpu.vector_unit().read(6)[0] != 0b1110U) return fail(87);
+    if (mask_logic_cpu.vector_unit().read(7)[0] != 0b0110U) return fail(88);
+    if (mask_logic_cpu.vector_unit().read(8)[0] != 0b1101U) return fail(89);
+    if (mask_logic_cpu.vector_unit().read(9)[0] != 0b0111U) return fail(90);
+    if (mask_logic_cpu.vector_unit().read(10)[0] != 0b0001U) return fail(91);
+    if (mask_logic_cpu.vector_unit().read(11)[0] != 0b1001U) return fail(92);
+
     std::cout << "RVV bounded integer subset tests passed.\n";
     return 0;
 }

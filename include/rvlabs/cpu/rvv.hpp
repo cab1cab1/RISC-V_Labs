@@ -41,6 +41,9 @@ public:
     enum class Reduction {
         Sum, And, Or, Xor, MinUnsigned, MinSigned, MaxUnsigned, MaxSigned
     };
+    enum class MaskOperation {
+        AndNot, And, Or, Xor, OrNot, Nand, Nor, Xnor
+    };
 
     void reset() noexcept {
         registers_ = {};
@@ -273,6 +276,39 @@ public:
         if ((vtype_ & (u16{1} << 6U)) != 0) {
             for (std::size_t i = 1; i < vlmax(); ++i)
                 write_bytes(destination, i * bytes, bytes, mask);
+        }
+        registers_[vd] = destination;
+        vstart_ = 0;
+    }
+
+    void execute_mask_logical(MaskOperation operation, u8 vd, u8 vs1, u8 vs2) {
+        require_supported();
+        validate_register(vd); validate_register(vs1); validate_register(vs2);
+        if (vstart_ > vl_)
+            throw Error(ErrorCode::IllegalOperation, "vstart exceeds vl for mask logical operation");
+        const auto lhs = registers_[vs2];
+        const auto rhs = registers_[vs1];
+        auto destination = registers_[vd];
+        for (u64 i = vstart_; i < vl_; ++i) {
+            const std::size_t bit = static_cast<std::size_t>(i);
+            const bool a = ((lhs[bit / 32U] >> (bit % 32U)) & 1U) != 0U;
+            const bool b = ((rhs[bit / 32U] >> (bit % 32U)) & 1U) != 0U;
+            bool result = false;
+            switch (operation) {
+            case MaskOperation::AndNot: result = a && !b; break;
+            case MaskOperation::And: result = a && b; break;
+            case MaskOperation::Or: result = a || b; break;
+            case MaskOperation::Xor: result = a != b; break;
+            case MaskOperation::OrNot: result = a || !b; break;
+            case MaskOperation::Nand: result = !(a && b); break;
+            case MaskOperation::Nor: result = !(a || b); break;
+            case MaskOperation::Xnor: result = a == b; break;
+            }
+            set_mask_bit(destination, bit, result);
+        }
+        if ((vtype_ & (u16{1} << 6U)) != 0U) {
+            for (std::size_t bit = static_cast<std::size_t>(vl_); bit < vlmax(); ++bit)
+                set_mask_bit(destination, bit, true);
         }
         registers_[vd] = destination;
         vstart_ = 0;
