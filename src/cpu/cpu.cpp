@@ -407,6 +407,7 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x09: out.opcode = Opcode::VandVV; break;
             case 0x0A: out.opcode = Opcode::VorVV; break;
             case 0x0B: out.opcode = Opcode::VxorVV; break;
+            case 0x0C: out.opcode = Opcode::VrgatherVV; break;
             case 0x18: out.opcode = Opcode::VmseqVV; break;
             case 0x19: out.opcode = Opcode::VmsneVV; break;
             case 0x1A: out.opcode = Opcode::VmsltuVV; break;
@@ -430,6 +431,9 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x05: out.opcode = Opcode::VredminVS; break;
             case 0x06: out.opcode = Opcode::VredmaxuVS; break;
             case 0x07: out.opcode = Opcode::VredmaxVS; break;
+            case 0x17:
+                if (((raw >> 25U) & 1U) != 0U) out.opcode = Opcode::VcompressVM;
+                break;
             case 0x14:
                 switch (out.rs1) {
                 case 1: out.opcode = Opcode::VmsbfM; break;
@@ -464,6 +468,9 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x09: out.opcode = Opcode::VandVI; break;
             case 0x0A: out.opcode = Opcode::VorVI; break;
             case 0x0B: out.opcode = Opcode::VxorVI; break;
+            case 0x0C: out.opcode = Opcode::VrgatherVI; break;
+            case 0x0E: out.opcode = Opcode::VslideUpVI; break;
+            case 0x0F: out.opcode = Opcode::VslideDownVI; break;
             case 0x18: out.opcode = Opcode::VmseqVI; break;
             case 0x19: out.opcode = Opcode::VmsneVI; break;
             case 0x1C: out.opcode = Opcode::VmsleuVI; break;
@@ -486,6 +493,9 @@ Instruction Decoder::decode(u32 raw) const {
             case 0x09: out.opcode = Opcode::VandVX; break;
             case 0x0A: out.opcode = Opcode::VorVX; break;
             case 0x0B: out.opcode = Opcode::VxorVX; break;
+            case 0x0C: out.opcode = Opcode::VrgatherVX; break;
+            case 0x0E: out.opcode = Opcode::VslideUpVX; break;
+            case 0x0F: out.opcode = Opcode::VslideDownVX; break;
             case 0x18: out.opcode = Opcode::VmseqVX; break;
             case 0x19: out.opcode = Opcode::VmsneVX; break;
             case 0x1A: out.opcode = Opcode::VmsltuVX; break;
@@ -500,7 +510,9 @@ Instruction Decoder::decode(u32 raw) const {
             default: break;
             }
         } else if (out.funct3 == 6) {
-            if (funct6 == 0x10U && out.rs1 == 16U) out.opcode = Opcode::VcpopM;
+            if (funct6 == 0x0EU) out.opcode = Opcode::Vslide1UpVX;
+            else if (funct6 == 0x0FU) out.opcode = Opcode::Vslide1DownVX;
+            else if (funct6 == 0x10U && out.rs1 == 16U) out.opcode = Opcode::VcpopM;
             else if (funct6 == 0x10U && out.rs1 == 17U) out.opcode = Opcode::VfirstM;
             else switch (funct6) {
             case 0x20: out.opcode = Opcode::VdivuVX; break;
@@ -969,6 +981,34 @@ void CPU::step() {
                 ((ins.raw >> 25U) & 1U) != 0);
             break;
         }
+        case Opcode::VrgatherVV: case Opcode::VrgatherVX: case Opcode::VrgatherVI:
+        case Opcode::VslideUpVX: case Opcode::VslideDownVX:
+        case Opcode::VslideUpVI: case Opcode::VslideDownVI:
+        case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX: {
+            using Permute = RVVUnit::Permutation;
+            Permute operation = Permute::GatherVV;
+            switch (ins.opcode) {
+            case Opcode::VrgatherVX: operation = Permute::GatherVX; break;
+            case Opcode::VrgatherVI: operation = Permute::GatherVI; break;
+            case Opcode::VslideUpVX: operation = Permute::SlideUpVX; break;
+            case Opcode::VslideDownVX: operation = Permute::SlideDownVX; break;
+            case Opcode::VslideUpVI: operation = Permute::SlideUpVI; break;
+            case Opcode::VslideDownVI: operation = Permute::SlideDownVI; break;
+            case Opcode::Vslide1UpVX: operation = Permute::Slide1UpVX; break;
+            case Opcode::Vslide1DownVX: operation = Permute::Slide1DownVX; break;
+            default: break;
+            }
+            const bool immediate = ins.opcode == Opcode::VrgatherVI ||
+                ins.opcode == Opcode::VslideUpVI || ins.opcode == Opcode::VslideDownVI;
+            const u64 scalar = immediate ? static_cast<u64>(ins.rs1 & 0x1FU) : a;
+            vector_unit_.execute_permute(operation, ins.rd, ins.rs2, ins.rs1, scalar,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::VcompressVM:
+            vector_unit_.execute_compress(ins.rd, ins.rs2, ins.rs1,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
         case Opcode::VmsbfM: case Opcode::VmsofM: case Opcode::VmsifM: {
             using Prefix = RVVUnit::MaskPrefix;
             const Prefix operation = ins.opcode == Opcode::VmsbfM ? Prefix::BeforeFirst :

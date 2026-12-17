@@ -36,6 +36,9 @@ namespace {
     case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
     case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
     case Opcode::VcpopM: case Opcode::VfirstM:
+    case Opcode::VrgatherVV: case Opcode::VrgatherVX: case Opcode::VrgatherVI:
+    case Opcode::VslideUpVX: case Opcode::VslideDownVX: case Opcode::VslideUpVI: case Opcode::VslideDownVI:
+    case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX: case Opcode::VcompressVM:
     case Opcode::VmsbfM: case Opcode::VmsofM: case Opcode::VmsifM:
     case Opcode::ViotaM: case Opcode::VidV:
     case Opcode::VmandnotMM: case Opcode::VmandMM: case Opcode::VmorMM: case Opcode::VmxorMM:
@@ -829,6 +832,9 @@ void PipelineCPU::tick() {
         case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
         case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
         case Opcode::VcpopM: case Opcode::VfirstM:
+        case Opcode::VrgatherVV: case Opcode::VrgatherVX: case Opcode::VrgatherVI:
+        case Opcode::VslideUpVX: case Opcode::VslideDownVX: case Opcode::VslideUpVI: case Opcode::VslideDownVI:
+        case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX: case Opcode::VcompressVM:
         case Opcode::VmsbfM: case Opcode::VmsofM: case Opcode::VmsifM:
         case Opcode::ViotaM: case Opcode::VidV:
         case Opcode::VmandnotMM: case Opcode::VmandMM: case Opcode::VmorMM: case Opcode::VmxorMM:

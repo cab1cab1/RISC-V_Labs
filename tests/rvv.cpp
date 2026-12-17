@@ -650,6 +650,36 @@ int main() {
     masked_prefix_cpu.run(20);
     if ((masked_prefix_cpu.vector_unit().read(8)[0] & 0xFU) != 0b1011U) return fail(114);
 
+    // Gather and slide operations use lane indices, not scalar-width modulo.
+    memory::Memory permutation_memory(192);
+    permutation_memory.write32(0, 0x00400093U); // AVL=4
+    permutation_memory.write32(4, 0x06300213U); // x4=99
+    permutation_memory.write32(8, vsetvli(0, 1, 0x50)); // e32,m1,ta
+    permutation_memory.write32(12, vector_rr(0x0C, 1, 2, 3, 4, 0)); // vrgather.vv
+    permutation_memory.write32(16, vector_vx(0x0C, 1, 2, 4, 5, 4)); // vrgather.vx
+    permutation_memory.write32(20, vector_vi(0x0C, 1, 2, 1, 6)); // vrgather.vi
+    permutation_memory.write32(24, vector_vi(0x0E, 1, 2, 1, 7)); // vslideup.vi
+    permutation_memory.write32(28, vector_vi(0x0F, 1, 2, 1, 8)); // vslidedown.vi
+    permutation_memory.write32(32, vector_vx(0x0E, 1, 2, 4, 9, 6)); // vslide1up.vx
+    permutation_memory.write32(36, vector_vx(0x0F, 1, 2, 4, 10, 6)); // vslide1down.vx
+    permutation_memory.write32(40, vector_rr(0x17, 1, 2, 3, 11, 2)); // vcompress.vm
+    permutation_memory.write32(44, 0x00100073U);
+    cpu::CPU permutation_cpu(permutation_memory);
+    permutation_cpu.vector_unit().write(2, {11U, 22U, 33U, 44U});
+    permutation_cpu.vector_unit().write(3, {3U, 0U, 5U, 2U});
+    permutation_cpu.vector_unit().write(7, {100U, 100U, 100U, 100U});
+    permutation_cpu.vector_unit().write(11, {0U, 0U, 0U, 0U});
+    permutation_cpu.run(50);
+    if (permutation_cpu.vector_unit().read(4) != std::array<u32, 4>{44U, 11U, 0U, 33U}) return fail(115);
+    if (permutation_cpu.vector_unit().read(5) != std::array<u32, 4>{33U, 33U, 33U, 33U}) return fail(116);
+    if (permutation_cpu.vector_unit().read(6) != std::array<u32, 4>{22U, 22U, 22U, 22U}) return fail(117);
+    if (permutation_cpu.vector_unit().read(7) != std::array<u32, 4>{100U, 11U, 22U, 33U}) return fail(118);
+    if (permutation_cpu.vector_unit().read(8) != std::array<u32, 4>{22U, 33U, 44U, 0U}) return fail(119);
+    if (permutation_cpu.vector_unit().read(9) != std::array<u32, 4>{99U, 11U, 22U, 33U}) return fail(120);
+    if (permutation_cpu.vector_unit().read(10) != std::array<u32, 4>{22U, 33U, 44U, 99U}) return fail(121);
+    if (permutation_cpu.vector_unit().read(11) !=
+        std::array<u32, 4>{11U, 22U, 44U, 0xFFFFFFFFU}) return fail(122);
+
     cpu::RVVUnit mask_query_restart;
     (void)mask_query_restart.configure(4, 0x10);
     mask_query_restart.write_csr(cpu::RVVUnit::VSTART, 1);

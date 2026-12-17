@@ -403,6 +403,131 @@ public:
         vstart_ = 0;
     }
 
+    enum class Permutation {
+        GatherVV, GatherVX, GatherVI, SlideUpVX, SlideDownVX,
+        SlideUpVI, SlideDownVI, Slide1UpVX, Slide1DownVX
+    };
+
+    void execute_permute(Permutation operation, u8 vd, u8 vs2, u8 vs1,
+                         u64 scalar, bool unmasked) {
+        require_supported();
+        validate_vector_group(vd);
+        validate_vector_group(vs2);
+        const bool gather_vv = operation == Permutation::GatherVV;
+        if (gather_vv) validate_vector_group(vs1);
+        const bool gathers = gather_vv || operation == Permutation::GatherVX ||
+            operation == Permutation::GatherVI;
+        const bool slide_up = operation == Permutation::SlideUpVX ||
+            operation == Permutation::SlideUpVI;
+        const bool slide1_up = operation == Permutation::Slide1UpVX;
+        if ((gathers || slide_up || slide1_up) && vector_groups_overlap(vd, vs2))
+            throw Error(ErrorCode::IllegalOperation, "Vector permutation destination overlaps its source");
+        if (gather_vv && vector_groups_overlap(vd, vs1))
+            throw Error(ErrorCode::IllegalOperation, "vrgather.vv destination overlaps its index group");
+        if (vl_ == 0U || vstart_ >= vl_) {
+            vstart_ = 0;
+            return;
+        }
+
+        const auto source = read_group(vs2);
+        const auto indices = gather_vv ? read_group(vs1) : VectorGroup{};
+        const auto predicate = registers_[0];
+        auto destination = read_group(vd);
+        const unsigned bits = sew_bits();
+        const std::size_t bytes = bits / 8U;
+        const u64 element_mask = width_mask(bits);
+        const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
+        const u64 offset = scalar;
+
+        for (u64 i = vstart_; i < vl_; ++i) {
+            // Slide-up leaves the low destination lanes unchanged, even when
+            // the predicate mask would otherwise mark them inactive.
+            if (slide_up && i < offset) continue;
+
+            const std::size_t lane = static_cast<std::size_t>(i);
+            const bool active = unmasked || read_mask_bit(predicate, lane);
+            if (!active) {
+                if (mask_agnostic)
+                    write_bytes(destination, lane * bytes, bytes, element_mask);
+                continue;
+            }
+
+            u64 value = 0;
+            u64 source_index = 0;
+            switch (operation) {
+            case Permutation::GatherVV:
+                source_index = read_bytes(indices, lane * bytes, bytes);
+                value = source_index < vlmax()
+                    ? read_bytes(source, static_cast<std::size_t>(source_index) * bytes, bytes)
+                    : 0U;
+                break;
+            case Permutation::GatherVX:
+            case Permutation::GatherVI:
+                source_index = scalar;
+                value = source_index < vlmax()
+                    ? read_bytes(source, static_cast<std::size_t>(source_index) * bytes, bytes)
+                    : 0U;
+                break;
+            case Permutation::SlideUpVX:
+            case Permutation::SlideUpVI:
+                source_index = i - offset;
+                value = read_bytes(source, static_cast<std::size_t>(source_index) * bytes, bytes);
+                break;
+            case Permutation::SlideDownVX:
+            case Permutation::SlideDownVI:
+                if (offset < vlmax() && i < static_cast<u64>(vlmax()) - offset) {
+                    source_index = i + offset;
+                    value = read_bytes(source, static_cast<std::size_t>(source_index) * bytes, bytes);
+                }
+                break;
+            case Permutation::Slide1UpVX:
+                value = i == 0U ? scalar :
+                    read_bytes(source, static_cast<std::size_t>(i - 1U) * bytes, bytes);
+                break;
+            case Permutation::Slide1DownVX:
+                value = i == vl_ - 1U ? scalar :
+                    read_bytes(source, static_cast<std::size_t>(i + 1U) * bytes, bytes);
+                break;
+            }
+            write_bytes(destination, lane * bytes, bytes, value & element_mask);
+        }
+
+        if ((vtype_ & (u16{1} << 6U)) != 0)
+            apply_tail_agnostic(destination, true, vl_, bytes, bits, tail_limit());
+        write_group(vd, destination);
+        vstart_ = 0;
+    }
+
+    void execute_compress(u8 vd, u8 vs2, u8 vs1, bool unmasked) {
+        require_supported();
+        validate_vector_group(vd);
+        validate_vector_group(vs2);
+        validate_register(vs1);
+        if (!unmasked)
+            throw Error(ErrorCode::IllegalOperation, "vcompress.vm requires vm=1");
+        if (vstart_ != 0)
+            throw Error(ErrorCode::IllegalOperation, "vcompress.vm requires vstart=0");
+        if (vl_ == 0U) return;
+        if (vector_groups_overlap(vd, vs2) || vector_group_overlaps_register(vd, vs1))
+            throw Error(ErrorCode::IllegalOperation, "vcompress.vm destination overlaps a source operand");
+
+        const auto source = read_group(vs2);
+        const auto select = registers_[vs1];
+        auto destination = read_group(vd);
+        const std::size_t bytes = element_bytes();
+        std::size_t output_index = 0;
+        for (u64 i = 0; i < vl_; ++i) {
+            if (!read_mask_bit(select, static_cast<std::size_t>(i))) continue;
+            const u64 value = read_bytes(source, static_cast<std::size_t>(i) * bytes, bytes);
+            write_bytes(destination, output_index * bytes, bytes, value);
+            ++output_index;
+        }
+        if ((vtype_ & (u16{1} << 6U)) != 0)
+            apply_tail_agnostic(destination, true, output_index, bytes, sew_bits(), tail_limit());
+        write_group(vd, destination);
+        vstart_ = 0;
+    }
+
     [[nodiscard]] u64 count_mask(u8 source_register, bool find_first,
                                   bool unmasked) const {
         require_supported();
@@ -613,6 +738,13 @@ private:
         if ((static_cast<std::size_t>(index) % count) != 0U ||
             static_cast<std::size_t>(index) + count > REGISTER_COUNT)
             throw Error(ErrorCode::IllegalOperation, "Misaligned or out-of-range RVV register group");
+    }
+
+    [[nodiscard]] bool vector_groups_overlap(u8 lhs, u8 rhs) const {
+        const std::size_t count = group_register_count();
+        const std::size_t left = lhs;
+        const std::size_t right = rhs;
+        return left < right + count && right < left + count;
     }
 
     [[nodiscard]] bool vector_group_overlaps_register(u8 index, u8 reg) const {
