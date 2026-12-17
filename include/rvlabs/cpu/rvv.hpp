@@ -224,17 +224,18 @@ public:
         if (vs3 >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
         const auto source = registers_[vs3];
         const u32 mask_bits = registers_[0][0];
+        // Commit each active element as it is processed. A fault leaves prior
+        // stores visible and vstart points at the first element to retry.
+        (void)read32; // Kept in the API for symmetry with vector loads.
         for (u64 i = vstart_; i < vl_; ++i) {
             const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
             if (!active) continue;
-            try { (void)read32(strided_address(base, stride, i)); }
-            catch (...) { vstart_ = i; throw; }
-        }
-        for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> i) & 1U) != 0;
-            if (!active) continue;
-            try { write32(strided_address(base, stride, i), source[static_cast<std::size_t>(i)]); }
-            catch (...) { vstart_ = i; throw; }
+            try {
+                write32(strided_address(base, stride, i), source[static_cast<std::size_t>(i)]);
+            } catch (...) {
+                vstart_ = i;
+                throw;
+            }
         }
         vstart_ = 0;
     }

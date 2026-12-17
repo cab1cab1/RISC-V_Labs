@@ -300,6 +300,34 @@ int main() {
     if (masked_cpu.vector_unit().read(4) !=
         std::array<u32, 4>{11U, 0xFFFFFFFFU, 33U, 0xFFFFFFFFU}) return fail(51);
 
+    // Restartable stores preserve already-completed active elements.
+    cpu::RVVUnit restart_store;
+    (void)restart_store.configure(4, 0x10);
+    restart_store.write(6, {101U, 202U, 303U, 404U});
+    std::array<u32, 4> restart_memory{};
+    bool inject_store_fault = true;
+    try {
+        restart_store.store32_strided(6, 0, 1,
+            [](address_t) -> u32 { return 0U; },
+            [&restart_memory, &inject_store_fault](address_t address, u32 value) {
+                if (address == 2U && inject_store_fault)
+                    throw std::runtime_error("injected vector store fault");
+                restart_memory[static_cast<std::size_t>(address)] = value;
+            }, true);
+        return fail(52);
+    } catch (const std::runtime_error&) {
+        if (restart_store.vstart() != 2U) return fail(53);
+        if (restart_memory != std::array<u32, 4>{101U, 202U, 0U, 0U}) return fail(54);
+    }
+    inject_store_fault = false;
+    restart_store.store32_strided(6, 0, 1,
+        [](address_t) -> u32 { return 0U; },
+        [&restart_memory](address_t address, u32 value) {
+            restart_memory[static_cast<std::size_t>(address)] = value;
+        }, true);
+    if (restart_store.vstart() != 0U) return fail(55);
+    if (restart_memory != std::array<u32, 4>{101U, 202U, 303U, 404U}) return fail(56);
+
     std::cout << "RVV bounded e32 subset tests passed.\n";
     return 0;
 }

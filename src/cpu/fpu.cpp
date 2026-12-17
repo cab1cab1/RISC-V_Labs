@@ -72,9 +72,9 @@ template <typename T>
     }
     return nearest;
 }
-// Detect an exact halfway fused result. The host's nearest-even fma is
-// correctly rounded; RMM differs only at an exact midpoint. For binary64,
-// retain the product and addition residuals as a short double-double expansion.
+// Detect exact fused-result midpoints without relying on extended long double
+// precision (MSVC's long double is binary64). The binary64 path uses error-free
+// transforms to retain the exact low-order residual.
 template <typename T>
 [[nodiscard]] bool fma_exact_midpoint(T a, T b, T c, T rounded) noexcept {
     if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c) ||
@@ -84,11 +84,14 @@ template <typename T>
         : std::numeric_limits<T>::infinity();
     const T neighbor = std::nextafter(rounded, direction);
     if (!std::isfinite(neighbor)) return false;
-    const long double midpoint =
-        (static_cast<long double>(rounded) + static_cast<long double>(neighbor)) / 2.0L;
+    const T half_spacing = std::fabs(neighbor - rounded) / T{2};
+    if (half_spacing == T{0}) return false;
     if constexpr (std::is_same_v<T, float>) {
         const long double exact = static_cast<long double>(a) *
             static_cast<long double>(b) + static_cast<long double>(c);
+        const long double midpoint = static_cast<long double>(rounded) +
+            (std::signbit(rounded) ? -1.0L : 1.0L) *
+            static_cast<long double>(half_spacing);
         return exact == midpoint;
     } else {
         const double product = a * b;
@@ -98,11 +101,26 @@ template <typename T>
         if (!std::isfinite(sum)) return false;
         const double virtual_c = sum - product;
         const double sum_error = (product - (sum - virtual_c)) + (c - virtual_c);
-        const long double exact_minus_midpoint =
-            (static_cast<long double>(sum) - midpoint) +
-            static_cast<long double>(product_error) +
-            static_cast<long double>(sum_error);
-        return exact_minus_midpoint == 0.0L;
+        const double diff = sum - rounded;
+        const double virtual_diff = diff - sum;
+        const double diff_error = (sum - (diff - virtual_diff)) +
+            (-rounded - virtual_diff);
+        // Accumulate the exact expansion (diff, diff_error, sum_error,
+        // product_error) into a normalized two-component representation.
+        double hi = diff;
+        double lo = diff_error;
+        const auto add = [&hi, &lo](double x) {
+            const double s = hi + x;
+            const double z = s - hi;
+            const double e = (hi - (s - z)) + (x - z) + lo;
+            const double normalized = s + e;
+            lo = e - (normalized - s);
+            hi = normalized;
+        };
+        add(sum_error);
+        add(product_error);
+        const double wanted = std::signbit(rounded) ? -half_spacing : half_spacing;
+        return hi == wanted && lo == 0.0;
     }
 }
 
