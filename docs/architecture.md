@@ -77,13 +77,14 @@ and PMP are not implemented. The interpreter and five-stage pipeline include
 RV64A LR/SC and AMO.W/AMO.D through serialized coherent-memory operations, a
 partial RV64F/D subset with accrued FCSR flags, and an implemented RV64C integer
 subset with variable-length fetch. The functional interpreter also contains a bounded RVV integer subset
-with VLEN=128 and SEW=8/16/32/64. It supports LMUL=1 and fractional LMUL
-(mf2/mf4/mf8), VSETVLI/VSETIVLI/VSETVL, selected VV/VX/VI integer arithmetic,
+with VLEN=128 and SEW=8/16/32/64. It supports LMUL=1/2/4/8 and legal
+fractional LMUL (mf2/mf4/mf8), including aligned multi-register groups,
+VSETVLI/VSETIVLI/VSETVL, selected VV/VX/VI integer arithmetic,
 min/max and shifts, integer vector divide/remainder and reductions, all eight packed-mask Boolean operations, packed VV/VX/VI mask comparisons, vector CSRs including vstart,
 and unit-stride plus strided loads/stores when EEW matches SEW. Vector memory
 operations preserve completed elements and vstart on a fault so execution can
-restart. This remains a bounded subset, not full RVV support: integer LMUL
-groups above m1, EEW/SEW widening/narrowing, broader mask and permutation
+restart. This remains a bounded subset, not full RVV support: EEW/SEW
+widening/narrowing, broader permutation
 families, reductions, saturating/fixed-point arithmetic, vector floating point,
 indexed/segmented/whole-register memory operations, and pipeline/OoO vector
 architectural state are not implemented. These extensions are not complete ISA

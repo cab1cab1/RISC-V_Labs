@@ -58,14 +58,15 @@ public:
     [[nodiscard]] u64 configure(u64 avl, u16 type) noexcept {
         const u8 lmul = static_cast<u8>(type & 7U);
         const u8 sew = static_cast<u8>((type >> 3U) & 7U);
-        // VTYPE[10:8] are reserved in RVV 1.0. LMUL=4 is reserved;
-        // integer LMUL>1 would require multi-register operand groups.
+        // VTYPE[10:8] are reserved. LMUL=4 (encoding 100) is reserved.
+        // Fractional LMUL must satisfy LMUL >= SEW/ELEN, where ELEN=64.
         const bool reserved = (type & 0x0700U) != 0;
-        const bool supported_lmul = lmul == 0U ||
+        const bool integer_lmul = lmul <= 3U;
+        const bool fractional_lmul =
             (lmul == 7U && sew <= 2U) ||  // mf2: e8/e16/e32
             (lmul == 6U && sew <= 1U) ||  // mf4: e8/e16
             (lmul == 5U && sew == 0U);    // mf8: e8 only
-        vill_ = reserved || !supported_lmul || sew > 3U;
+        vill_ = reserved || (!integer_lmul && !fractional_lmul) || sew > 3U;
         vtype_ = vill_ ? 0 : type;
         const u64 maximum = vill_ ? 0U : static_cast<u64>(vlmax());
         vl_ = avl < maximum ? avl : maximum;
@@ -90,6 +91,9 @@ public:
         const std::size_t m1 = VLEN_BITS / sew;
         switch (vtype_ & 7U) {
         case 0: return m1;
+        case 1: return m1 * 2U;
+        case 2: return m1 * 4U;
+        case 3: return m1 * 8U;
         case 5: return m1 / 8U;
         case 6: return m1 / 4U;
         case 7: return m1 / 2U;
@@ -138,34 +142,37 @@ public:
     }
 
     [[nodiscard]] u64 read_element(u8 reg, std::size_t index) const {
-        validate_register(reg);
+        validate_vector_group(reg);
         const std::size_t bytes = element_bytes();
         if (bytes == 0 || index >= vlmax())
             throw std::out_of_range("RVV element index out of range");
-        return read_bytes(registers_[reg], index * bytes, bytes);
+        const auto group = read_group(reg);
+        return read_bytes(group, index * bytes, bytes);
     }
 
     void write_element(u8 reg, std::size_t index, u64 value) {
-        validate_register(reg);
+        validate_vector_group(reg);
         const std::size_t bytes = element_bytes();
         if (bytes == 0 || index >= vlmax())
             throw std::out_of_range("RVV element index out of range");
-        write_bytes(registers_[reg], index * bytes, bytes, value);
+        auto group = read_group(reg);
+        write_bytes(group, index * bytes, bytes, value);
+        write_group(reg, group);
     }
 
     void execute(Operation operation, u8 vd, u8 vs1, u8 vs2, bool unmasked) {
         require_supported();
-        validate_register(vd); validate_register(vs1); validate_register(vs2);
-        const auto lhs = registers_[vs2];
-        const auto rhs = registers_[vs1];
-        const u32 mask_bits = registers_[0][0];
-        auto destination = registers_[vd];
+        validate_vector_group(vd); validate_vector_group(vs1); validate_vector_group(vs2);
+        const auto lhs = read_group(vs2);
+        const auto rhs = read_group(vs1);
+        const auto mask_register = registers_[0];
+        auto destination = read_group(vd);
         const unsigned bits = sew_bits();
         const std::size_t bytes = bits / 8U;
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
+            const bool active = unmasked || read_mask_bit(mask_register, static_cast<std::size_t>(i));
             if (!active) {
                 if (mask_agnostic) write_bytes(destination, static_cast<std::size_t>(i) * bytes,
                     bytes, width_mask(bits));
@@ -177,23 +184,23 @@ public:
                 apply(operation, left, right, bits));
         }
         apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, vlmax());
-        registers_[vd] = destination;
+        write_group(vd, destination);
         vstart_ = 0;
     }
 
     void execute_scalar(Operation operation, u8 vd, u8 vs2, u64 scalar, bool unmasked) {
         require_supported();
-        validate_register(vd); validate_register(vs2);
-        const auto source = registers_[vs2];
-        const u32 mask_bits = registers_[0][0];
-        auto destination = registers_[vd];
+        validate_vector_group(vd); validate_vector_group(vs2);
+        const auto source = read_group(vs2);
+        const auto mask_register = registers_[0];
+        auto destination = read_group(vd);
         const unsigned bits = sew_bits();
         const std::size_t bytes = bits / 8U;
         scalar &= width_mask(bits);
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
+            const bool active = unmasked || read_mask_bit(mask_register, static_cast<std::size_t>(i));
             if (!active) {
                 if (mask_agnostic) write_bytes(destination, static_cast<std::size_t>(i) * bytes,
                     bytes, width_mask(bits));
@@ -206,31 +213,31 @@ public:
             write_bytes(destination, static_cast<std::size_t>(i) * bytes, bytes, value);
         }
         apply_tail_agnostic(destination, tail_agnostic, vl_, bytes, bits, vlmax());
-        registers_[vd] = destination;
+        write_group(vd, destination);
         vstart_ = 0;
     }
 
     void execute_compare(Compare operation, u8 vd, u8 vs2, u8 vs1, bool unmasked) {
         require_supported();
-        validate_register(vd); validate_register(vs2); validate_register(vs1);
-        const auto lhs = registers_[vs2];
-        const auto rhs = registers_[vs1];
-        const u32 mask_bits = registers_[0][0];
+        validate_register(vd); validate_vector_group(vs2); validate_vector_group(vs1);
+        const auto lhs = read_group(vs2);
+        const auto rhs = read_group(vs1);
+        const auto mask_register = registers_[0];
         auto destination = registers_[vd];
         const unsigned bits = sew_bits();
         const std::size_t bytes = bits / 8U;
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
+            const bool active = unmasked || read_mask_bit(mask_register, static_cast<std::size_t>(i));
             if (!active) {
                 if (mask_agnostic) set_mask_bit(destination, static_cast<std::size_t>(i), true);
                 continue;
             }
             const u64 left = read_bytes(lhs, static_cast<std::size_t>(i) * bytes, bytes);
             const u64 right = read_bytes(rhs, static_cast<std::size_t>(i) * bytes, bytes);
-            const bool result = compare(operation, left, right, bits);
-            set_mask_bit(destination, static_cast<std::size_t>(i), result);
+            set_mask_bit(destination, static_cast<std::size_t>(i),
+                compare(operation, left, right, bits));
         }
         if (tail_agnostic) {
             for (std::size_t i = static_cast<std::size_t>(vl_); i < vlmax(); ++i)
@@ -243,19 +250,19 @@ public:
     void execute_reduce(Reduction operation, u8 vd, u8 vs1, u8 vs2,
                         bool unmasked) {
         require_supported();
-        validate_register(vd); validate_register(vs1); validate_register(vs2);
+        validate_vector_group(vd); validate_vector_group(vs1); validate_vector_group(vs2);
         if (vstart_ != 0)
             throw Error(ErrorCode::IllegalOperation, "Vector reduction requires vstart=0");
-        const auto seed = registers_[vs1];
-        const auto source = registers_[vs2];
-        auto destination = registers_[vd];
-        const u32 mask_bits = registers_[0][0];
+        const auto seed = read_group(vs1);
+        const auto source = read_group(vs2);
+        auto destination = read_group(vd);
+        const auto mask_register = registers_[0];
         const unsigned bits = sew_bits();
         const std::size_t bytes = bits / 8U;
         const u64 mask = width_mask(bits);
         u64 accumulator = read_bytes(seed, 0, bytes) & mask;
         for (u64 i = 0; i < vl_; ++i) {
-            if (!unmasked && ((mask_bits >> (i & 31U)) & 1U) == 0U) continue;
+            if (!unmasked && !read_mask_bit(mask_register, static_cast<std::size_t>(i))) continue;
             const u64 value = read_bytes(source, static_cast<std::size_t>(i) * bytes, bytes) & mask;
             switch (operation) {
             case Reduction::Sum: accumulator = (accumulator + value) & mask; break;
@@ -277,7 +284,7 @@ public:
             for (std::size_t i = 1; i < vlmax(); ++i)
                 write_bytes(destination, i * bytes, bytes, mask);
         }
-        registers_[vd] = destination;
+        write_group(vd, destination);
         vstart_ = 0;
     }
 
@@ -317,9 +324,9 @@ public:
     void execute_compare_scalar(Compare operation, u8 vd, u8 vs2,
                                 u64 scalar, bool unmasked) {
         require_supported();
-        validate_register(vd); validate_register(vs2);
-        const auto lhs = registers_[vs2];
-        const u32 mask_bits = registers_[0][0];
+        validate_register(vd); validate_vector_group(vs2);
+        const auto lhs = read_group(vs2);
+        const auto mask_register = registers_[0];
         auto destination = registers_[vd];
         const unsigned bits = sew_bits();
         const std::size_t bytes = bits / 8U;
@@ -327,7 +334,7 @@ public:
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         const bool tail_agnostic = (vtype_ & (u16{1} << 6U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
+            const bool active = unmasked || read_mask_bit(mask_register, static_cast<std::size_t>(i));
             if (!active) {
                 if (mask_agnostic) set_mask_bit(destination, static_cast<std::size_t>(i), true);
                 continue;
@@ -350,15 +357,15 @@ public:
     void load_elements(u8 vd, address_t base, i64 stride, std::size_t bytes,
                        Reader&& reader, bool unmasked) {
         require_supported();
-        validate_register(vd);
+        validate_vector_group(vd);
         validate_memory_width(bytes);
         if (bytes != element_bytes())
             throw Error(ErrorCode::IllegalOperation, "Vector load EEW must match the active SEW in this execution model");
-        auto destination = registers_[vd];
-        const u32 mask_bits = registers_[0][0];
+        auto destination = read_group(vd);
+        const auto mask_register = registers_[0];
         const bool mask_agnostic = (vtype_ & (u16{1} << 7U)) != 0;
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
+            const bool active = unmasked || read_mask_bit(mask_register, static_cast<std::size_t>(i));
             if (!active) {
                 if (mask_agnostic) write_bytes(destination, static_cast<std::size_t>(i) * element_bytes(),
                     element_bytes(), width_mask(sew_bits()));
@@ -371,13 +378,13 @@ public:
                     element_bytes(), value);
             } catch (...) {
                 vstart_ = i;
-                registers_[vd] = destination;
+                write_group(vd, destination);
                 throw;
             }
         }
         apply_tail_agnostic(destination, (vtype_ & (u16{1} << 6U)) != 0,
             vl_, element_bytes(), sew_bits(), vlmax());
-        registers_[vd] = destination;
+        write_group(vd, destination);
         vstart_ = 0;
     }
 
@@ -385,15 +392,15 @@ public:
     void store_elements(u8 vs3, address_t base, i64 stride, std::size_t bytes,
                         Writer&& writer, bool unmasked) {
         require_supported();
-        validate_register(vs3);
+        validate_vector_group(vs3);
         validate_memory_width(bytes);
         if (bytes != element_bytes())
             throw Error(ErrorCode::IllegalOperation, "Vector store EEW must match the active SEW in this execution model");
-        const auto source = registers_[vs3];
-        const u32 mask_bits = registers_[0][0];
+        const auto source = read_group(vs3);
+        const auto mask_register = registers_[0];
         const std::size_t element_size = element_bytes();
         for (u64 i = vstart_; i < vl_; ++i) {
-            const bool active = unmasked || ((mask_bits >> (i & 31U)) & 1U) != 0;
+            const bool active = unmasked || read_mask_bit(mask_register, static_cast<std::size_t>(i));
             if (!active) continue;
             const address_t address = base + static_cast<u64>(stride) * i;
             const u64 value = read_bytes(source, static_cast<std::size_t>(i) * element_size,
@@ -440,6 +447,7 @@ public:
     }
 
 private:
+    using VectorGroup = std::array<u32, ELEMENT_COUNT * 8U>;
     std::array<std::array<u32, ELEMENT_COUNT>, REGISTER_COUNT> registers_{};
     u64 vl_ = 0;
     u64 vstart_ = 0;
@@ -456,6 +464,47 @@ private:
         if (index >= REGISTER_COUNT) throw std::out_of_range("RVV register index out of range");
     }
 
+    [[nodiscard]] std::size_t group_register_count() const noexcept {
+        switch (vtype_ & 7U) {
+        case 1: return 2U;
+        case 2: return 4U;
+        case 3: return 8U;
+        default: return 1U;
+        }
+    }
+
+    void validate_vector_group(u8 index) const {
+        validate_register(index);
+        const std::size_t count = group_register_count();
+        if ((static_cast<std::size_t>(index) % count) != 0U ||
+            static_cast<std::size_t>(index) + count > REGISTER_COUNT)
+            throw Error(ErrorCode::IllegalOperation, "Misaligned or out-of-range RVV register group");
+    }
+
+    [[nodiscard]] VectorGroup read_group(u8 index) const {
+        validate_vector_group(index);
+        VectorGroup result{};
+        const std::size_t count = group_register_count();
+        for (std::size_t reg = 0; reg < count; ++reg)
+            for (std::size_t word = 0; word < ELEMENT_COUNT; ++word)
+                result[reg * ELEMENT_COUNT + word] = registers_[index + reg][word];
+        return result;
+    }
+
+    void write_group(u8 index, const VectorGroup& value) {
+        validate_vector_group(index);
+        const std::size_t count = group_register_count();
+        for (std::size_t reg = 0; reg < count; ++reg)
+            for (std::size_t word = 0; word < ELEMENT_COUNT; ++word)
+                registers_[index + reg][word] = value[reg * ELEMENT_COUNT + word];
+    }
+
+    template <std::size_t N>
+    [[nodiscard]] static bool read_mask_bit(const std::array<u32, N>& reg,
+                                            std::size_t bit) noexcept {
+        return ((reg[bit / 32U] >> (bit % 32U)) & 1U) != 0U;
+    }
+
     static void validate_memory_width(std::size_t bytes) {
         if (bytes != 1U && bytes != 2U && bytes != 4U && bytes != 8U)
             throw Error(ErrorCode::IllegalOperation, "Unsupported RVV memory element width");
@@ -465,7 +514,8 @@ private:
         return bits >= 64U ? std::numeric_limits<u64>::max() : ((u64{1} << bits) - 1U);
     }
 
-    [[nodiscard]] static u64 read_bytes(const std::array<u32, ELEMENT_COUNT>& reg,
+    template <std::size_t N>
+    [[nodiscard]] static u64 read_bytes(const std::array<u32, N>& reg,
                                         std::size_t offset, std::size_t count) noexcept {
         u64 value = 0;
         for (std::size_t i = 0; i < count; ++i) {
@@ -477,7 +527,8 @@ private:
         return value;
     }
 
-    static void write_bytes(std::array<u32, ELEMENT_COUNT>& reg, std::size_t offset,
+    template <std::size_t N>
+    static void write_bytes(std::array<u32, N>& reg, std::size_t offset,
                             std::size_t count, u64 value) noexcept {
         for (std::size_t i = 0; i < count; ++i) {
             const std::size_t word = (offset + i) / 4U;
@@ -494,7 +545,8 @@ private:
         return std::bit_cast<i64>(value << shift) >> shift;
     }
 
-    static void set_mask_bit(std::array<u32, ELEMENT_COUNT>& reg,
+    template <std::size_t N>
+    static void set_mask_bit(std::array<u32, N>& reg,
                              std::size_t bit, bool value) noexcept {
         const std::size_t word = bit / 32U;
         const u32 mask = u32{1} << static_cast<unsigned>(bit % 32U);
@@ -567,7 +619,8 @@ private:
         return 0;
     }
 
-    static void apply_tail_agnostic(std::array<u32, ELEMENT_COUNT>& destination,
+    template <std::size_t N>
+    static void apply_tail_agnostic(std::array<u32, N>& destination,
                                     bool tail_agnostic, u64 vl,
                                     std::size_t bytes, unsigned bits,
                                     std::size_t maximum) noexcept {

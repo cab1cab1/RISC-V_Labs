@@ -532,6 +532,49 @@ int main() {
     if (mask_logic_cpu.vector_unit().read(10)[0] != 0b0001U) return fail(91);
     if (mask_logic_cpu.vector_unit().read(11)[0] != 0b1001U) return fail(92);
 
+    // LMUL=m2 spans two architectural vector registers. Arithmetic, element
+    // inspection, and unit-stride memory continue across the group boundary.
+    memory::Memory group_memory(256);
+    group_memory.write32(0, 0x00800093U); // AVL=8
+    group_memory.write32(4, 0x04000113U); // x2=64 (source)
+    group_memory.write32(8, 0x08000193U); // x3=128 (destination)
+    group_memory.write32(12, vsetvli(0, 1, 0x11)); // e32,m2
+    group_memory.write32(16, vector_rr(0x00, 1, 4, 2, 6)); // vadd.vv v6,v4,v2
+    group_memory.write32(20, vector_load(6, 8, 2)); // vle32.v v8,(x2)
+    group_memory.write32(24, vector_store(6, 8, 3)); // vse32.v v8,(x3)
+    group_memory.write32(28, 0x00100073U);
+    for (u32 i = 0; i < 8U; ++i) group_memory.write32(64U + i * 4U, 100U + i);
+    cpu::CPU group_cpu(group_memory);
+    group_cpu.vector_unit().write(2, {1U, 2U, 3U, 4U});
+    group_cpu.vector_unit().write(3, {5U, 6U, 7U, 8U});
+    group_cpu.vector_unit().write(4, {10U, 20U, 30U, 40U});
+    group_cpu.vector_unit().write(5, {50U, 60U, 70U, 80U});
+    group_cpu.vector_unit().write(0, {0xFFU, 0U, 0U, 0U});
+    group_cpu.run(40);
+    if (group_cpu.vector_unit().vl() != 8U || group_cpu.vector_unit().vlmax() != 8U) return fail(93);
+    if (group_cpu.vector_unit().read(6) != std::array<u32, 4>{11U, 22U, 33U, 44U}) return fail(94);
+    if (group_cpu.vector_unit().read(7) != std::array<u32, 4>{55U, 66U, 77U, 88U}) return fail(95);
+    if (group_cpu.vector_unit().read_element(6, 4) != 55U ||
+        group_cpu.vector_unit().read_element(8, 7) != 107U) return fail(96);
+    for (u32 i = 0; i < 8U; ++i)
+        if (group_memory.read32(128U + i * 4U) != 100U + i) return fail(97);
+
+    // m4/m8 VLMAX scaling and the physical eight-register group boundary.
+    cpu::RVVUnit wide_groups;
+    if (wide_groups.configure(99, 0x12) != 16U) return fail(98); // e32,m4
+    if (wide_groups.configure(99, 0x13) != 32U) return fail(99); // e32,m8
+    if (wide_groups.configure(129, 0x03) != 128U) return fail(100); // e8,m8
+    wide_groups.write_element(8, 127, 0xA5U);
+    if (wide_groups.read_element(8, 127) != 0xA5U) return fail(101);
+    bool rejected_misaligned_group = false;
+    try {
+        wide_groups.configure(16, 0x11);
+        wide_groups.execute(cpu::RVVUnit::Operation::Add, 7, 2, 4, true);
+    } catch (const rvlabs::Error&) {
+        rejected_misaligned_group = true;
+    }
+    if (!rejected_misaligned_group) return fail(102);
+
     std::cout << "RVV bounded integer subset tests passed.\n";
     return 0;
 }
