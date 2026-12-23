@@ -7,6 +7,7 @@
 #include "rvlabs/cpu/branch_predictor.hpp"
 #include "rvlabs/cpu/csr.hpp"
 #include "rvlabs/cpu/registers.hpp"
+#include "rvlabs/cpu/rvv.hpp"
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/memory/coherence.hpp"
 #include "rvlabs/memory/cache.hpp"
@@ -47,6 +48,8 @@ public:
     [[nodiscard]] bool drained() const noexcept;
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
     [[nodiscard]] const BranchPredictor::Statistics& predictor_statistics() const noexcept { return predictor_.statistics(); }
+    [[nodiscard]] const RVVUnit& vector_unit() const noexcept { return vector_unit_; }
+    [[nodiscard]] RVVUnit& vector_unit() noexcept { return vector_unit_; }
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
     [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
 
@@ -92,6 +95,7 @@ private:
     Decoder decoder_{};
     BranchPredictor predictor_{};
     CSRFile csrs_{};
+    RVVUnit vector_unit_{};
     address_t fetch_pc_ = 0;
     bool halted_ = false;
     bool stop_fetch_ = false;
