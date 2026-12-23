@@ -4,6 +4,7 @@
 #include "rvlabs/memory/memory.hpp"
 #include "rvlabs/memory/coherence.hpp"
 #include "rvlabs/cpu/csr.hpp"
+#include "rvlabs/cpu/rvv.hpp"
 
 #include <array>
 #include <cstddef>
@@ -46,7 +47,7 @@ enum class OoOpcode : u8 {
     FpConvertSD, FpConvertDS,
     FpSqrtS, FpSqrtD,
     FpFmaddS, FpFmsubS, FpFnmsubS, FpFnmaddS,
-    FpFmaddD, FpFmsubD, FpFnmsubD, FpFnmaddD
+    FpFmaddD, FpFmsubD, FpFnmsubD, FpFnmaddD, Vector
 };
 
 struct OoInstruction {
@@ -62,6 +63,7 @@ struct OoInstruction {
     bool fp_destination = false;
     bool fp_source1 = false;
     bool fp_source2 = false;
+    bool vector_scalar_destination = false;
     bool has_explicit_pc = false;
     bool target_is_byte_address = false;
     bool ialign_16 = false;
@@ -146,6 +148,8 @@ public:
     void write_fp_register(u8 index, u64 value);
     [[nodiscard]] const Statistics& statistics() const noexcept { return stats_; }
     [[nodiscard]] const OoOTrap& last_trap() const noexcept { return trap_; }
+    [[nodiscard]] RVVUnit& vector_unit() noexcept { return vector_unit_; }
+    [[nodiscard]] const RVVUnit& vector_unit() const noexcept { return vector_unit_; }
     [[nodiscard]] CSRFile& csrs() noexcept { return csrs_; }
     [[nodiscard]] const CSRFile& csrs() const noexcept { return csrs_; }
     [[nodiscard]] u64 pc() const noexcept { return pc_ < program_.size() ?
@@ -252,6 +256,7 @@ private:
     Statistics stats_{};
     OoOTrap trap_{};
     CSRFile csrs_{};
+    RVVUnit vector_unit_{};
 
     [[nodiscard]] cycle_t latency(OoOpcode opcode) const noexcept;
     [[nodiscard]] bool can_dispatch(const OoInstruction& instruction) const noexcept;
