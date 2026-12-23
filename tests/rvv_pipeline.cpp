@@ -85,13 +85,13 @@ int main() {
     memory::Memory fault_memory(256);
     fault_memory.write32(248, 501U);
     fault_memory.write32(252, 502U);
-    fault_memory.write32(0, 0x0F800413U); // addi x8,x0,248
-    fault_memory.write32(4, vsetvli(2, 1, 0x10));
-    fault_memory.write32(8, vle32(8, 8));
+    fault_memory.write32(0, 0x00400093U); // addi x1,x0,4
+    fault_memory.write32(4, 0x0F800413U); // addi x8,x0,248
+    fault_memory.write32(8, vsetvli(2, 1, 0x10));
+    fault_memory.write32(12, vle32(8, 8));
     cpu::PipelineCPU fault_pipeline(fault_memory);
-    fault_pipeline.write_register(1, 4U);
     fault_pipeline.csrs().write(cpu::CSRFile::MTVEC, 0x1000U);
-    for (int i = 0; i < 6; ++i) fault_pipeline.tick();
+    for (int i = 0; i < 7; ++i) fault_pipeline.tick();
     if (fault_pipeline.statistics().traps == 0U ||
         fault_pipeline.csrs().read(cpu::CSRFile::MCAUSE) != 5U ||
         fault_pipeline.vector_unit().vstart() != 2U) return fail(11);
