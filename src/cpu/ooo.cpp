@@ -945,7 +945,7 @@ bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
     if (rob_.size() >= config_.reorder_buffer_entries ||
         stations_.size() >= config_.reservation_station_entries)
         return false;
-    const bool writes_rd = instruction.fp_destination || instruction.vector_scalar_destination ||
+    const bool writes_rd = instruction.fp_destination || (instruction.vector_scalar_destination && instruction.rd != 0) ||
         (instruction.rd != 0 && instruction.opcode != OoOpcode::Halt &&
          instruction.opcode != OoOpcode::Store && instruction.opcode != OoOpcode::Fence &&
          instruction.opcode != OoOpcode::Ecall && instruction.opcode != OoOpcode::Mret &&
@@ -1034,7 +1034,7 @@ void OoOCore::dispatch() {
         if (instruction.opcode == OoOpcode::CsrReadWrite || instruction.opcode == OoOpcode::CsrReadSet ||
             instruction.opcode == OoOpcode::CsrReadClear || instruction.opcode == OoOpcode::CsrReadWriteImmediate ||
             instruction.opcode == OoOpcode::CsrReadSetImmediate || instruction.opcode == OoOpcode::CsrReadClearImmediate)
-            reorder.csr_address = static_cast<u16>(instruction.immediate);
+            reorder.csr_address = static_cast<u16>(instruction.raw >> 20U);
         reorder.atomic_operation = static_cast<u8>(instruction.immediate);
         reorder.memory_width = instruction.memory_width;
         reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
@@ -1134,7 +1134,7 @@ void OoOCore::dispatch() {
                     instruction.fp_destination});
                 if (instruction.opcode == OoOpcode::Store) ++stats_.store_queue_entries;
             }
-            const bool writes_rd = instruction.fp_destination ||
+            const bool writes_rd = instruction.fp_destination || (instruction.vector_scalar_destination && instruction.rd != 0) ||
                 (instruction.rd != 0 && instruction.opcode != OoOpcode::Store &&
                  instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
                  instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal);
@@ -1707,7 +1707,12 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
 
 void OoOCore::complete(const Executing& item) {
     u8 fp_flags = 0;
-    u8 fp_flags = 0;
+    auto entry = std::find_if(rob_.begin(), rob_.end(), [&](const ReorderEntry& e) {
+        return e.sequence == item.operation.rob_index;
+    });
+    if (entry == rob_.end())
+        throw Error(ErrorCode::SimulationError, "OoO completion lost its ROB entry");
+
     u64 result = 0;
     if (item.operation.opcode == OoOpcode::Vector) {
         const Instruction ins = Decoder{}.decode(entry->raw_instruction);
@@ -1719,7 +1724,8 @@ void OoOCore::complete(const Executing& item) {
             entry->fault = true;
             if (error.code() == ErrorCode::MemoryAlignmentError) {
                 entry->fault_cause = is_vector_store_opcode(ins.opcode)
-                    ? OoOTrapCause::StoreAddressMisaligned : OoOTrapCause::LoadAddressMisaligned;
+                    ? OoOTrapCause::StoreAddressMisaligned
+                    : OoOTrapCause::LoadAddressMisaligned;
                 entry->fault_value = fault_address;
             } else if (error.code() == ErrorCode::OutOfBounds ||
                        error.code() == ErrorCode::MemoryAccessViolation) {
@@ -1736,6 +1742,7 @@ void OoOCore::complete(const Executing& item) {
             item.operation.value2, item.operation.immediate, &fp_flags,
             item.operation.rounding_mode, item.operation.link_value);
     }
+
     if (item.operation.opcode == OoOpcode::JumpAndLink ||
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;
@@ -1746,10 +1753,6 @@ void OoOCore::complete(const Executing& item) {
         destination.ready = true;
     }
 
-    auto entry = std::find_if(rob_.begin(), rob_.end(), [&](const ReorderEntry& e) {
-        return e.sequence == item.operation.rob_index;
-    });
-    if (entry == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO completion lost its ROB entry");
     entry->result = result;
     entry->fp_flags = fp_flags;
     entry->complete = true;
@@ -1770,8 +1773,6 @@ void OoOCore::complete(const Executing& item) {
             }
             target_index = instruction_index(target_bytes);
         } else if (item.operation.target_is_byte_address) {
-            // The signed immediate stores the bit pattern of the XLEN target
-            // address, including wraparound for negative PC-relative offsets.
             target_bytes = std::bit_cast<u64>(item.operation.immediate);
             const u64 alignment_mask = ialign_16_ ? 1U : 3U;
             if ((target_bytes & alignment_mask) != 0) {
@@ -1804,14 +1805,12 @@ void OoOCore::complete(const Executing& item) {
         recovery_target_ = *target_index;
     }
 
-    // A completed younger operation while an older one remains incomplete is
-    // evidence of genuine out-of-order completion.
     if (entry != rob_.begin() &&
         std::any_of(rob_.begin(), entry, [](const ReorderEntry& e) { return !e.complete; }))
         ++stats_.out_of_order_completions;
 
-    // Wake dependent reservation-station operands from the physical register.
-    if (!entry->fault) wake_dependents(item.operation.destination, item.operation.destination_fp, result);
+    if (!entry->fault)
+        wake_dependents(item.operation.destination, item.operation.destination_fp, result);
 }
 
 void OoOCore::execute() {
