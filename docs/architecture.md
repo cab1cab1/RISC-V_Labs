@@ -267,7 +267,8 @@ make CPU or GPU execution cycle-accurate.
 
 1. **ISA completeness and conformance:** RV64C corner cases and broader RV64F/D
    coverage remain. RVV is now integrated as a bounded integer subset in the
-   functional interpreter and five-stage pipeline; vector floating point,
+   functional interpreter, five-stage pipeline, and serialized OoO ROB-head
+   path; vector floating point,
    widening/narrowing, saturating/fixed-point arithmetic, segmented memory,
    broader instruction coverage, and full conformance remain outstanding.
 2. **OoO completeness:** The OoO engine is a separate experimental execution
