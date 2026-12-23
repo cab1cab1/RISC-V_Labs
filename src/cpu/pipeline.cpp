@@ -175,9 +175,6 @@ namespace {
     case Opcode::VmsleVI:
     case Opcode::VmsgtuVI:
     case Opcode::VmsgtVI:
-        return true;
-    default: return false;
-    }
     case Opcode::Vle8:
     case Opcode::Vle16:
     case Opcode::Vle32:
@@ -218,64 +215,87 @@ namespace {
     case Opcode::Vle16FF:
     case Opcode::Vle32FF:
     case Opcode::Vle64FF:
+        return true;
+    default: return false;
+    }
 }
 
 [[nodiscard]] bool uses_scalar_rs1_for_rvv(Opcode op) noexcept {
     switch (op) {
         case Opcode::Vsetvli: case Opcode::Vsetvl:
-        case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
-        case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
-        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
-        case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
-        case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
-        case Opcode::VrgatherVX: case Opcode::VslideUpVX: case Opcode::VslideDownVX:
-        case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX:
-        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX:
-        case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
-        case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+            case Opcode::VaddVX:
+            case Opcode::VsubVX:
+            case Opcode::VmulVX:
+            case Opcode::VdivuVX:
+            case Opcode::VdivVX:
+            case Opcode::VremuVX:
+            case Opcode::VremVX:
+            case Opcode::VandVX:
+            case Opcode::VorVX:
+            case Opcode::VxorVX:
+            case Opcode::VminuVX:
+            case Opcode::VminVX:
+            case Opcode::VmaxuVX:
+            case Opcode::VmaxVX:
+            case Opcode::VshiftLeftVX:
+            case Opcode::VshiftRightVX:
+            case Opcode::VshiftRightArithmeticVX:
+            case Opcode::VrgatherVX:
+            case Opcode::VslideUpVX:
+            case Opcode::VslideDownVX:
+            case Opcode::Vslide1UpVX:
+            case Opcode::Vslide1DownVX:
+            case Opcode::VmseqVX:
+            case Opcode::VmsneVX:
+            case Opcode::VmsltuVX:
+            case Opcode::VmsltVX:
+            case Opcode::VmsleuVX:
+            case Opcode::VmsleVX:
+            case Opcode::VmsgtuVX:
+            case Opcode::VmsgtVX:
+            case Opcode::Vle8:
+            case Opcode::Vle16:
+            case Opcode::Vle32:
+            case Opcode::Vle64:
+            case Opcode::Vle8Strided:
+            case Opcode::Vle16Strided:
+            case Opcode::Vle32Strided:
+            case Opcode::Vle64Strided:
+            case Opcode::Vle8IndexedUnordered:
+            case Opcode::Vle16IndexedUnordered:
+            case Opcode::Vle32IndexedUnordered:
+            case Opcode::Vle64IndexedUnordered:
+            case Opcode::Vle8IndexedOrdered:
+            case Opcode::Vle16IndexedOrdered:
+            case Opcode::Vle32IndexedOrdered:
+            case Opcode::Vle64IndexedOrdered:
+            case Opcode::VleMask:
+            case Opcode::VleWhole:
+            case Opcode::Vle8FF:
+            case Opcode::Vle16FF:
+            case Opcode::Vle32FF:
+            case Opcode::Vle64FF:
+            case Opcode::Vse8:
+            case Opcode::Vse16:
+            case Opcode::Vse32:
+            case Opcode::Vse64:
+            case Opcode::Vse8Strided:
+            case Opcode::Vse16Strided:
+            case Opcode::Vse32Strided:
+            case Opcode::Vse64Strided:
+            case Opcode::Vse8IndexedUnordered:
+            case Opcode::Vse16IndexedUnordered:
+            case Opcode::Vse32IndexedUnordered:
+            case Opcode::Vse64IndexedUnordered:
+            case Opcode::Vse8IndexedOrdered:
+            case Opcode::Vse16IndexedOrdered:
+            case Opcode::Vse32IndexedOrdered:
+            case Opcode::Vse64IndexedOrdered:
+            case Opcode::VseMask:
+            case Opcode::VseWhole:
             return true;
         default: return false;
     }
-        case Opcode::Vle8:
-        case Opcode::Vle16:
-        case Opcode::Vle32:
-        case Opcode::Vle64:
-        case Opcode::Vle8Strided:
-        case Opcode::Vle16Strided:
-        case Opcode::Vle32Strided:
-        case Opcode::Vle64Strided:
-        case Opcode::Vle8IndexedUnordered:
-        case Opcode::Vle16IndexedUnordered:
-        case Opcode::Vle32IndexedUnordered:
-        case Opcode::Vle64IndexedUnordered:
-        case Opcode::Vle8IndexedOrdered:
-        case Opcode::Vle16IndexedOrdered:
-        case Opcode::Vle32IndexedOrdered:
-        case Opcode::Vle64IndexedOrdered:
-        case Opcode::VleMask:
-        case Opcode::VleWhole:
-        case Opcode::Vle8FF:
-        case Opcode::Vle16FF:
-        case Opcode::Vle32FF:
-        case Opcode::Vle64FF:
-        case Opcode::Vse8:
-        case Opcode::Vse16:
-        case Opcode::Vse32:
-        case Opcode::Vse64:
-        case Opcode::Vse8Strided:
-        case Opcode::Vse16Strided:
-        case Opcode::Vse32Strided:
-        case Opcode::Vse64Strided:
-        case Opcode::Vse8IndexedUnordered:
-        case Opcode::Vse16IndexedUnordered:
-        case Opcode::Vse32IndexedUnordered:
-        case Opcode::Vse64IndexedUnordered:
-        case Opcode::Vse8IndexedOrdered:
-        case Opcode::Vse16IndexedOrdered:
-        case Opcode::Vse32IndexedOrdered:
-        case Opcode::Vse64IndexedOrdered:
-        case Opcode::VseMask:
-        case Opcode::VseWhole:
 }
 
 [[nodiscard]] bool is_vector_load_opcode(Opcode op) noexcept {
@@ -903,7 +923,6 @@ void PipelineCPU::tick() {
             const std::size_t data_width = indexed ? vector_unit_.element_bytes() : encoded_width;
             const i64 stride = strided ? std::bit_cast<i64>(ex_mem_.store_value) :
                 static_cast<i64>(data_width);
-            address_t fault_address = address;
             auto read_element = [this, &fault_address, &access_latency]
                 (address_t at, std::size_t width) -> u64 {
                 fault_address = at;
