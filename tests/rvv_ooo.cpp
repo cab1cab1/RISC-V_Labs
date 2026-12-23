@@ -85,6 +85,7 @@ int main() {
         memory.read32(168) != 330U || memory.read32(172) != 440U) return fail(9);
     if (core.vector_unit().read_csr(RVVUnit::VXSAT) != 1U) return fail(10);
     if (core.last_trap().valid) return fail(7);
+    if (core.statistics().memory_operations_retired != 2U) return fail(15);
     // Restartable vector loads retain completed elements and vstart on a fault.
     memory::Memory fault_memory(256);
     fault_memory.write32(248, 601U);
