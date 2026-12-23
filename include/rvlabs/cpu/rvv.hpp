@@ -12,9 +12,9 @@
 
 namespace rvlabs::cpu {
 
-// Functional RVV register file with VLEN=128. This unit implements m1 and
-// fractional LMUL configurations (mf2/mf4/mf8) for SEW=8/16/32/64.
-// Unsupported integer register groups (m2/m4/m8) and reserved vtypes set vill.
+// Functional RVV register file with VLEN=128 and ELEN=64. This unit supports
+// integer LMUL groups m1/m2/m4/m8 and legal fractional LMUL configurations
+// for SEW=8/16/32/64. Reserved and unsupported vtypes set vill.
 class RVVUnit {
 public:
     static constexpr std::size_t REGISTER_COUNT = 32;
