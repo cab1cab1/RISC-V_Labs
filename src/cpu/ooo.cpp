@@ -785,8 +785,14 @@ std::vector<OoInstruction> OoOCore::decode_rv64c(const std::vector<u16>& halfwor
 OoOCore::OoOCore(std::vector<OoInstruction> program, OoOConfig config)
     : program_(std::move(program)), config_(config) {
     if (std::any_of(program_.begin(), program_.end(), [](const OoInstruction& ins) {
-        return ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store;
-    })) throw Error(ErrorCode::InvalidConfiguration, "Memory instructions require the OoO memory constructor");
+        if (ins.opcode == OoOpcode::Load || ins.opcode == OoOpcode::Store) return true;
+        if (ins.opcode == OoOpcode::Vector) {
+            const Instruction decoded = Decoder{}.decode(ins.raw);
+            return is_vector_memory_opcode(decoded.opcode);
+        }
+        return false;
+    })) throw Error(ErrorCode::InvalidConfiguration,
+        "Memory instructions require the OoO memory constructor");
     if (config_.physical_registers <= architectural_registers ||
         config_.reorder_buffer_entries == 0 ||
         config_.reservation_station_entries == 0 ||
