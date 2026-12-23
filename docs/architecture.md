@@ -88,13 +88,18 @@ indexed memory operations, fault-only-first loads, packed mask transfers, and
 whole-register spill/fill. Restartable vector memory operations preserve
 completed elements and update `vstart` when an access faults.
 
+The five-stage pipeline now carries its own RVV state and executes this
+bounded integer subset in its normal stages: integer arithmetic and comparisons,
+reductions, mask/prefix operations, population/first, iota/index generation,
+gather/slide/compress permutations, vector CSRs, and the memory families listed
+above. Vector memory accesses run through the pipeline MEM stage and attached
+data-cache/coherence interface; restartable element faults retain the unit's
+`vstart` state. The OoO engine still does not execute RVV.
+
 This is not full RVV 1.0: vector floating point, widening/narrowing and
 saturating/fixed-point arithmetic, segmented memory operations, complete
 permutation and arithmetic coverage, configurable VLEN/ELEN, and comprehensive
-architectural conformance remain outstanding. RVV instructions are not
-supported by the five-stage pipeline or OoO engine; vector state and execution
-currently belong to the functional interpreter path.These extensions are not complete ISA
-implementations; remaining limitations are detailed below.
+architectural conformance remain outstanding.
 
 ### Compressed instructions
 
