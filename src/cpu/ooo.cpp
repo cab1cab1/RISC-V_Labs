@@ -1043,6 +1043,9 @@ void OoOCore::dispatch() {
             reorder.csr_address = static_cast<u16>(instruction.raw >> 20U);
         reorder.atomic_operation = static_cast<u8>(instruction.immediate);
         reorder.memory_width = instruction.memory_width;
+        if (instruction.opcode == OoOpcode::Vector &&
+            is_vector_memory_opcode(Decoder{}.decode(instruction.raw).opcode))
+            reorder.memory_width = 1; // Count one architectural vector-memory instruction at retirement.
         reorder.branch = instruction.opcode == OoOpcode::Jump || instruction.opcode == OoOpcode::JumpAndLink ||
             instruction.opcode == OoOpcode::JumpRegister || instruction.opcode == OoOpcode::JumpRegisterAndLink ||
             instruction.opcode == OoOpcode::BranchEqual || instruction.opcode == OoOpcode::BranchNotEqual ||
