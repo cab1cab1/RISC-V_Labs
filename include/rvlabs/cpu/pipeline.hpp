@@ -15,9 +15,9 @@
 
 namespace rvlabs::cpu {
 
-// A five-stage, single-issue, in-order pipeline. This first version models
-// integer ALU/control-flow instructions plus loads/stores; unsupported decoded
-// instructions fault rather than silently behaving as NOPs.
+// A five-stage, single-issue, in-order pipeline with scalar integer/FP support
+// and a bounded RVV integer subset. Unsupported decoded instructions fault
+// rather than silently behaving as NOPs.
 class PipelineCPU {
 public:
     struct Statistics {
