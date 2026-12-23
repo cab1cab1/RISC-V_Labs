@@ -12,7 +12,7 @@ hardware performance analysis.
 > including machine CSR/trap handling, atomics, FCSR exception flags, and
 > compressed instruction fetch. A separate OoO engine accepts a decoded RV64
 > subset with register renaming, a reorder buffer, load/store queue, CSR/trap,
-> floating-point, and coherent-memory paths. Multicore interpreter execution,
+> floating-point, coherent-memory, and serialized bounded RVV integer paths. Multicore interpreter execution,
 > MESI-style coherent memory, and a private-L1/shared-L2 cache timing model are
 > available. A separate lockstep multicore five-stage pipeline system shares per-core L1 and shared L2 caches. The experimental SIMT GPU now includes 128-bit vector operations, per-compute-unit shared scratchpads, resource-limited warp residency, an optional global cache, and a finite global-memory request queue with backpressure.
 > These are still partial architectural models—not a complete RISC-V ISA,
@@ -188,7 +188,7 @@ with the generated platform packages attached.
 - [x] RV64A LR/SC and full AMO.W/AMO.D family in the functional interpreter and five-stage pipeline (aq/rl currently use the model's stronger serialized ordering)
 - [x] RV64F/D execution subset in interpreter, five-stage pipeline, and supported OoO path: arithmetic, conversions, FCLASS/FMV, square root, fused multiply-add/subtract, all five rounding modes, and accrued flags (remaining F/D families and full corner-case conformance remain)
 - [ ] Complete RV64C support (an integer subset is implemented; reserved/hint corner cases and full architectural conformance remain)
-- [x] Bounded RVV integer subset in the functional interpreter and five-stage pipeline: VLEN=128/ELEN=64, SEW=8/16/32/64, integer and legal fractional LMUL, selected VV/VX/VI arithmetic/comparison/reduction/mask/permutation operations, vector CSRs, unit-stride/strided/indexed memory, fault-only-first, mask and whole-register transfers (full RVV 1.0, vector FP, remaining arithmetic families, configurable VLEN/ELEN, conformance, and OoO integration remain)
+- [x] Bounded RVV integer subset in the functional interpreter, five-stage pipeline, and OoO core: VLEN=128/ELEN=64, SEW=8/16/32/64, integer and legal fractional LMUL, selected VV/VX/VI arithmetic/comparison/reduction/mask/permutation operations, vector CSRs, unit-stride/strided/indexed memory, fault-only-first, mask and whole-register transfers (OoO execution is serialized at the ROB head; full RVV 1.0, vector FP, remaining arithmetic families, configurable VLEN/ELEN, and conformance remain)
 - [ ] Full integrated RV64 OoO execution (decoded integer subset and experimental ROB/renaming engine exist)
 - [x] OoO load/store queue foundation with in-order store retirement, exact-match store-to-load forwarding, conservative partial-overlap blocking, and FENCE ordering
 - [x] Deterministic round-robin multicore interpreter execution over coherent shared memory; full RVWMO remains
