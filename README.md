@@ -186,8 +186,8 @@ with the generated platform packages attached.
 - [x] Integrate data-cache hit/miss latency into CPU pipeline stalls
 - [x] RV64M integer multiply/divide extension in interpreter and five-stage pipeline
 - [x] RV64A LR/SC and full AMO.W/AMO.D family in the functional interpreter and five-stage pipeline (aq/rl currently use the model's stronger serialized ordering)
-- [x] RV64F/D execution subset in interpreter, five-stage pipeline, and supported OoO path: arithmetic, conversions, FCLASS/FMV and accrued flags (RNE only; other rounding modes and remaining F/D families remain)
-- [ ] Complete RV64C support and RVV vector extensions (a bounded VLEN=128, SEW=32, LMUL=1 interpreter subset now implements VSETVLI, selected VV integer operations, and unit-stride e32 loads/stores; full RVV and pipeline/OoO integration remain)
+- [x] RV64F/D execution subset in interpreter, five-stage pipeline, and supported OoO path: arithmetic, conversions, FCLASS/FMV, square root, fused multiply-add/subtract, all five rounding modes, and accrued flags (remaining F/D families and full corner-case conformance remain)
+- [ ] Complete RV64C support and RVV vector extensions (the functional interpreter supports a bounded VLEN=128/ELEN=64 integer subset across SEW=8/16/32/64, LMUL groups and legal fractional LMUL, selected arithmetic/comparison/reduction/mask/permutation operations, indexed/strided/unit-stride memory, fault-only-first, mask and whole-register transfers; vector floating point, broad arithmetic families, and pipeline/OoO integration remain)
 - [ ] Full integrated RV64 OoO execution (decoded integer subset and experimental ROB/renaming engine exist)
 - [x] OoO load/store queue foundation with in-order store retirement, exact-match store-to-load forwarding, conservative partial-overlap blocking, and FENCE ordering
 - [x] Deterministic round-robin multicore interpreter execution over coherent shared memory; full RVWMO remains
