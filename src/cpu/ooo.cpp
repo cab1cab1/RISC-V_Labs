@@ -1141,7 +1141,8 @@ void OoOCore::dispatch() {
                 if (instruction.opcode == OoOpcode::Store) ++stats_.store_queue_entries;
             }
             const bool writes_rd = instruction.fp_destination || (instruction.vector_scalar_destination && instruction.rd != 0) ||
-                (instruction.rd != 0 && instruction.opcode != OoOpcode::Store &&
+                (instruction.rd != 0 && instruction.opcode != OoOpcode::Vector &&
+                 instruction.opcode != OoOpcode::Store &&
                  instruction.opcode != OoOpcode::Fence && instruction.opcode != OoOpcode::Ecall &&
                  instruction.opcode != OoOpcode::Mret && instruction.opcode != OoOpcode::Illegal);
             if (writes_rd) {
