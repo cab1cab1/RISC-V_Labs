@@ -1004,12 +1004,12 @@ void PipelineCPU::tick() {
                                 const u16 type = ins.opcode == Opcode::Vsetvl
                                     ? static_cast<u16>(b) : static_cast<u16>(ins.immediate);
                                 result = vector_unit_.configure(avl, type);
-                                write_rd = true;
+                                
                                 break;
                             }
                             case Opcode::Vsetivli:
                                 result = vector_unit_.configure(ins.rs1, static_cast<u16>(ins.immediate));
-                                write_rd = true;
+                                
                                 break;
                             case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
                             case Opcode::VdivuVV: case Opcode::VdivVV: case Opcode::VremuVV: case Opcode::VremVV:
@@ -1133,7 +1133,7 @@ void PipelineCPU::tick() {
                             case Opcode::VcpopM: case Opcode::VfirstM:
                                 result = vector_unit_.count_mask(ins.rs2, ins.opcode == Opcode::VfirstM,
                                     ((ins.raw >> 25U) & 1U) != 0);
-                                write_rd = true;
+                                
                                 break;
                             case Opcode::VredsumVS: case Opcode::VredandVS: case Opcode::VredorVS:
                             case Opcode::VredxorVS: case Opcode::VredminuVS: case Opcode::VredminVS:
