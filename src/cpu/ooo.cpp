@@ -14,6 +14,413 @@
 
 namespace rvlabs::cpu {
 
+namespace {
+bool is_vector_load_opcode(Opcode op) noexcept { switch (op) {
+        case Opcode::Vle8:
+        case Opcode::Vle16:
+        case Opcode::Vle32:
+        case Opcode::Vle64:
+        case Opcode::Vle8Strided:
+        case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided:
+        case Opcode::Vle64Strided:
+        case Opcode::Vle8IndexedUnordered:
+        case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered:
+        case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered:
+        case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered:
+        case Opcode::Vle64IndexedOrdered:
+        case Opcode::VleMask:
+        case Opcode::VleWhole:
+        case Opcode::Vle8FF:
+        case Opcode::Vle16FF:
+        case Opcode::Vle32FF:
+        case Opcode::Vle64FF:
+ return true; default: return false; } }
+bool is_vector_store_opcode(Opcode op) noexcept { switch (op) {
+        case Opcode::Vse8:
+        case Opcode::Vse16:
+        case Opcode::Vse32:
+        case Opcode::Vse64:
+        case Opcode::Vse8Strided:
+        case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided:
+        case Opcode::Vse64Strided:
+        case Opcode::Vse8IndexedUnordered:
+        case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered:
+        case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered:
+        case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered:
+        case Opcode::Vse64IndexedOrdered:
+        case Opcode::VseMask:
+        case Opcode::VseWhole:
+ return true; default: return false; } }
+bool is_vector_indexed_load(Opcode op) noexcept { switch (op) {
+        case Opcode::Vle8IndexedUnordered:
+        case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered:
+        case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered:
+        case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered:
+        case Opcode::Vle64IndexedOrdered:
+ return true; default: return false; } }
+bool is_vector_indexed_store(Opcode op) noexcept { switch (op) {
+        case Opcode::Vse8IndexedUnordered:
+        case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered:
+        case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered:
+        case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered:
+        case Opcode::Vse64IndexedOrdered:
+ return true; default: return false; } }
+bool is_vector_memory_opcode(Opcode op) noexcept {
+ return is_vector_load_opcode(op) || is_vector_store_opcode(op);
+}
+bool is_vector_csr(u16 a) noexcept {
+ return a == RVVUnit::VSTART || a == RVVUnit::VXSAT || a == RVVUnit::VXRM ||
+ a == RVVUnit::VCSR || a == RVVUnit::VL || a == RVVUnit::VTYPE || a == RVVUnit::VLENB;
+}
+bool is_csr_opcode(OoOpcode op) noexcept {
+ return op == OoOpcode::CsrReadWrite || op == OoOpcode::CsrReadSet ||
+ op == OoOpcode::CsrReadClear || op == OoOpcode::CsrReadWriteImmediate ||
+ op == OoOpcode::CsrReadSetImmediate || op == OoOpcode::CsrReadClearImmediate;
+}
+u64 execute_rvv_instruction(RVVUnit& vector_unit, const Instruction& ins, u64 a, u64 b,
+ memory::Memory* memory, memory::CoherentMemory* coherent, std::size_t core_id,
+ address_t& fault_address) {
+ if (is_vector_memory_opcode(ins.opcode) && memory == nullptr)
+  throw Error(ErrorCode::InvalidConfiguration, "OoO vector memory instruction has no memory");
+ u64 result = 0;
+ switch (ins.opcode) {
+        case Opcode::Vsetvli:
+        case Opcode::Vsetvl: {
+            const u64 avl = ins.rs1 == 0
+                ? (ins.rd == 0 ? vector_unit.vl() : std::numeric_limits<u64>::max())
+                : a;
+            const u16 type = ins.opcode == Opcode::Vsetvl
+                ? static_cast<u16>(b) : static_cast<u16>(ins.immediate);
+            result = vector_unit.configure(avl, type);
+
+            break;
+        }
+        case Opcode::Vsetivli:
+            result = vector_unit.configure(ins.rs1, static_cast<u16>(ins.immediate));
+
+            break;
+        case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+        case Opcode::VdivuVV: case Opcode::VdivVV: case Opcode::VremuVV: case Opcode::VremVV:
+        case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
+        case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+        case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
+        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
+        case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
+        case Opcode::VorVI: case Opcode::VxorVI:
+        case Opcode::VminuVV: case Opcode::VminVV: case Opcode::VmaxuVV: case Opcode::VmaxVV:
+        case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
+        case Opcode::VshiftLeftVV: case Opcode::VshiftRightVV: case Opcode::VshiftRightArithmeticVV:
+        case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
+        case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI: {
+            using Op = RVVUnit::Operation;
+            Op operation = Op::Add;
+            switch (ins.opcode) {
+            case Opcode::VsubVV: case Opcode::VsubVX: operation = Op::Subtract; break;
+            case Opcode::VmulVV: case Opcode::VmulVX: operation = Op::Multiply; break;
+            case Opcode::VdivuVV: case Opcode::VdivuVX: operation = Op::DivideUnsigned; break;
+            case Opcode::VdivVV: case Opcode::VdivVX: operation = Op::DivideSigned; break;
+            case Opcode::VremuVV: case Opcode::VremuVX: operation = Op::RemainderUnsigned; break;
+            case Opcode::VremVV: case Opcode::VremVX: operation = Op::RemainderSigned; break;
+            case Opcode::VandVV: case Opcode::VandVX: case Opcode::VandVI: operation = Op::BitAnd; break;
+            case Opcode::VorVV: case Opcode::VorVX: case Opcode::VorVI: operation = Op::BitOr; break;
+            case Opcode::VxorVV: case Opcode::VxorVX: case Opcode::VxorVI: operation = Op::BitXor; break;
+            case Opcode::VrsubVI: operation = Op::ReverseSubtract; break;
+            case Opcode::VminuVV: case Opcode::VminuVX: operation = Op::MinUnsigned; break;
+            case Opcode::VminVV: case Opcode::VminVX: operation = Op::MinSigned; break;
+            case Opcode::VmaxuVV: case Opcode::VmaxuVX: operation = Op::MaxUnsigned; break;
+            case Opcode::VmaxVV: case Opcode::VmaxVX: operation = Op::MaxSigned; break;
+            case Opcode::VshiftLeftVV: case Opcode::VshiftLeftVX: case Opcode::VshiftLeftVI: operation = Op::ShiftLeft; break;
+            case Opcode::VshiftRightVV: case Opcode::VshiftRightVX: case Opcode::VshiftRightVI: operation = Op::ShiftRightLogical; break;
+            case Opcode::VshiftRightArithmeticVV: case Opcode::VshiftRightArithmeticVX:
+            case Opcode::VshiftRightArithmeticVI: operation = Op::ShiftRightArithmetic; break;
+            default: break;
+            }
+            const bool vx = ins.opcode == Opcode::VaddVX || ins.opcode == Opcode::VsubVX ||
+                ins.opcode == Opcode::VmulVX || ins.opcode == Opcode::VdivuVX ||
+                ins.opcode == Opcode::VdivVX || ins.opcode == Opcode::VremuVX ||
+                ins.opcode == Opcode::VremVX || ins.opcode == Opcode::VandVX ||
+                ins.opcode == Opcode::VorVX || ins.opcode == Opcode::VxorVX ||
+                ins.opcode == Opcode::VminuVX || ins.opcode == Opcode::VminVX ||
+                ins.opcode == Opcode::VmaxuVX || ins.opcode == Opcode::VmaxVX ||
+                ins.opcode == Opcode::VshiftLeftVX || ins.opcode == Opcode::VshiftRightVX ||
+                ins.opcode == Opcode::VshiftRightArithmeticVX;
+            const bool vi = ins.opcode == Opcode::VaddVI || ins.opcode == Opcode::VrsubVI ||
+                ins.opcode == Opcode::VandVI || ins.opcode == Opcode::VorVI ||
+                ins.opcode == Opcode::VxorVI || ins.opcode == Opcode::VshiftLeftVI ||
+                ins.opcode == Opcode::VshiftRightVI || ins.opcode == Opcode::VshiftRightArithmeticVI;
+            if (vx) vector_unit.execute_scalar(operation, ins.rd, ins.rs2,
+                a, ((ins.raw >> 25U) & 1U) != 0);
+            else if (vi) {
+                i32 immediate = static_cast<i32>(ins.rs1 & 0x1FU);
+                if ((immediate & 0x10) != 0) immediate |= ~0x1F;
+                vector_unit.execute_scalar(operation, ins.rd, ins.rs2,
+                    static_cast<u64>(static_cast<i64>(immediate)), ((ins.raw >> 25U) & 1U) != 0);
+            } else vector_unit.execute(operation, ins.rd, ins.rs1, ins.rs2,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::VrgatherVV: case Opcode::VrgatherVX: case Opcode::VrgatherVI:
+        case Opcode::VslideUpVX: case Opcode::VslideDownVX:
+        case Opcode::VslideUpVI: case Opcode::VslideDownVI:
+        case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX: {
+            using Permute = RVVUnit::Permutation;
+            Permute operation = Permute::GatherVV;
+            switch (ins.opcode) {
+            case Opcode::VrgatherVX: operation = Permute::GatherVX; break;
+            case Opcode::VrgatherVI: operation = Permute::GatherVI; break;
+            case Opcode::VslideUpVX: operation = Permute::SlideUpVX; break;
+            case Opcode::VslideDownVX: operation = Permute::SlideDownVX; break;
+            case Opcode::VslideUpVI: operation = Permute::SlideUpVI; break;
+            case Opcode::VslideDownVI: operation = Permute::SlideDownVI; break;
+            case Opcode::Vslide1UpVX: operation = Permute::Slide1UpVX; break;
+            case Opcode::Vslide1DownVX: operation = Permute::Slide1DownVX; break;
+            default: break;
+            }
+            const bool immediate = ins.opcode == Opcode::VrgatherVI ||
+                ins.opcode == Opcode::VslideUpVI || ins.opcode == Opcode::VslideDownVI;
+            const u64 scalar = immediate ? static_cast<u64>(ins.rs1 & 0x1FU) : a;
+            vector_unit.execute_permute(operation, ins.rd, ins.rs2, ins.rs1, scalar,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::VcompressVM:
+            vector_unit.execute_compress(ins.rd, ins.rs2, ins.rs1,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        case Opcode::VmsbfM: case Opcode::VmsofM: case Opcode::VmsifM: {
+            using Prefix = RVVUnit::MaskPrefix;
+            const Prefix operation = ins.opcode == Opcode::VmsbfM ? Prefix::BeforeFirst :
+                ins.opcode == Opcode::VmsofM ? Prefix::OnlyFirst : Prefix::ThroughFirst;
+            vector_unit.execute_mask_prefix(operation, ins.rd, ins.rs2,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::ViotaM:
+            vector_unit.execute_iota(ins.rd, ins.rs2, ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        case Opcode::VidV:
+            vector_unit.execute_vid(ins.rd, ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        case Opcode::VmandnotMM: case Opcode::VmandMM: case Opcode::VmorMM: case Opcode::VmxorMM:
+        case Opcode::VmornotMM: case Opcode::VmnandMM: case Opcode::VmnorMM: case Opcode::VmxnorMM: {
+            using MaskOperation = RVVUnit::MaskOperation;
+            MaskOperation operation = MaskOperation::And;
+            switch (ins.opcode) {
+            case Opcode::VmandnotMM: operation = MaskOperation::AndNot; break;
+            case Opcode::VmorMM: operation = MaskOperation::Or; break;
+            case Opcode::VmxorMM: operation = MaskOperation::Xor; break;
+            case Opcode::VmornotMM: operation = MaskOperation::OrNot; break;
+            case Opcode::VmnandMM: operation = MaskOperation::Nand; break;
+            case Opcode::VmnorMM: operation = MaskOperation::Nor; break;
+            case Opcode::VmxnorMM: operation = MaskOperation::Xnor; break;
+            default: break;
+            }
+            vector_unit.execute_mask_logical(operation, ins.rd, ins.rs1, ins.rs2);
+            break;
+        }
+        case Opcode::VcpopM: case Opcode::VfirstM:
+            result = vector_unit.count_mask(ins.rs2, ins.opcode == Opcode::VfirstM,
+                ((ins.raw >> 25U) & 1U) != 0);
+
+            break;
+        case Opcode::VredsumVS: case Opcode::VredandVS: case Opcode::VredorVS:
+        case Opcode::VredxorVS: case Opcode::VredminuVS: case Opcode::VredminVS:
+        case Opcode::VredmaxuVS: case Opcode::VredmaxVS: {
+            using Reduction = RVVUnit::Reduction;
+            Reduction operation = Reduction::Sum;
+            switch (ins.opcode) {
+            case Opcode::VredandVS: operation = Reduction::And; break;
+            case Opcode::VredorVS: operation = Reduction::Or; break;
+            case Opcode::VredxorVS: operation = Reduction::Xor; break;
+            case Opcode::VredminuVS: operation = Reduction::MinUnsigned; break;
+            case Opcode::VredminVS: operation = Reduction::MinSigned; break;
+            case Opcode::VredmaxuVS: operation = Reduction::MaxUnsigned; break;
+            case Opcode::VredmaxVS: operation = Reduction::MaxSigned; break;
+            default: break;
+            }
+            vector_unit.execute_reduce(operation, ins.rd, ins.rs1, ins.rs2,
+                ((ins.raw >> 25U) & 1U) != 0);
+            break;
+        }
+        case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV:
+        case Opcode::VmsltVV: case Opcode::VmsleuVV: case Opcode::VmsleVV:
+        case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX:
+        case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
+        case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+        case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI:
+        case Opcode::VmsleVI: case Opcode::VmsgtuVI: case Opcode::VmsgtVI: {
+            using Compare = RVVUnit::Compare;
+            Compare operation = Compare::Equal;
+            switch (ins.opcode) {
+            case Opcode::VmsneVV: case Opcode::VmsneVX: case Opcode::VmsneVI:
+                operation = Compare::NotEqual; break;
+            case Opcode::VmsltuVV: case Opcode::VmsltuVX:
+                operation = Compare::LessUnsigned; break;
+            case Opcode::VmsltVV: case Opcode::VmsltVX:
+                operation = Compare::LessSigned; break;
+            case Opcode::VmsleuVV: case Opcode::VmsleuVX: case Opcode::VmsleuVI:
+                operation = Compare::LessEqualUnsigned; break;
+            case Opcode::VmsleVV: case Opcode::VmsleVX: case Opcode::VmsleVI:
+                operation = Compare::LessEqualSigned; break;
+            case Opcode::VmsgtuVV: case Opcode::VmsgtuVX: case Opcode::VmsgtuVI:
+                operation = Compare::GreaterUnsigned; break;
+            case Opcode::VmsgtVV: case Opcode::VmsgtVX: case Opcode::VmsgtVI:
+                operation = Compare::GreaterSigned; break;
+            default: break;
+            }
+            const bool vx = ins.opcode == Opcode::VmseqVX || ins.opcode == Opcode::VmsneVX ||
+                ins.opcode == Opcode::VmsltuVX || ins.opcode == Opcode::VmsltVX ||
+                ins.opcode == Opcode::VmsleuVX || ins.opcode == Opcode::VmsleVX ||
+                ins.opcode == Opcode::VmsgtuVX || ins.opcode == Opcode::VmsgtVX;
+            const bool vi = ins.opcode == Opcode::VmseqVI || ins.opcode == Opcode::VmsneVI ||
+                ins.opcode == Opcode::VmsleuVI || ins.opcode == Opcode::VmsleVI ||
+                ins.opcode == Opcode::VmsgtuVI || ins.opcode == Opcode::VmsgtVI;
+            const bool unmasked = ((ins.raw >> 25U) & 1U) != 0;
+            if (vx) {
+                vector_unit.execute_compare_scalar(operation, ins.rd, ins.rs2, a, unmasked);
+            } else if (vi) {
+                i32 immediate = static_cast<i32>(ins.rs1 & 0x1FU);
+                if ((immediate & 0x10) != 0) immediate |= ~0x1F;
+                vector_unit.execute_compare_scalar(operation, ins.rd, ins.rs2,
+                    static_cast<u64>(static_cast<i64>(immediate)), unmasked);
+            } else {
+                vector_unit.execute_compare(operation, ins.rd, ins.rs2, ins.rs1, unmasked);
+            }
+            break;
+        }
+        case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
+        case Opcode::Vle8Strided: case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided: case Opcode::Vle64Strided:
+        case Opcode::Vse8: case Opcode::Vse16: case Opcode::Vse32: case Opcode::Vse64:
+        case Opcode::Vse8Strided: case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided: case Opcode::Vse64Strided:
+        case Opcode::Vle8IndexedUnordered: case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered: case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered: case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered: case Opcode::Vle64IndexedOrdered:
+        case Opcode::Vse8IndexedUnordered: case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered: case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered: case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered: case Opcode::Vse64IndexedOrdered:
+        case Opcode::VleMask: case Opcode::VseMask: case Opcode::VleWhole: case Opcode::VseWhole:
+        case Opcode::Vle8FF: case Opcode::Vle16FF: case Opcode::Vle32FF: case Opcode::Vle64FF: {
+            const bool store = is_vector_store_opcode(ins.opcode);
+            const bool indexed = is_vector_indexed_load(ins.opcode) || is_vector_indexed_store(ins.opcode);
+            const bool whole = ins.opcode == Opcode::VleWhole || ins.opcode == Opcode::VseWhole;
+            const bool mask_memory = ins.opcode == Opcode::VleMask || ins.opcode == Opcode::VseMask;
+            const bool fault_first = ins.opcode == Opcode::Vle8FF || ins.opcode == Opcode::Vle16FF ||
+                ins.opcode == Opcode::Vle32FF || ins.opcode == Opcode::Vle64FF;
+            const bool strided = !indexed && (ins.opcode == Opcode::Vle8Strided ||
+                ins.opcode == Opcode::Vle16Strided || ins.opcode == Opcode::Vle32Strided ||
+                ins.opcode == Opcode::Vle64Strided || ins.opcode == Opcode::Vse8Strided ||
+                ins.opcode == Opcode::Vse16Strided || ins.opcode == Opcode::Vse32Strided ||
+                ins.opcode == Opcode::Vse64Strided);
+            const std::size_t encoded_width = ins.funct3 == 0U ? 1U :
+                ins.funct3 == 5U ? 2U : ins.funct3 == 6U ? 4U : 8U;
+            const std::size_t data_width = indexed ? vector_unit.element_bytes() : encoded_width;
+            const i64 stride = strided ? std::bit_cast<i64>(b) : static_cast<i64>(data_width);
+            if (whole || mask_memory) {
+                if (mask_memory) {
+                    if (!store) vector_unit.load_mask(ins.rd, a,
+                        [&](address_t address) -> u8 {
+                            fault_address = address;
+                            return coherent ? coherent->read8(core_id, address) : memory->read8(address);
+                        });
+                    else vector_unit.store_mask(ins.rd, a,
+                        [&](address_t address, u8 value) {
+                            fault_address = address;
+                            if (coherent) coherent->write8(core_id, address, value);
+                            else memory->write8(address, value);
+                        });
+                } else {
+                    const std::size_t nregs = static_cast<std::size_t>(((ins.raw >> 29U) & 7U)) + 1U;
+                    if (!store) vector_unit.load_whole_registers(ins.rd, a, nregs, encoded_width,
+                        [&](address_t address, std::size_t width) -> u64 {
+                            fault_address = address;
+                            if (width == 1U) return coherent ? coherent->read8(core_id, address) : memory->read8(address);
+                            if (width == 2U) return coherent ? coherent->read16(core_id, address) : memory->read16(address);
+                            if (width == 4U) return coherent ? coherent->read32(core_id, address) : memory->read32(address);
+                            return coherent ? coherent->read64(core_id, address) : memory->read64(address);
+                        });
+                    else vector_unit.store_whole_registers(ins.rd, a, nregs, encoded_width,
+                        [&](address_t address, u64 value, std::size_t width) {
+                            fault_address = address;
+                            if (width == 1U) {
+                                if (coherent) coherent->write8(core_id, address, static_cast<u8>(value));
+                                else memory->write8(address, static_cast<u8>(value));
+                            } else if (width == 2U) {
+                                if (coherent) coherent->write16(core_id, address, static_cast<u16>(value));
+                                else memory->write16(address, static_cast<u16>(value));
+                            } else if (width == 4U) {
+                                if (coherent) coherent->write32(core_id, address, static_cast<u32>(value));
+                                else memory->write32(address, static_cast<u32>(value));
+                            } else {
+                                if (coherent) coherent->write64(core_id, address, value);
+                                else memory->write64(address, value);
+                            }
+                        });
+                }
+                break;
+            }
+            fault_address = a;
+            auto read_element = [&](address_t address, std::size_t element_width) -> u64 {
+                fault_address = address;
+                if (element_width == 1U) return coherent ? coherent->read8(core_id, address) : memory->read8(address);
+                if (element_width == 2U) return coherent ? coherent->read16(core_id, address) : memory->read16(address);
+                if (element_width == 4U) return coherent ? coherent->read32(core_id, address) : memory->read32(address);
+                return coherent ? coherent->read64(core_id, address) : memory->read64(address);
+            };
+            auto write_element = [&](address_t address, u64 value, std::size_t element_width) {
+                fault_address = address;
+                if (element_width == 1U) {
+                    if (coherent) coherent->write8(core_id, address, static_cast<u8>(value));
+                    else memory->write8(address, static_cast<u8>(value));
+                } else if (element_width == 2U) {
+                    if (coherent) coherent->write16(core_id, address, static_cast<u16>(value));
+                    else memory->write16(address, static_cast<u16>(value));
+                } else if (element_width == 4U) {
+                    if (coherent) coherent->write32(core_id, address, static_cast<u32>(value));
+                    else memory->write32(address, static_cast<u32>(value));
+                } else {
+                    if (coherent) coherent->write64(core_id, address, value);
+                    else memory->write64(address, value);
+                }
+            };
+            const bool unmasked = ((ins.raw >> 25U) & 1U) != 0;
+            if (indexed) {
+                if (!store) vector_unit.load_indexed(ins.rd, a, ins.rs2, encoded_width, read_element, unmasked);
+                else vector_unit.store_indexed(ins.rd, a, ins.rs2, encoded_width, write_element, unmasked);
+            } else if (fault_first) {
+                vector_unit.load_fault_only_first(ins.rd, a, data_width, read_element, unmasked);
+            } else if (!store) {
+                vector_unit.load_elements(ins.rd, a, stride, data_width, read_element, unmasked);
+            } else {
+                vector_unit.store_elements(ins.rd, a, stride, data_width, write_element, unmasked);
+            }
+            break;
+        }
+
+ default: throw DecodeError("Unsupported RVV instruction in OoO core");
+ }
+ return result;
+}
+} // namespace
+
 std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program) {
     Decoder decoder;
     std::vector<OoInstruction> decoded;
@@ -198,6 +605,53 @@ std::vector<OoInstruction> OoOCore::decode_rv64(const std::vector<u32>& program)
         case Opcode::Csrrci: out.opcode = OoOpcode::CsrReadClearImmediate; out.csr_immediate = true; break;
         case Opcode::Ecall: out.opcode = OoOpcode::Ecall; break;
         case Opcode::Mret: out.opcode = OoOpcode::Mret; break;
+        case Opcode::Vsetvli: case Opcode::Vsetivli: case Opcode::Vsetvl:
+        case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+        case Opcode::VdivuVV: case Opcode::VdivVV: case Opcode::VremuVV: case Opcode::VremVV:
+        case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
+        case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+        case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
+        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
+        case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI: case Opcode::VorVI: case Opcode::VxorVI:
+        case Opcode::VminuVV: case Opcode::VminVV: case Opcode::VmaxuVV: case Opcode::VmaxVV:
+        case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
+        case Opcode::VshiftLeftVV: case Opcode::VshiftRightVV: case Opcode::VshiftRightArithmeticVV:
+        case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
+        case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI:
+        case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV: case Opcode::VmsltVV:
+        case Opcode::VmsleuVV: case Opcode::VmsleVV: case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX: case Opcode::VmsltVX:
+        case Opcode::VmsleuVX: case Opcode::VmsleVX: case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+        case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI: case Opcode::VmsleVI:
+        case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
+        case Opcode::VredsumVS: case Opcode::VredandVS: case Opcode::VredorVS: case Opcode::VredxorVS:
+        case Opcode::VredminuVS: case Opcode::VredminVS: case Opcode::VredmaxuVS: case Opcode::VredmaxVS:
+        case Opcode::VmandnotMM: case Opcode::VmandMM: case Opcode::VmorMM: case Opcode::VmxorMM:
+        case Opcode::VmornotMM: case Opcode::VmnandMM: case Opcode::VmnorMM: case Opcode::VmxnorMM:
+        case Opcode::VcpopM: case Opcode::VfirstM:
+        case Opcode::VmsbfM: case Opcode::VmsofM: case Opcode::VmsifM: case Opcode::ViotaM: case Opcode::VidV:
+        case Opcode::VrgatherVV: case Opcode::VrgatherVX: case Opcode::VrgatherVI:
+        case Opcode::VslideUpVX: case Opcode::VslideDownVX: case Opcode::VslideUpVI: case Opcode::VslideDownVI:
+        case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX: case Opcode::VcompressVM:
+        case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
+        case Opcode::Vse8: case Opcode::Vse16: case Opcode::Vse32: case Opcode::Vse64:
+        case Opcode::Vle8Strided: case Opcode::Vle16Strided: case Opcode::Vle32Strided: case Opcode::Vle64Strided:
+        case Opcode::Vse8Strided: case Opcode::Vse16Strided: case Opcode::Vse32Strided: case Opcode::Vse64Strided:
+        case Opcode::Vle8IndexedUnordered: case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered: case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered: case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered: case Opcode::Vle64IndexedOrdered:
+        case Opcode::Vse8IndexedUnordered: case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered: case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered: case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered: case Opcode::Vse64IndexedOrdered:
+        case Opcode::VleMask: case Opcode::VseMask: case Opcode::VleWhole: case Opcode::VseWhole:
+        case Opcode::Vle8FF: case Opcode::Vle16FF: case Opcode::Vle32FF: case Opcode::Vle64FF:
+            out.opcode = OoOpcode::Vector;
+            out.vector_scalar_destination = ins.opcode == Opcode::Vsetvli ||
+                ins.opcode == Opcode::Vsetivli || ins.opcode == Opcode::Vsetvl ||
+                ins.opcode == Opcode::VcpopM || ins.opcode == Opcode::VfirstM;
+            break;
         case Opcode::Ebreak:
             out.opcode = OoOpcode::Halt;
             break;
@@ -414,6 +868,7 @@ void OoOCore::reset() {
     stats_ = {};
     trap_ = {};
     csrs_.reset();
+    vector_unit_.reset();
 
     // Physical register zero is the immutable architectural x0.
     physical_[0] = {0, true};
@@ -490,7 +945,7 @@ bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
     if (rob_.size() >= config_.reorder_buffer_entries ||
         stations_.size() >= config_.reservation_station_entries)
         return false;
-    const bool writes_rd = instruction.fp_destination ||
+    const bool writes_rd = instruction.fp_destination || instruction.vector_scalar_destination ||
         (instruction.rd != 0 && instruction.opcode != OoOpcode::Halt &&
          instruction.opcode != OoOpcode::Store && instruction.opcode != OoOpcode::Fence &&
          instruction.opcode != OoOpcode::Ecall && instruction.opcode != OoOpcode::Mret &&
@@ -504,6 +959,11 @@ void OoOCore::dispatch() {
     while (pc_ < program_.size() && count < config_.dispatch_width &&
            !halt_dispatched_) {
         const auto& instruction = program_[pc_];
+        const bool vector_csr_instruction = is_csr_opcode(instruction.opcode) &&
+            is_vector_csr(static_cast<u16>(instruction.raw >> 20U));
+        if (!rob_.empty() && (rob_.back().opcode == OoOpcode::Vector ||
+            (is_csr_opcode(rob_.back().opcode) && is_vector_csr(rob_.back().csr_address)))) break;
+        if ((instruction.opcode == OoOpcode::Vector || vector_csr_instruction) && !rob_.empty()) break;
         if (!can_dispatch(instruction)) {
             if (rob_.size() >= config_.reorder_buffer_entries) ++stats_.rob_stalls;
             else if (stations_.size() >= config_.reservation_station_entries)
@@ -604,6 +1064,9 @@ void OoOCore::dispatch() {
                 instruction.opcode == OoOpcode::CsrReadClearImmediate;
             if (csr_operation && instruction.csr_immediate) {
                 station.value1 = instruction.rs1;
+            } else if (instruction.opcode == OoOpcode::Vector) {
+                station.value1 = architectural_[instruction.rs1];
+                station.value2 = architectural_[instruction.rs2];
             } else if (instruction.opcode != OoOpcode::Jump && instruction.opcode != OoOpcode::JumpAndLink &&
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
                 instruction.opcode != OoOpcode::AddUpperImmediate &&
@@ -633,7 +1096,7 @@ void OoOCore::dispatch() {
                 instruction.opcode != OoOpcode::ShiftLeftImmediateWord &&
                 instruction.opcode != OoOpcode::ShiftRightLogicalImmediateWord &&
                 instruction.opcode != OoOpcode::ShiftRightArithmeticImmediateWord &&
-                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Jump &&
+                instruction.opcode != OoOpcode::Load && instruction.opcode != OoOpcode::Vector && instruction.opcode != OoOpcode::Jump &&
                 instruction.opcode != OoOpcode::LoadUpperImmediate &&
                 instruction.opcode != OoOpcode::AddUpperImmediate &&
                 instruction.opcode != OoOpcode::JumpAndLink && instruction.opcode != OoOpcode::JumpRegister &&
@@ -700,6 +1163,7 @@ void OoOCore::dispatch() {
         ++pc_;
         ++count;
         ++stats_.dispatched;
+        if (instruction.opcode == OoOpcode::Vector || vector_csr_instruction) break;
     }
 }
 
@@ -751,6 +1215,16 @@ void OoOCore::issue() {
             it = stations_.erase(it);
             ++issued;
             ++stats_.issued;
+            continue;
+        }
+        if (it->opcode == OoOpcode::Vector) {
+            const auto current = std::find_if(rob_.begin(), rob_.end(),
+                [&](const ReorderEntry& entry) { return entry.sequence == it->rob_index; });
+            if (current == rob_.end()) throw Error(ErrorCode::SimulationError, "OoO vector instruction lost its ROB entry");
+            if (current != rob_.begin()) { ++it; continue; }
+            executing_.push_back({*it, 1});
+            it = stations_.erase(it);
+            ++issued; ++stats_.issued;
             continue;
         }
         if (it->opcode == OoOpcode::Atomic) {
@@ -1226,20 +1700,46 @@ u64 OoOCore::evaluate(OoOpcode opcode, u64 lhs, u64 rhs, i64 immediate, u8* fp_f
     case OoOpcode::CsrReadClear: case OoOpcode::CsrReadWriteImmediate:
     case OoOpcode::CsrReadSetImmediate: case OoOpcode::CsrReadClearImmediate:
     case OoOpcode::Ecall: case OoOpcode::Mret: case OoOpcode::Illegal:
-    case OoOpcode::Halt: return 0;
+    case OoOpcode::Vector: case OoOpcode::Halt: return 0;
     }
     return 0;
 }
 
 void OoOCore::complete(const Executing& item) {
     u8 fp_flags = 0;
-    u64 result = evaluate(item.operation.opcode, item.operation.value1,
-        item.operation.value2, item.operation.immediate, &fp_flags, item.operation.rounding_mode,
-        item.operation.link_value);
+    u8 fp_flags = 0;
+    u64 result = 0;
+    if (item.operation.opcode == OoOpcode::Vector) {
+        const Instruction ins = Decoder{}.decode(entry->raw_instruction);
+        address_t fault_address = static_cast<address_t>(item.operation.value1);
+        try {
+            result = execute_rvv_instruction(vector_unit_, ins, item.operation.value1,
+                item.operation.value2, memory_, coherent_, core_id_, fault_address);
+        } catch (const Error& error) {
+            entry->fault = true;
+            if (error.code() == ErrorCode::MemoryAlignmentError) {
+                entry->fault_cause = is_vector_store_opcode(ins.opcode)
+                    ? OoOTrapCause::StoreAddressMisaligned : OoOTrapCause::LoadAddressMisaligned;
+                entry->fault_value = fault_address;
+            } else if (error.code() == ErrorCode::OutOfBounds ||
+                       error.code() == ErrorCode::MemoryAccessViolation) {
+                entry->fault_cause = is_vector_store_opcode(ins.opcode)
+                    ? OoOTrapCause::StoreAccessFault : OoOTrapCause::LoadAccessFault;
+                entry->fault_value = fault_address;
+            } else {
+                entry->fault_cause = OoOTrapCause::IllegalInstruction;
+                entry->fault_value = entry->raw_instruction;
+            }
+        }
+    } else {
+        result = evaluate(item.operation.opcode, item.operation.value1,
+            item.operation.value2, item.operation.immediate, &fp_flags,
+            item.operation.rounding_mode, item.operation.link_value);
+    }
     if (item.operation.opcode == OoOpcode::JumpAndLink ||
         item.operation.opcode == OoOpcode::JumpRegisterAndLink)
         result = item.operation.link_value;
-    if (item.operation.destination != no_register) {
+    if (!entry->fault && item.operation.destination != no_register) {
         auto& destination = item.operation.destination_fp
             ? physical_fp_[item.operation.destination] : physical_[item.operation.destination];
         destination.value = result;
@@ -1311,7 +1811,7 @@ void OoOCore::complete(const Executing& item) {
         ++stats_.out_of_order_completions;
 
     // Wake dependent reservation-station operands from the physical register.
-    wake_dependents(item.operation.destination, item.operation.destination_fp, result);
+    if (!entry->fault) wake_dependents(item.operation.destination, item.operation.destination_fp, result);
 }
 
 void OoOCore::execute() {
@@ -1443,7 +1943,8 @@ void OoOCore::retire() {
             entry.opcode == OoOpcode::CsrReadSetImmediate || entry.opcode == OoOpcode::CsrReadClearImmediate) {
             try {
                 const u16 address = entry.csr_address;
-                const u64 old_value = csrs_.read(address);
+                const bool vector_csr = is_vector_csr(address);
+                const u64 old_value = vector_csr ? vector_unit_.read_csr(address) : csrs_.read(address);
                 const u64 source = entry.csr_source;
                 u64 new_value = source;
                 bool write_csr = true;
@@ -1455,7 +1956,7 @@ void OoOCore::retire() {
                     new_value = old_value & ~source; write_csr = source != 0; break;
                 default: break;
                 }
-                if (write_csr) csrs_.write(address, new_value);
+                if (write_csr) { if (vector_csr) vector_unit_.write_csr(address, new_value); else csrs_.write(address, new_value); }
                 if (entry.new_physical != no_register) {
                     physical_[entry.new_physical].value = old_value;
                     physical_[entry.new_physical].ready = true;
