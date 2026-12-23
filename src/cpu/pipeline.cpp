@@ -994,6 +994,21 @@ void PipelineCPU::tick() {
                        error.code() == ErrorCode::MemoryAccessViolation) {
                 cause = load ? TrapCause::LoadAccessFault :
                     (store ? TrapCause::StoreAccessFault : TrapCause::LoadAccessFault);
+            } else if (error.code() == ErrorCode::IllegalOperation ||
+                       error.code() == ErrorCode::InvalidInstruction) {
+                redirect_target = csrs_.enter_trap(
+                    TrapCause::IllegalInstruction, ex_mem_.pc, ex_mem_.instruction.raw);
+                redirect = true;
+                trap_in_mem = true;
+                ++stats_.traps;
+                if (trace_ != nullptr) {
+                    trace_->record({stats_.cycles, "cpu", "trap",
+                        std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
+                        ex_mem_.pc, ex_mem_.instruction.raw,
+                        static_cast<u64>(TrapCause::IllegalInstruction)});
+                }
+                next_mem_wb = {};
+                break;
             } else {
                 throw;
             }
