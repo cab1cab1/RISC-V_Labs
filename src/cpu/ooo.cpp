@@ -946,7 +946,7 @@ bool OoOCore::can_dispatch(const OoInstruction& instruction) const noexcept {
         stations_.size() >= config_.reservation_station_entries)
         return false;
     const bool writes_rd = instruction.fp_destination || (instruction.vector_scalar_destination && instruction.rd != 0) ||
-        (instruction.rd != 0 && instruction.opcode != OoOpcode::Halt &&
+        (instruction.rd != 0 && instruction.opcode != OoOpcode::Vector && instruction.opcode != OoOpcode::Halt &&
          instruction.opcode != OoOpcode::Store && instruction.opcode != OoOpcode::Fence &&
          instruction.opcode != OoOpcode::Ecall && instruction.opcode != OoOpcode::Mret &&
          instruction.opcode != OoOpcode::Illegal);
