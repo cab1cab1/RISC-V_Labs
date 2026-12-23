@@ -71,6 +71,132 @@ namespace {
     default: return false;
     }
 }
+
+[[nodiscard]] bool is_pipeline_rvv_integer_opcode(Opcode op) noexcept {
+    switch (op) {
+    case Opcode::Vsetvli:
+    case Opcode::Vsetvl:
+    case Opcode::Vsetivli:
+    case Opcode::VaddVV:
+    case Opcode::VsubVV:
+    case Opcode::VmulVV:
+    case Opcode::VdivuVV:
+    case Opcode::VdivVV:
+    case Opcode::VremuVV:
+    case Opcode::VremVV:
+    case Opcode::VandVV:
+    case Opcode::VorVV:
+    case Opcode::VxorVV:
+    case Opcode::VaddVX:
+    case Opcode::VsubVX:
+    case Opcode::VmulVX:
+    case Opcode::VdivuVX:
+    case Opcode::VdivVX:
+    case Opcode::VremuVX:
+    case Opcode::VremVX:
+    case Opcode::VandVX:
+    case Opcode::VorVX:
+    case Opcode::VxorVX:
+    case Opcode::VaddVI:
+    case Opcode::VrsubVI:
+    case Opcode::VandVI:
+    case Opcode::VorVI:
+    case Opcode::VxorVI:
+    case Opcode::VminuVV:
+    case Opcode::VminVV:
+    case Opcode::VmaxuVV:
+    case Opcode::VmaxVV:
+    case Opcode::VminuVX:
+    case Opcode::VminVX:
+    case Opcode::VmaxuVX:
+    case Opcode::VmaxVX:
+    case Opcode::VshiftLeftVV:
+    case Opcode::VshiftRightVV:
+    case Opcode::VshiftRightArithmeticVV:
+    case Opcode::VshiftLeftVX:
+    case Opcode::VshiftRightVX:
+    case Opcode::VshiftRightArithmeticVX:
+    case Opcode::VshiftLeftVI:
+    case Opcode::VshiftRightVI:
+    case Opcode::VshiftRightArithmeticVI:
+    case Opcode::VrgatherVV:
+    case Opcode::VrgatherVX:
+    case Opcode::VrgatherVI:
+    case Opcode::VslideUpVX:
+    case Opcode::VslideDownVX:
+    case Opcode::VslideUpVI:
+    case Opcode::VslideDownVI:
+    case Opcode::Vslide1UpVX:
+    case Opcode::Vslide1DownVX:
+    case Opcode::VcompressVM:
+    case Opcode::VmsbfM:
+    case Opcode::VmsofM:
+    case Opcode::VmsifM:
+    case Opcode::ViotaM:
+    case Opcode::VidV:
+    case Opcode::VmandnotMM:
+    case Opcode::VmandMM:
+    case Opcode::VmorMM:
+    case Opcode::VmxorMM:
+    case Opcode::VmornotMM:
+    case Opcode::VmnandMM:
+    case Opcode::VmnorMM:
+    case Opcode::VmxnorMM:
+    case Opcode::VcpopM:
+    case Opcode::VfirstM:
+    case Opcode::VredsumVS:
+    case Opcode::VredandVS:
+    case Opcode::VredorVS:
+    case Opcode::VredxorVS:
+    case Opcode::VredminuVS:
+    case Opcode::VredminVS:
+    case Opcode::VredmaxuVS:
+    case Opcode::VredmaxVS:
+    case Opcode::VmseqVV:
+    case Opcode::VmsneVV:
+    case Opcode::VmsltuVV:
+    case Opcode::VmsltVV:
+    case Opcode::VmsleuVV:
+    case Opcode::VmsleVV:
+    case Opcode::VmsgtuVV:
+    case Opcode::VmsgtVV:
+    case Opcode::VmseqVX:
+    case Opcode::VmsneVX:
+    case Opcode::VmsltuVX:
+    case Opcode::VmsltVX:
+    case Opcode::VmsleuVX:
+    case Opcode::VmsleVX:
+    case Opcode::VmsgtuVX:
+    case Opcode::VmsgtVX:
+    case Opcode::VmseqVI:
+    case Opcode::VmsneVI:
+    case Opcode::VmsleuVI:
+    case Opcode::VmsleVI:
+    case Opcode::VmsgtuVI:
+    case Opcode::VmsgtVI:
+        return true;
+    default: return false;
+    }
+}
+
+[[nodiscard]] bool uses_scalar_rs1_for_rvv(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::Vsetvli: case Opcode::Vsetvl:
+        case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+        case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
+        case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
+        case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
+        case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
+        case Opcode::VrgatherVX: case Opcode::VslideUpVX: case Opcode::VslideDownVX:
+        case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX:
+        case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX:
+        case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
+        case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+            return true;
+        default: return false;
+    }
+}
+
 }
 
 PipelineCPU::PipelineCPU(memory::Memory& memory) : memory_(memory) { reset(); }
@@ -107,6 +233,7 @@ void PipelineCPU::set_entry_point(address_t pc) {
 void PipelineCPU::reset() {
     registers_.reset();
     fp_registers_.fill(0);
+    vector_unit_.reset();
     fetch_pc_ = 0;
     halted_ = false;
     stop_fetch_ = false;
@@ -136,6 +263,7 @@ bool PipelineCPU::uses_rs1(Opcode op) noexcept {
     case Opcode::FcvtWD: case Opcode::FcvtWUD: case Opcode::FcvtLD: case Opcode::FcvtLUD:
     case Opcode::FcvtSD: case Opcode::FcvtDS: return false;
     case Opcode::Atomic: return true;
+    case Opcode::Vsetvli: case Opcode::Vsetvl: return true;
     case Opcode::Jalr: case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
     case Opcode::Bltu: case Opcode::Bgeu:
     case Opcode::Lb: case Opcode::Lh: case Opcode::Lw: case Opcode::Ld:
@@ -171,6 +299,7 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     case Opcode::FsqrtS: case Opcode::FsqrtD: case Opcode::FmvXW: case Opcode::FmvXD:
     case Opcode::FmvWX: case Opcode::FmvDX: return false;
     case Opcode::Atomic: return true;
+    case Opcode::Vsetvl: return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
     case Opcode::Bltu: case Opcode::Bgeu: case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt: case Opcode::Sltu:
@@ -208,6 +337,8 @@ bool PipelineCPU::writes_register(Opcode op) noexcept {
     case Opcode::Mulw: case Opcode::Divw: case Opcode::Divuw: case Opcode::Remw: case Opcode::Remuw:
     case Opcode::Addiw: case Opcode::Slliw: case Opcode::Srliw: case Opcode::Sraiw:
     case Opcode::Csrrw: case Opcode::Csrrs: case Opcode::Csrrc:
+    case Opcode::Vsetvli: case Opcode::Vsetivli: case Opcode::Vsetvl:
+    case Opcode::VcpopM: case Opcode::VfirstM:
     case Opcode::Csrrwi: case Opcode::Csrrsi: case Opcode::Csrrci:
     case Opcode::FclassS: case Opcode::FclassD: case Opcode::FmvXW: case Opcode::FmvXD:
     case Opcode::FcvtWS: case Opcode::FcvtWUS: case Opcode::FcvtLS: case Opcode::FcvtLUS:
@@ -595,7 +726,7 @@ void PipelineCPU::tick() {
         const u8 rs1 = id_ex_.instruction.rs1;
         const u8 rs2 = id_ex_.instruction.rs2;
 
-        if (uses_rs1(op) && rs1 != 0) {
+        if ((uses_rs1(op) || uses_scalar_rs1_for_rvv(op)) && rs1 != 0) {
             if (ex_mem_.valid && ex_mem_.writes_rd && !ex_mem_.is_load &&
                 ex_mem_.instruction.rd == rs1) lhs = ex_mem_.result;
             else if (mem_wb_.valid && mem_wb_.writes_rd &&
@@ -675,7 +806,10 @@ void PipelineCPU::tick() {
             const bool immediate = op == Opcode::Csrrwi || op == Opcode::Csrrsi || op == Opcode::Csrrci;
             const u64 source = immediate ? id_ex_.instruction.rs1 : lhs;
             try {
-                const u64 old_value = csrs_.read(csr);
+                const bool vector_csr = csr == RVVUnit::VSTART || csr == RVVUnit::VXSAT ||
+                    csr == RVVUnit::VXRM || csr == RVVUnit::VCSR || csr == RVVUnit::VL ||
+                    csr == RVVUnit::VTYPE || csr == RVVUnit::VLENB;
+                const u64 old_value = vector_csr ? vector_unit_.read_csr(csr) : csrs_.read(csr);
                 bool write_csr = true;
                 u64 new_value = source;
                 if (op == Opcode::Csrrs || op == Opcode::Csrrsi) {
@@ -685,7 +819,7 @@ void PipelineCPU::tick() {
                     new_value = old_value & ~source;
                     write_csr = source != 0;
                 }
-                if (write_csr) csrs_.write(csr, new_value);
+                if (write_csr) { if (vector_csr) vector_unit_.write_csr(csr, new_value); else csrs_.write(csr, new_value); }
                 result = old_value;
             } catch (const Error&) {
                 redirect_target = csrs_.enter_trap(TrapCause::IllegalInstruction,
@@ -856,28 +990,234 @@ void PipelineCPU::tick() {
         case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX: case Opcode::VmsltVX:
         case Opcode::VmsleuVX: case Opcode::VmsleVX: case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
         case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI: case Opcode::VmsleVI:
-        case Opcode::VmsgtuVI: case Opcode::VmsgtVI:
-                        case Opcode::VleMask: case Opcode::VseMask: case Opcode::VleWhole: case Opcode::VseWhole:
-                        case Opcode::Vle8FF: case Opcode::Vle16FF: case Opcode::Vle32FF: case Opcode::Vle64FF:
-                case Opcode::Vle8IndexedUnordered: case Opcode::Vle16IndexedUnordered:
-                case Opcode::Vle32IndexedUnordered: case Opcode::Vle64IndexedUnordered:
-                case Opcode::Vle8IndexedOrdered: case Opcode::Vle16IndexedOrdered:
-                case Opcode::Vle32IndexedOrdered: case Opcode::Vle64IndexedOrdered:
-                case Opcode::Vse8IndexedUnordered: case Opcode::Vse16IndexedUnordered:
-                case Opcode::Vse32IndexedUnordered: case Opcode::Vse64IndexedUnordered:
-                case Opcode::Vse8IndexedOrdered: case Opcode::Vse16IndexedOrdered:
-                case Opcode::Vse32IndexedOrdered: case Opcode::Vse64IndexedOrdered:
-        case Opcode::Vle8: case Opcode::Vle16: case Opcode::Vle32: case Opcode::Vle64:
-        case Opcode::Vle8Strided: case Opcode::Vle16Strided:
-        case Opcode::Vle32Strided: case Opcode::Vle64Strided:
-        case Opcode::Vse8: case Opcode::Vse16: case Opcode::Vse32: case Opcode::Vse64:
-        case Opcode::Vse8Strided: case Opcode::Vse16Strided:
-        case Opcode::Vse32Strided: case Opcode::Vse64Strided:
-            throw DecodeError("RVV instructions are not supported by the five-stage pipeline");
+        case Opcode::VmsgtuVI: case Opcode::VmsgtVI: {
+            const Instruction& ins = id_ex_.instruction;
+            const u64 a = lhs;
+            const u64 b = rhs_reg;
+            try {
+                switch (op) {
+                            case Opcode::Vsetvli:
+                            case Opcode::Vsetvl: {
+                                const u64 avl = ins.rs1 == 0
+                                    ? (ins.rd == 0 ? vector_unit_.vl() : std::numeric_limits<u64>::max())
+                                    : a;
+                                const u16 type = ins.opcode == Opcode::Vsetvl
+                                    ? static_cast<u16>(b) : static_cast<u16>(ins.immediate);
+                                result = vector_unit_.configure(avl, type);
+                                write_rd = true;
+                                break;
+                            }
+                            case Opcode::Vsetivli:
+                                result = vector_unit_.configure(ins.rs1, static_cast<u16>(ins.immediate));
+                                write_rd = true;
+                                break;
+                            case Opcode::VaddVV: case Opcode::VsubVV: case Opcode::VmulVV:
+                            case Opcode::VdivuVV: case Opcode::VdivVV: case Opcode::VremuVV: case Opcode::VremVV:
+                            case Opcode::VandVV: case Opcode::VorVV: case Opcode::VxorVV:
+                            case Opcode::VaddVX: case Opcode::VsubVX: case Opcode::VmulVX:
+                            case Opcode::VdivuVX: case Opcode::VdivVX: case Opcode::VremuVX: case Opcode::VremVX:
+                            case Opcode::VandVX: case Opcode::VorVX: case Opcode::VxorVX:
+                            case Opcode::VaddVI: case Opcode::VrsubVI: case Opcode::VandVI:
+                            case Opcode::VorVI: case Opcode::VxorVI:
+                            case Opcode::VminuVV: case Opcode::VminVV: case Opcode::VmaxuVV: case Opcode::VmaxVV:
+                            case Opcode::VminuVX: case Opcode::VminVX: case Opcode::VmaxuVX: case Opcode::VmaxVX:
+                            case Opcode::VshiftLeftVV: case Opcode::VshiftRightVV: case Opcode::VshiftRightArithmeticVV:
+                            case Opcode::VshiftLeftVX: case Opcode::VshiftRightVX: case Opcode::VshiftRightArithmeticVX:
+                            case Opcode::VshiftLeftVI: case Opcode::VshiftRightVI: case Opcode::VshiftRightArithmeticVI: {
+                                using Op = RVVUnit::Operation;
+                                Op operation = Op::Add;
+                                switch (ins.opcode) {
+                                case Opcode::VsubVV: case Opcode::VsubVX: operation = Op::Subtract; break;
+                                case Opcode::VmulVV: case Opcode::VmulVX: operation = Op::Multiply; break;
+                                case Opcode::VdivuVV: case Opcode::VdivuVX: operation = Op::DivideUnsigned; break;
+                                case Opcode::VdivVV: case Opcode::VdivVX: operation = Op::DivideSigned; break;
+                                case Opcode::VremuVV: case Opcode::VremuVX: operation = Op::RemainderUnsigned; break;
+                                case Opcode::VremVV: case Opcode::VremVX: operation = Op::RemainderSigned; break;
+                                case Opcode::VandVV: case Opcode::VandVX: case Opcode::VandVI: operation = Op::BitAnd; break;
+                                case Opcode::VorVV: case Opcode::VorVX: case Opcode::VorVI: operation = Op::BitOr; break;
+                                case Opcode::VxorVV: case Opcode::VxorVX: case Opcode::VxorVI: operation = Op::BitXor; break;
+                                case Opcode::VrsubVI: operation = Op::ReverseSubtract; break;
+                                case Opcode::VminuVV: case Opcode::VminuVX: operation = Op::MinUnsigned; break;
+                                case Opcode::VminVV: case Opcode::VminVX: operation = Op::MinSigned; break;
+                                case Opcode::VmaxuVV: case Opcode::VmaxuVX: operation = Op::MaxUnsigned; break;
+                                case Opcode::VmaxVV: case Opcode::VmaxVX: operation = Op::MaxSigned; break;
+                                case Opcode::VshiftLeftVV: case Opcode::VshiftLeftVX: case Opcode::VshiftLeftVI: operation = Op::ShiftLeft; break;
+                                case Opcode::VshiftRightVV: case Opcode::VshiftRightVX: case Opcode::VshiftRightVI: operation = Op::ShiftRightLogical; break;
+                                case Opcode::VshiftRightArithmeticVV: case Opcode::VshiftRightArithmeticVX:
+                                case Opcode::VshiftRightArithmeticVI: operation = Op::ShiftRightArithmetic; break;
+                                default: break;
+                                }
+                                const bool vx = ins.opcode == Opcode::VaddVX || ins.opcode == Opcode::VsubVX ||
+                                    ins.opcode == Opcode::VmulVX || ins.opcode == Opcode::VdivuVX ||
+                                    ins.opcode == Opcode::VdivVX || ins.opcode == Opcode::VremuVX ||
+                                    ins.opcode == Opcode::VremVX || ins.opcode == Opcode::VandVX ||
+                                    ins.opcode == Opcode::VorVX || ins.opcode == Opcode::VxorVX ||
+                                    ins.opcode == Opcode::VminuVX || ins.opcode == Opcode::VminVX ||
+                                    ins.opcode == Opcode::VmaxuVX || ins.opcode == Opcode::VmaxVX ||
+                                    ins.opcode == Opcode::VshiftLeftVX || ins.opcode == Opcode::VshiftRightVX ||
+                                    ins.opcode == Opcode::VshiftRightArithmeticVX;
+                                const bool vi = ins.opcode == Opcode::VaddVI || ins.opcode == Opcode::VrsubVI ||
+                                    ins.opcode == Opcode::VandVI || ins.opcode == Opcode::VorVI ||
+                                    ins.opcode == Opcode::VxorVI || ins.opcode == Opcode::VshiftLeftVI ||
+                                    ins.opcode == Opcode::VshiftRightVI || ins.opcode == Opcode::VshiftRightArithmeticVI;
+                                if (vx) vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
+                                    a, ((ins.raw >> 25U) & 1U) != 0);
+                                else if (vi) {
+                                    i32 immediate = static_cast<i32>(ins.rs1 & 0x1FU);
+                                    if ((immediate & 0x10) != 0) immediate |= ~0x1F;
+                                    vector_unit_.execute_scalar(operation, ins.rd, ins.rs2,
+                                        static_cast<u64>(static_cast<i64>(immediate)), ((ins.raw >> 25U) & 1U) != 0);
+                                } else vector_unit_.execute(operation, ins.rd, ins.rs1, ins.rs2,
+                                    ((ins.raw >> 25U) & 1U) != 0);
+                                break;
+                            }
+                            case Opcode::VrgatherVV: case Opcode::VrgatherVX: case Opcode::VrgatherVI:
+                            case Opcode::VslideUpVX: case Opcode::VslideDownVX:
+                            case Opcode::VslideUpVI: case Opcode::VslideDownVI:
+                            case Opcode::Vslide1UpVX: case Opcode::Vslide1DownVX: {
+                                using Permute = RVVUnit::Permutation;
+                                Permute operation = Permute::GatherVV;
+                                switch (ins.opcode) {
+                                case Opcode::VrgatherVX: operation = Permute::GatherVX; break;
+                                case Opcode::VrgatherVI: operation = Permute::GatherVI; break;
+                                case Opcode::VslideUpVX: operation = Permute::SlideUpVX; break;
+                                case Opcode::VslideDownVX: operation = Permute::SlideDownVX; break;
+                                case Opcode::VslideUpVI: operation = Permute::SlideUpVI; break;
+                                case Opcode::VslideDownVI: operation = Permute::SlideDownVI; break;
+                                case Opcode::Vslide1UpVX: operation = Permute::Slide1UpVX; break;
+                                case Opcode::Vslide1DownVX: operation = Permute::Slide1DownVX; break;
+                                default: break;
+                                }
+                                const bool immediate = ins.opcode == Opcode::VrgatherVI ||
+                                    ins.opcode == Opcode::VslideUpVI || ins.opcode == Opcode::VslideDownVI;
+                                const u64 scalar = immediate ? static_cast<u64>(ins.rs1 & 0x1FU) : a;
+                                vector_unit_.execute_permute(operation, ins.rd, ins.rs2, ins.rs1, scalar,
+                                    ((ins.raw >> 25U) & 1U) != 0);
+                                break;
+                            }
+                            case Opcode::VcompressVM:
+                                vector_unit_.execute_compress(ins.rd, ins.rs2, ins.rs1,
+                                    ((ins.raw >> 25U) & 1U) != 0);
+                                break;
+                            case Opcode::VmsbfM: case Opcode::VmsofM: case Opcode::VmsifM: {
+                                using Prefix = RVVUnit::MaskPrefix;
+                                const Prefix operation = ins.opcode == Opcode::VmsbfM ? Prefix::BeforeFirst :
+                                    ins.opcode == Opcode::VmsofM ? Prefix::OnlyFirst : Prefix::ThroughFirst;
+                                vector_unit_.execute_mask_prefix(operation, ins.rd, ins.rs2,
+                                    ((ins.raw >> 25U) & 1U) != 0);
+                                break;
+                            }
+                            case Opcode::ViotaM:
+                                vector_unit_.execute_iota(ins.rd, ins.rs2, ((ins.raw >> 25U) & 1U) != 0);
+                                break;
+                            case Opcode::VidV:
+                                vector_unit_.execute_vid(ins.rd, ((ins.raw >> 25U) & 1U) != 0);
+                                break;
+                            case Opcode::VmandnotMM: case Opcode::VmandMM: case Opcode::VmorMM: case Opcode::VmxorMM:
+                            case Opcode::VmornotMM: case Opcode::VmnandMM: case Opcode::VmnorMM: case Opcode::VmxnorMM: {
+                                using MaskOperation = RVVUnit::MaskOperation;
+                                MaskOperation operation = MaskOperation::And;
+                                switch (ins.opcode) {
+                                case Opcode::VmandnotMM: operation = MaskOperation::AndNot; break;
+                                case Opcode::VmorMM: operation = MaskOperation::Or; break;
+                                case Opcode::VmxorMM: operation = MaskOperation::Xor; break;
+                                case Opcode::VmornotMM: operation = MaskOperation::OrNot; break;
+                                case Opcode::VmnandMM: operation = MaskOperation::Nand; break;
+                                case Opcode::VmnorMM: operation = MaskOperation::Nor; break;
+                                case Opcode::VmxnorMM: operation = MaskOperation::Xnor; break;
+                                default: break;
+                                }
+                                vector_unit_.execute_mask_logical(operation, ins.rd, ins.rs1, ins.rs2);
+                                break;
+                            }
+                            case Opcode::VcpopM: case Opcode::VfirstM:
+                                result = vector_unit_.count_mask(ins.rs2, ins.opcode == Opcode::VfirstM,
+                                    ((ins.raw >> 25U) & 1U) != 0);
+                                write_rd = true;
+                                break;
+                            case Opcode::VredsumVS: case Opcode::VredandVS: case Opcode::VredorVS:
+                            case Opcode::VredxorVS: case Opcode::VredminuVS: case Opcode::VredminVS:
+                            case Opcode::VredmaxuVS: case Opcode::VredmaxVS: {
+                                using Reduction = RVVUnit::Reduction;
+                                Reduction operation = Reduction::Sum;
+                                switch (ins.opcode) {
+                                case Opcode::VredandVS: operation = Reduction::And; break;
+                                case Opcode::VredorVS: operation = Reduction::Or; break;
+                                case Opcode::VredxorVS: operation = Reduction::Xor; break;
+                                case Opcode::VredminuVS: operation = Reduction::MinUnsigned; break;
+                                case Opcode::VredminVS: operation = Reduction::MinSigned; break;
+                                case Opcode::VredmaxuVS: operation = Reduction::MaxUnsigned; break;
+                                case Opcode::VredmaxVS: operation = Reduction::MaxSigned; break;
+                                default: break;
+                                }
+                                vector_unit_.execute_reduce(operation, ins.rd, ins.rs1, ins.rs2,
+                                    ((ins.raw >> 25U) & 1U) != 0);
+                                break;
+                            }
+                            case Opcode::VmseqVV: case Opcode::VmsneVV: case Opcode::VmsltuVV:
+                            case Opcode::VmsltVV: case Opcode::VmsleuVV: case Opcode::VmsleVV:
+                            case Opcode::VmsgtuVV: case Opcode::VmsgtVV:
+                            case Opcode::VmseqVX: case Opcode::VmsneVX: case Opcode::VmsltuVX:
+                            case Opcode::VmsltVX: case Opcode::VmsleuVX: case Opcode::VmsleVX:
+                            case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
+                            case Opcode::VmseqVI: case Opcode::VmsneVI: case Opcode::VmsleuVI:
+                            case Opcode::VmsleVI: case Opcode::VmsgtuVI: case Opcode::VmsgtVI: {
+                                using Compare = RVVUnit::Compare;
+                                Compare operation = Compare::Equal;
+                                switch (ins.opcode) {
+                                case Opcode::VmsneVV: case Opcode::VmsneVX: case Opcode::VmsneVI:
+                                    operation = Compare::NotEqual; break;
+                                case Opcode::VmsltuVV: case Opcode::VmsltuVX:
+                                    operation = Compare::LessUnsigned; break;
+                                case Opcode::VmsltVV: case Opcode::VmsltVX:
+                                    operation = Compare::LessSigned; break;
+                                case Opcode::VmsleuVV: case Opcode::VmsleuVX: case Opcode::VmsleuVI:
+                                    operation = Compare::LessEqualUnsigned; break;
+                                case Opcode::VmsleVV: case Opcode::VmsleVX: case Opcode::VmsleVI:
+                                    operation = Compare::LessEqualSigned; break;
+                                case Opcode::VmsgtuVV: case Opcode::VmsgtuVX: case Opcode::VmsgtuVI:
+                                    operation = Compare::GreaterUnsigned; break;
+                                case Opcode::VmsgtVV: case Opcode::VmsgtVX: case Opcode::VmsgtVI:
+                                    operation = Compare::GreaterSigned; break;
+                                default: break;
+                                }
+                                const bool vx = ins.opcode == Opcode::VmseqVX || ins.opcode == Opcode::VmsneVX ||
+                                    ins.opcode == Opcode::VmsltuVX || ins.opcode == Opcode::VmsltVX ||
+                                    ins.opcode == Opcode::VmsleuVX || ins.opcode == Opcode::VmsleVX ||
+                                    ins.opcode == Opcode::VmsgtuVX || ins.opcode == Opcode::VmsgtVX;
+                                const bool vi = ins.opcode == Opcode::VmseqVI || ins.opcode == Opcode::VmsneVI ||
+                                    ins.opcode == Opcode::VmsleuVI || ins.opcode == Opcode::VmsleVI ||
+                                    ins.opcode == Opcode::VmsgtuVI || ins.opcode == Opcode::VmsgtVI;
+                                const bool unmasked = ((ins.raw >> 25U) & 1U) != 0;
+                                if (vx) {
+                                    vector_unit_.execute_compare_scalar(operation, ins.rd, ins.rs2, a, unmasked);
+                                } else if (vi) {
+                                    i32 immediate = static_cast<i32>(ins.rs1 & 0x1FU);
+                                    if ((immediate & 0x10) != 0) immediate |= ~0x1F;
+                                    vector_unit_.execute_compare_scalar(operation, ins.rd, ins.rs2,
+                                        static_cast<u64>(static_cast<i64>(immediate)), unmasked);
+                                } else {
+                                    vector_unit_.execute_compare(operation, ins.rd, ins.rs2, ins.rs1, unmasked);
+                                }
+                                break;
+                            }
+                    
+                }
+            } catch (const Error&) {
+                redirect_target = csrs_.enter_trap(
+                    TrapCause::IllegalInstruction, id_ex_.pc, id_ex_.instruction.raw);
+                redirect = true;
+                next_ex_mem.valid = false;
+                ++stats_.traps;
+            }
+            break;
+        }
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
         next_ex_mem.result = result;
         next_ex_mem.writes_rd = writes_register(op) ||
+            op == Opcode::Vsetvli || op == Opcode::Vsetivli || op == Opcode::Vsetvl ||
+            op == Opcode::VcpopM || op == Opcode::VfirstM ||
             op == Opcode::FeqS || op == Opcode::FltS || op == Opcode::FleS ||
             op == Opcode::FeqD || op == Opcode::FltD || op == Opcode::FleD;
         next_ex_mem.writes_fp = writes_fp_register(op);
@@ -972,7 +1312,7 @@ void PipelineCPU::tick() {
                     ins.opcode == Opcode::FcvtSD || ins.opcode == Opcode::FcvtDS;
                 const u8 effective_rm = ins.funct3 == 7U
                     ? static_cast<u8>(csrs_.read(CSRFile::FRM)) : ins.funct3;
-                if (!ins.valid() || is_rvv_opcode(ins.opcode) ||
+                if (!ins.valid() || (is_rvv_opcode(ins.opcode) && !is_pipeline_rvv_integer_opcode(ins.opcode)) ||
                     (fp_rounding && effective_rm > 4U)) {
                     fetch_pc_ = csrs_.enter_trap(
                         TrapCause::IllegalInstruction, if_id_.pc, if_id_.instruction.raw);
