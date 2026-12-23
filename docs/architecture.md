@@ -255,31 +255,28 @@ make CPU or GPU execution cycle-accurate.
 ## Remaining advanced engineering targets
 
 1. **ISA completeness and conformance:** RV64C corner cases and broader RV64F/D
-   coverage remain. RVV is integrated only into the functional interpreter and
-   remains a selected integer subset; vector floating point, widening/narrowing,
-   saturating/fixed-point arithmetic, segmented memory, and full conformance
-   coverage are outstanding.
-2. **Pipeline vector support:** The five-stage pipeline currently rejects RVV
-   instructions. Integrating vector architectural state, decode, execution,
-   restartable memory faults, and precise trap behavior is a separate milestone.
-3. **OoO completeness:** The OoO engine is a separate experimental execution
+   coverage remain. RVV is now integrated as a bounded integer subset in the
+   functional interpreter and five-stage pipeline; vector floating point,
+   widening/narrowing, saturating/fixed-point arithmetic, segmented memory,
+   broader instruction coverage, and full conformance remain outstanding.
+2. **OoO completeness:** The OoO engine is a separate experimental execution
    model, not integrated into `PipelineCPU`. Full ISA coverage, comprehensive
    precise exception/interrupt recovery, independent functional-unit contention,
-   and complete RVWMO behavior remain.
-4. **Multicore consistency and memory hierarchy:** The deterministic multicore
+   RVV support, and complete RVWMO behavior remain.
+3. **Multicore consistency and memory hierarchy:** The deterministic multicore
    models do not implement full RVWMO. The private-L1/shared-L2 timing hierarchy
    and MESI-like coherent-memory substrate are separate models rather than one
    unified hierarchy with a fully timed interconnect.
-5. **GPU architecture:** The current SIMT milestone has deterministic warp
+4. **GPU architecture:** The current SIMT milestone has deterministic warp
    scheduling, shared scratchpads, occupancy limits, cache support, bank
    conflicts, and queued global-memory requests. Warp barriers/atomics,
    predication, multi-level GPU caches, and detailed DRAM/interconnect behavior
    remain.
-6. **Timing fidelity:** The simulator does not model every pipeline resource,
+5. **Timing fidelity:** The simulator does not model every pipeline resource,
    functional-unit initiation interval, cache/coherence message, or memory
    controller. Cycle accuracy must be claimed per component only where latency,
    contention, backpressure, and transition ordering are explicitly modeled.
-7. **Validation and tooling:** Add broader ISA differential/conformance tests,
+6. **Validation and tooling:** Add broader ISA differential/conformance tests,
    sanitizer/static-analysis coverage, cross-platform CI completion, and
    representative benchmark workloads. Keep installed-SDK consumer tests and
    generated packages in the release gate.
@@ -289,16 +286,14 @@ make CPU or GPU execution cycle-accurate.
 1. Complete and differentially validate the implemented RV64C, RV64F/D, and RVV
    subsets; add missing instruction families only with directed architectural
    tests across every execution engine that claims support.
-2. Integrate RVV state and execution into the five-stage pipeline with precise
-   restartable memory-fault and trap semantics.
-3. Expand OoO execution toward full RV64I/M/A/F/D coverage, precise exceptions,
-   atomic ordering, and stronger LSQ/RVWMO tests; keep its supported ISA boundary
-   explicit until verified.
-4. Unify cache capacity, latency, and coherence semantics, then add timed
+2. Expand OoO execution toward full RV64I/M/A/F/D coverage, precise exceptions,
+   atomic ordering, stronger LSQ/RVWMO tests, and eventually the bounded RVV
+   integer subset; keep its supported ISA boundary explicit until verified.
+3. Unify cache capacity, latency, and coherence semantics, then add timed
    multicore arbitration and memory-consistency litmus tests.
-5. Extend GPU synchronization, atomics, predication, and multi-level memory
+4. Extend GPU synchronization, atomics, predication, and multi-level memory
    hierarchy while preserving deterministic queue and warp timing tests.
-6. Expand trace analysis, sanitizer/static-analysis coverage, and representative
+5. Expand trace analysis, sanitizer/static-analysis coverage, and representative
    benchmark workloads; require a complete CI matrix and installed-package
    consumer test before publishing a new release.
 
