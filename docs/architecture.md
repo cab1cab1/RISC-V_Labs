@@ -94,7 +94,18 @@ reductions, mask/prefix operations, population/first, iota/index generation,
 gather/slide/compress permutations, vector CSRs, and the memory families listed
 above. Vector memory accesses run through the pipeline MEM stage and attached
 data-cache/coherence interface; restartable element faults retain the unit's
-`vstart` state. The OoO engine still does not execute RVV.
+`vstart` state.
+
+The experimental OoO core now decodes and executes the same bounded RVV integer
+instruction subset, including vector configuration/CSRs and vector memory
+families. Because its vector register file is not physically renamed, an RVV
+instruction is dispatched only when the ROB is empty, issues at the ROB head,
+and blocks younger dispatch until it retires. Vector CSR accesses use the same
+serialization boundary. This deliberately conservative integration preserves
+precise traps, restartable `vstart`, and ordering around vector memory side
+effects; it does not claim speculative or parallel vector issue. OoO vector
+memory uses the attached backing/coherent-memory interface directly rather than
+a vector-aware LSQ or a fully timed cache hierarchy.
 
 This is not full RVV 1.0: vector floating point, widening/narrowing and
 saturating/fixed-point arithmetic, segmented memory operations, complete
@@ -262,7 +273,9 @@ make CPU or GPU execution cycle-accurate.
 2. **OoO completeness:** The OoO engine is a separate experimental execution
    model, not integrated into `PipelineCPU`. Full ISA coverage, comprehensive
    precise exception/interrupt recovery, independent functional-unit contention,
-   RVV support, and complete RVWMO behavior remain.
+   vector register renaming/parallel issue, and complete RVWMO behavior remain.
+   The bounded RVV integer subset is supported through a serialized ROB-head
+   execution path.
 3. **Multicore consistency and memory hierarchy:** The deterministic multicore
    models do not implement full RVWMO. The private-L1/shared-L2 timing hierarchy
    and MESI-like coherent-memory substrate are separate models rather than one
@@ -287,8 +300,9 @@ make CPU or GPU execution cycle-accurate.
    subsets; add missing instruction families only with directed architectural
    tests across every execution engine that claims support.
 2. Expand OoO execution toward full RV64I/M/A/F/D coverage, precise exceptions,
-   atomic ordering, stronger LSQ/RVWMO tests, and eventually the bounded RVV
-   integer subset; keep its supported ISA boundary explicit until verified.
+   atomic ordering, stronger LSQ/RVWMO tests, and vector register renaming/parallel issue; the bounded RVV integer subset
+   already runs through a serialized ROB-head path. Keep the supported ISA
+   boundary explicit until each extension is verified.
 3. Unify cache capacity, latency, and coherence semantics, then add timed
    multicore arbitration and memory-consistency litmus tests.
 4. Extend GPU synchronization, atomics, predication, and multi-level memory
