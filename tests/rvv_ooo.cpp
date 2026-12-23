@@ -85,6 +85,33 @@ int main() {
         memory.read32(168) != 330U || memory.read32(172) != 440U) return fail(9);
     if (core.vector_unit().read_csr(RVVUnit::VXSAT) != 1U) return fail(10);
     if (core.last_trap().valid) return fail(7);
+    // Restartable vector loads retain completed elements and vstart on a fault.
+    memory::Memory fault_memory(256);
+    fault_memory.write32(248, 601U);
+    fault_memory.write32(252, 602U);
+    const std::vector<u32> fault_program{
+        addi(1, 0, 4), vsetvli(2, 1, 0x10),
+        addi(8, 0, 248), vle32(8, 8), 0x00100073U
+    };
+    OoOCore fault_core(OoOCore::decode_rv64(fault_program), fault_memory);
+    fault_core.csrs().write(CSRFile::MTVEC, 0x1000U);
+    fault_core.run(300);
+    if (!fault_core.last_trap().valid ||
+        fault_core.last_trap().cause != OoOTrapCause::LoadAccessFault ||
+        fault_core.last_trap().value != 256U) return fail(11);
+    if (fault_core.vector_unit().vstart() != 2U) return fail(12);
+    if (fault_core.vector_unit().read(8) != std::array<u32,4>{601U,602U,0U,0U}) return fail(13);
+
+    // Unsupported VTYPE is observed as an architectural illegal instruction.
+    OoOCore illegal_vector(OoOCore::decode_rv64({
+        vector_rr(0x00, 1, 1, 2, 3), 0x00100073U
+    }));
+    illegal_vector.vector_unit().configure(4U, 0x700U);
+    illegal_vector.csrs().write(CSRFile::MTVEC, 0x1000U);
+    illegal_vector.run(100);
+    if (!illegal_vector.last_trap().valid ||
+        illegal_vector.last_trap().cause != OoOTrapCause::IllegalInstruction) return fail(14);
+
     std::cout << "OoO RVV integer integration tests passed.\n";
     return 0;
 }
