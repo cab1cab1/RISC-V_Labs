@@ -95,8 +95,15 @@ CoherentMemory::Line& CoherentMemory::acquire_line(std::size_t core, u64 line_nu
         auto peer_line = caches_[peer].find(line_number);
         if (peer_line == caches_[peer].end()) continue;
         shared = true;
-        if (peer_line->second.state == State::Modified ||
-            peer_line->second.state == State::Exclusive) {
+        if (peer_line->second.state == State::Modified) {
+            // A modified owner supplying a line to another reader must make
+            // the newest bytes visible to backing memory before both copies
+            // become Shared; otherwise a later flush loses the dirty data.
+            writeback(line_number, peer_line->second);
+            ++statistics_[peer].writebacks;
+            peer_line->second.state = State::Shared;
+            ++statistics_[core].interventions;
+        } else if (peer_line->second.state == State::Exclusive) {
             peer_line->second.state = State::Shared;
             ++statistics_[core].interventions;
         }

@@ -3,6 +3,7 @@
 #include "rvlabs/common/types.hpp"
 #include "rvlabs/cpu/registers.hpp"
 #include "rvlabs/cpu/fpu.hpp"
+#include "rvlabs/cpu/rvv.hpp"
 
 #include <array>
 #include "rvlabs/cpu/csr.hpp"
@@ -39,6 +40,8 @@ public:
 
     [[nodiscard]] u64 read_fp_register(u8 index) const;
     void write_fp_register(u8 index, u64 value);
+    [[nodiscard]] const RVVUnit& vector_unit() const noexcept { return vector_unit_; }
+    [[nodiscard]] RVVUnit& vector_unit() noexcept { return vector_unit_; }
 
     [[nodiscard]]
     const Registers& registers() const noexcept {
@@ -52,6 +55,7 @@ private:
 
     Registers registers_{};
     std::array<u64, 32> fp_registers_{};
+    RVVUnit vector_unit_{};
     CSRFile csrs_{};
     Decoder decoder_{};
 

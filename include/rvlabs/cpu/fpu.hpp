@@ -5,6 +5,12 @@
 namespace rvlabs::cpu {
 
 enum class FpFormat { Binary32, Binary64 };
+enum class FpRoundingMode : u8 { NearestEven = 0, TowardZero = 1, Down = 2, Up = 3, NearestMaxMagnitude = 4 };
+struct FpResult {
+    u64 value = 0;
+    u8 flags = 0; // NV, DZ, OF, UF, NX in bits 4..0.
+};
+
 enum class FpOperation {
     Add, Subtract, Multiply, Divide,
     Minimum, Maximum,
@@ -33,8 +39,23 @@ public:
             : 0x7FC0'0000U;
     }
 
+    [[nodiscard]] static FpRoundingMode resolve_rounding_mode(u8 instruction_rm, u8 frm);
+
+    [[nodiscard]] static u32 classify(u64 value, FpFormat format) noexcept;
+
     [[nodiscard]] static u64 execute(FpOperation operation, u64 lhs, u64 rhs,
-                                     FpFormat format);
+                                     FpFormat format, FpRoundingMode rounding = FpRoundingMode::NearestEven);
+    [[nodiscard]] static FpResult execute_with_flags(FpOperation operation, u64 lhs,
+        u64 rhs, FpFormat format, FpRoundingMode rounding = FpRoundingMode::NearestEven);
+    [[nodiscard]] static FpResult to_integer(u64 value, FpFormat format,
+        bool unsigned_result, unsigned width, FpRoundingMode rounding = FpRoundingMode::NearestEven);
+    [[nodiscard]] static FpResult from_integer(u64 value, FpFormat format,
+        bool unsigned_source, unsigned width, FpRoundingMode rounding = FpRoundingMode::NearestEven);
+    [[nodiscard]] static FpResult square_root(u64 value, FpFormat format, FpRoundingMode rounding = FpRoundingMode::NearestEven);
+    [[nodiscard]] static FpResult fused_multiply_add(u64 lhs, u64 rhs, u64 addend, FpFormat format,
+        FpRoundingMode rounding = FpRoundingMode::NearestEven, bool negate_product = false, bool negate_addend = false);
+    [[nodiscard]] static FpResult convert_format(u64 value, FpFormat source,
+        FpFormat destination, FpRoundingMode rounding = FpRoundingMode::NearestEven);
 };
 
 } // namespace rvlabs::cpu

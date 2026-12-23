@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RISC-V Labs Trace Viewer</title>
+<style>
+:root{color-scheme:dark;--bg:#10141c;--panel:#19212d;--line:#2a3545;--text:#e7edf5;--muted:#9aa9bc}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
+header{padding:20px 24px;border-bottom:1px solid var(--line);background:#141b25}h1{margin:0 0 5px;font-size:20px}header p{margin:0;color:var(--muted)}
+main{padding:18px 24px;display:grid;gap:14px}.toolbar,.stats,.viewer{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.toolbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap}label{color:var(--muted)}
+input[type=search]{background:#0f151e;border:1px solid var(--line);border-radius:6px;padding:8px;color:var(--text);min-width:220px}
+input[type=range]{width:150px;vertical-align:middle}button{background:#24486a;border:1px solid #3b6c96;color:white;border-radius:6px;padding:8px 12px;cursor:pointer}
+.stats{display:flex;gap:26px;flex-wrap:wrap;color:var(--muted)}.stats strong{color:var(--text);font-size:16px;display:block}
+.viewer{position:relative;overflow:hidden}canvas{display:block;width:100%;height:520px;background:#111822;border-radius:6px}
+#empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);pointer-events:none}
+#tooltip{position:fixed;display:none;z-index:5;max-width:340px;background:#080c12;border:1px solid #52647a;border-radius:7px;padding:9px 11px;box-shadow:0 8px 28px #0009;pointer-events:none;white-space:pre-wrap}
+footer{color:var(--muted);font-size:12px;padding:0 3px}@media(max-width:700px){main{padding:12px}header{padding:16px}canvas{height:420px}.toolbar{align-items:flex-start;flex-direction:column}}
+</style></head>
+<body><header><h1>RISC-V Labs Trace Viewer</h1><p>Offline viewer for Chrome Trace Event JSON exported by TraceRecorder.</p></header>
+<main>
+<section class="toolbar"><label>Trace JSON <input id="file" type="file" accept=".json,application/json"></label>
+<label>Filter <input id="filter" type="search" placeholder="component or event name"></label>
+<label>Zoom <input id="zoom" type="range" min="1" max="100" value="100"> <span id="zoomValue">100%</span></label>
+<button id="reset" type="button">Fit trace</button></section>
+<section class="stats"><div><strong id="eventCount">0</strong> visible events</div><div><strong id="laneCount">0</strong> lanes</div><div><strong id="cycleRange">—</strong> cycle range</div><div><strong id="durationCount">0</strong> total modeled duration</div></section>
+<section class="viewer"><canvas id="timeline" aria-label="Simulation event timeline"></canvas><div id="empty">Choose a Chrome Trace JSON file to inspect its timeline.</div></section>
+<footer>Supports complete events (ph = X) and instant events (ph = i). Time values are simulator cycles, not wall-clock time.</footer>
+</main><div id="tooltip"></div>
+<script>
+(function(){
+const file=document.getElementById('file'),filter=document.getElementById('filter'),zoom=document.getElementById('zoom');
+const canvas=document.getElementById('timeline'),ctx=canvas.getContext('2d'),empty=document.getElementById('empty'),tip=document.getElementById('tooltip');
+const count=document.getElementById('eventCount'),laneCount=document.getElementById('laneCount'),range=document.getElementById('cycleRange'),duration=document.getElementById('durationCount'),zoomValue=document.getElementById('zoomValue');
+let events=[],visible=[],lanes=[],hits=[],minCycle=0,maxCycle=1,viewStart=0,viewEnd=1;
+function key(e){return String(e.pid||0)+'/'+String(e.tid||0)}
+function color(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return 'hsl('+(h>>>0)%360+' 62% 58%)'}
+function fmt(n){return Number.isFinite(n)?Number(n.toFixed(2)).toString():'—'}
+function resize(){const r=canvas.getBoundingClientRect(),d=window.devicePixelRatio||1;canvas.width=Math.max(1,Math.floor(r.width*d));canvas.height=Math.max(1,Math.floor(r.height*d));ctx.setTransform(d,0,0,d,0,0);draw()}
+function load(data){
+ if(!data||!Array.isArray(data.traceEvents))throw new Error('Expected a Chrome Trace JSON object with a traceEvents array.');
+ events=data.traceEvents.filter(e=>e&&Number.isFinite(Number(e.ts))&&(e.ph==='X'||e.ph==='i')).map(e=>Object.assign({},e,{ts:Number(e.ts),dur:Math.max(0,Number(e.dur)||0),name:String(e.name||'event'),cat:String(e.cat||'default')}));
+ minCycle=events.length?events.reduce((m,e)=>Math.min(m,e.ts),Infinity):0;maxCycle=events.length?events.reduce((m,e)=>Math.max(m,e.ts+e.dur),-Infinity):1;if(maxCycle<=minCycle)maxCycle=minCycle+1;
+ filter.value='';zoom.value='100';empty.style.display=events.length?'none':'grid';update();
+}
+function update(){
+ const q=filter.value.trim().toLowerCase();visible=events.filter(e=>!q||(e.cat+' '+e.name).toLowerCase().includes(q));
+ lanes=Array.from(new Set(visible.map(key))).sort();const factor=1+(100-Number(zoom.value))*0.25;
+ viewStart=minCycle;viewEnd=minCycle+(maxCycle-minCycle)/factor;
+ count.textContent=visible.length.toLocaleString();laneCount.textContent=lanes.length.toLocaleString();range.textContent=fmt(viewStart)+'–'+fmt(viewEnd);
+ duration.textContent=visible.reduce((s,e)=>s+e.dur,0).toLocaleString();zoomValue.textContent=Number(zoom.value)===100?'Fit':factor.toFixed(1)+'×';draw();
+}
+function draw(){
+ const w=canvas.clientWidth,h=canvas.clientHeight;ctx.clearRect(0,0,w,h);hits=[];if(!visible.length)return;
+ const left=96,right=14,top=18,bottom=24,pw=Math.max(1,w-left-right),lh=Math.max(24,(h-top-bottom)/Math.max(1,lanes.length)),scale=pw/Math.max(1,viewEnd-viewStart);
+ ctx.font='11px system-ui';ctx.textBaseline='middle';
+ lanes.forEach((lane,i)=>{const y=top+i*lh;ctx.fillStyle=i%2?'#141e2a':'#182331';ctx.fillRect(left,y,pw,lh);ctx.fillStyle='#aab8c9';ctx.textAlign='right';ctx.fillText(lane,left-9,y+lh/2)});
+ for(let i=0;i<=5;i++){const x=left+pw*i/5,c=viewStart+(viewEnd-viewStart)*i/5;ctx.strokeStyle='#2a3545';ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,h-bottom);ctx.stroke();ctx.fillStyle='#8f9eb1';ctx.textAlign='center';ctx.fillText(fmt(c),x,h-10)}
+ visible.forEach(e=>{const lane=lanes.indexOf(key(e)),y=top+lane*lh+lh*.22,x=left+(e.ts-viewStart)*scale;if(x<left-5||x>w-right+5)return;const col=color(e.cat);
+ if(e.ph==='X'){const bw=Math.max(2,e.dur*scale);ctx.fillStyle=col;ctx.globalAlpha=.88;ctx.fillRect(x,y,bw,lh*.56);ctx.globalAlpha=1;hits.push({x:x,y:y,w:bw,h:lh*.56,e:e})}
+ else{ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x,y-3);ctx.lineTo(x,y+lh*.62);ctx.stroke();ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(x,y-5);ctx.lineTo(x+5,y);ctx.lineTo(x,y+5);ctx.lineTo(x-5,y);ctx.closePath();ctx.fill();hits.push({x:x-6,y:y-7,w:12,h:lh*.65,e:e})}
+ });
+}
+canvas.addEventListener('mousemove',ev=>{const r=canvas.getBoundingClientRect(),x=ev.clientX-r.left,y=ev.clientY-r.top;let hit=null;for(let i=hits.length-1;i>=0;i--){const h=hits[i];if(x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h){hit=h;break}}
+ if(!hit){tip.style.display='none';return}const e=hit.e;tip.textContent=e.cat+' / '+e.name+'\nphase: '+e.ph+'\nstart: '+fmt(e.ts)+' cycles\nduration: '+fmt(e.dur)+' cycles\nprocess: '+(e.pid||0)+', thread: '+(e.tid||0);
+ tip.style.display='block';tip.style.left=Math.min(ev.clientX+14,window.innerWidth-350)+'px';tip.style.top=Math.min(ev.clientY+14,window.innerHeight-150)+'px';
+});
+canvas.addEventListener('mouseleave',()=>tip.style.display='none');
+file.addEventListener('change',async()=>{const f=file.files&&file.files[0];if(!f)return;try{load(JSON.parse(await f.text()))}catch(e){empty.style.display='grid';empty.textContent='Could not load trace: '+e.message}});
+filter.addEventListener('input',update);zoom.addEventListener('input',update);document.getElementById('reset').addEventListener('click',()=>{zoom.value='100';update()});window.addEventListener('resize',resize);resize();
+})();
+</script></body></html>

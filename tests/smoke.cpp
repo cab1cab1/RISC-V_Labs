@@ -210,6 +210,26 @@ int main() {
     CHECK(csrs.privilege() == cpu::PrivilegeLevel::User);
 
 
+    // Machine timer interrupts are sampled between interpreter instructions.
+    memory::Memory interrupt_program(64);
+    interrupt_program.write32(0x20, 0x00100073U); // EBREAK at the trap vector.
+    cpu::CPU interrupt_core(interrupt_program);
+    constexpr u64 machine_timer_interrupt = u64{1} << 7U;
+    interrupt_core.csrs().write(cpu::CSRFile::MTVEC, 0x20);
+    interrupt_core.csrs().write(cpu::CSRFile::MIE, machine_timer_interrupt);
+    interrupt_core.csrs().write(cpu::CSRFile::MIP, machine_timer_interrupt);
+    interrupt_core.csrs().write(cpu::CSRFile::MSTATUS, u64{1} << 3U);
+    interrupt_core.step();
+    CHECK(interrupt_core.pc() == 0x20);
+    CHECK(interrupt_core.registers().read(1) == 0);
+    CHECK(interrupt_core.csrs().last_trap().valid);
+    CHECK(interrupt_core.csrs().last_trap().interrupt);
+    CHECK(interrupt_core.csrs().last_trap().cause == 7);
+    CHECK(interrupt_core.csrs().read(cpu::CSRFile::MEPC) == 0);
+    CHECK((interrupt_core.csrs().read(cpu::CSRFile::MCAUSE) >> 63U) == 1U);
+    interrupt_core.step();
+    CHECK(interrupt_core.halted());
+
     // Execute a small program: x1=7, x2=35, x3=42, then EBREAK.
     memory::Memory program(64);
     const std::array<u32, 4> words{
@@ -757,10 +777,12 @@ int main() {
     CHECK(bank_gpu.statistics().memory_bank_conflicts == 31);
     CHECK(bank_gpu.statistics().memory_transactions == 32);
     CHECK(bank_gpu.statistics().memory_stall_cycles == 31);
-    CHECK(gpu_trace.size() == 3);
+    CHECK(gpu_trace.size() == 5);
     CHECK(gpu_trace.events()[0].event == "warp_issue");
     CHECK(gpu_trace.events()[1].event == "bank_conflict");
     CHECK(gpu_trace.events()[1].value == 31);
+    CHECK(gpu_trace.events()[2].event == "global_memory_request");
+    CHECK(gpu_trace.events()[3].event == "global_memory_complete");
     CHECK(bank_gpu.cycles() == 33);
     CHECK(bank_gpu.statistics().bank_conflict_stall_cycles == 31);
 

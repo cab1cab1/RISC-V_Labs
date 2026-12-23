@@ -38,10 +38,10 @@ public:
                 ((source1 & 31U) << 15U) | ((f3 & 7U) << 12U) |
                 ((dest & 31U) << 7U) | op;
         };
-        const auto S = [](u32 imm, u32 source2, u32 source1, u32 f3) constexpr {
+        const auto S = [](u32 imm, u32 source2, u32 source1, u32 f3, u32 op = 0x23U) constexpr {
             return (((imm >> 5U) & 0x7FU) << 25U) | ((source2 & 31U) << 20U) |
                 ((source1 & 31U) << 15U) | ((f3 & 7U) << 12U) |
-                ((imm & 31U) << 7U) | 0x23U;
+                ((imm & 31U) << 7U) | op;
         };
         const auto B = [](u32 imm, u32 source2, u32 source1, u32 f3) constexpr {
             return (((imm >> 12U) & 1U) << 31U) |
@@ -83,7 +83,7 @@ public:
                 const u32 imm = funct3 == 6U
                     ? (((c >> 10U) & 7U) << 3U) | (((c >> 6U) & 1U) << 2U) | (((c >> 5U) & 1U) << 6U)
                     : (((c >> 10U) & 7U) << 3U) | (((c >> 5U) & 3U) << 6U);
-                return S(imm, dest, base, funct3 == 6U ? 2U : 3U); // C.FSD shares SD encoding
+                return S(imm, dest, base, funct3 == 6U ? 2U : 3U, funct3 == 5U ? 0x27U : 0x23U); // C.FSD
             }
             return std::nullopt;
         }
@@ -97,7 +97,8 @@ public:
                 return I(imm, rd, 0, rd, 0x1BU); // C.ADDIW
             }
             if (funct3 == 2U) {
-                if (rd == 0U) return std::nullopt;
+                // C.LI with rd=x0 is a HINT, not a reserved encoding.
+                if (rd == 0U) return I(0, 0, 0, 0);
                 return I(imm, 0, 0, rd); // C.LI
             }
             if (funct3 == 3U) {
@@ -178,7 +179,7 @@ public:
                 const u32 imm = funct3 == 6U
                     ? (((c >> 9U) & 0xFU) << 2U) | (((c >> 7U) & 3U) << 6U)
                     : (((c >> 10U) & 7U) << 3U) | (((c >> 7U) & 7U) << 6U);
-                if (funct3 == 5U) return S(imm, rs2, 2, 3U); // C.FSDSP
+                if (funct3 == 5U) return S(imm, rs2, 2, 3U, 0x27U); // C.FSDSP
                 return S(imm, rs2, 2, funct3 == 6U ? 2U : 3U);
             }
             return std::nullopt;

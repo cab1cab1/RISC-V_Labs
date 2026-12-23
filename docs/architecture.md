@@ -5,8 +5,9 @@ A functional simulator answers *what state changes* when an instruction
 executes. A cycle-accurate model additionally answers *when* those changes
 become visible and how resources contend.
 
-The current code is an early functional foundation, not a cycle-accurate
-processor or GPU.
+The current code is an experimental functional and timing-model foundation. Some
+subsystems model explicit pipeline, cache, queue, and warp timing; the project is
+not yet a cycle-accurate model of a complete processor or GPU.
 
 ## Implemented
 
@@ -30,9 +31,11 @@ write-through, no-write-allocate write policy. Access results report modeled
 latency and statistics track requests, line hits/misses, and evictions. The
 cache is integrated as an optional CPU data cache. The five-stage pipeline
 freezes younger stages for the remaining modeled hit/miss latency and resumes
-with the completed memory operation. Instruction fetch remains uncached. This original cache wrapper has no
-multi-level hierarchy or write-back policy; the separate `CoherentMemory`
-substrate below models private write-back caches and coherence independently.
+with the completed memory operation. Instruction fetch remains uncached. A separate `CacheHierarchy` composes per-core private L1 caches with a shared L2,
+models each level's configured access latency, writes through to backing memory,
+and invalidates peer L1 copies after writes. It is a timing/cache-capacity model;
+it is not the same protocol as the MESI-like `CoherentMemory` substrate below,
+and the two are not yet one unified coherence hierarchy.
 
 ### CPU
 
@@ -61,12 +64,53 @@ writeback. The interpreter delivers the same implemented fault classes directly.
 MSTATUS privilege state is restricted to the implemented U/M modes, and
 mtvec supports direct and vectored target calculation.
 
-EBREAK is intentionally a simulator stop instruction at this stage rather than
-a delivered architectural breakpoint exception. The interrupt-entry state
-transition helper exists, but external interrupt pending/enabled arbitration
-and automatic interrupt delivery are not wired into the pipeline. The model
-does not yet implement supervisor mode, virtual memory, PMP, atomics, floating
-point, compressed instructions, or vector extensions. RV64M is now implemented in both the interpreter and five-stage pipeline; RV64A atomics, RV64F/D, RV64C, and RVV remain future work.
+EBREAK is intentionally a simulator stop instruction rather than a delivered
+architectural breakpoint exception. CSR state includes machine software, timer,
+and external interrupt pending/enabled bits with priority selection. The
+functional interpreter samples enabled machine interrupts at instruction
+boundaries, records the interrupted PC in `mepc`, enters the configured direct
+or vectored trap target, and resumes through MRET. The five-stage in-order
+pipeline now delivers asynchronous machine interrupts precisely: it stops
+fetching, drains older instructions (including variable-latency memory
+operations), records the next architectural PC in `mepc`, and redirects to the
+configured handler. MRET resumes execution at the saved PC. Supervisor mode, virtual memory,
+and PMP are not implemented. The interpreter and five-stage pipeline include
+RV64A LR/SC and AMO.W/AMO.D through serialized coherent-memory operations, a
+partial RV64F/D subset with accrued FCSR flags, and an implemented RV64C integer
+subset with variable-length fetch. The functional interpreter integrates a bounded RVV integer subset through a
+128-bit vector register file (ELEN=64). Supported vtypes include SEW=8/16/32/64,
+LMUL=m1/m2/m4/m8, and legal fractional LMUL configurations. The implemented
+instruction families include vector configuration and CSRs, selected VV/VX/VI
+integer arithmetic and comparisons, reductions, mask Boolean and prefix
+operations, population/first, iota/index generation, gather/slide/compress
+permutations, unit-stride and strided memory operations, ordered and unordered
+indexed memory operations, fault-only-first loads, packed mask transfers, and
+whole-register spill/fill. Restartable vector memory operations preserve
+completed elements and update `vstart` when an access faults.
+
+The five-stage pipeline now carries its own RVV state and executes this
+bounded integer subset in its normal stages: integer arithmetic and comparisons,
+reductions, mask/prefix operations, population/first, iota/index generation,
+gather/slide/compress permutations, vector CSRs, and the memory families listed
+above. Vector memory accesses run through the pipeline MEM stage and attached
+data-cache/coherence interface; restartable element faults retain the unit's
+`vstart` state.
+
+The experimental OoO core now decodes and executes the same bounded RVV integer
+instruction subset, including vector configuration/CSRs and vector memory
+families. Because its vector register file is not physically renamed, an RVV
+instruction is dispatched only when the ROB is empty, issues at the ROB head,
+and blocks younger dispatch until it retires. Vector CSR accesses use the same
+serialization boundary. This deliberately conservative integration preserves
+precise traps, restartable `vstart`, and ordering around vector memory side
+effects; it does not claim speculative or parallel vector issue. OoO vector
+memory uses the attached backing/coherent-memory interface directly rather than
+a vector-aware LSQ or a fully timed cache hierarchy.
+
+This is not full RVV 1.0: vector floating point, widening/narrowing and
+saturating/fixed-point arithmetic, segmented memory operations, complete
+permutation and arithmetic coverage, configurable VLEN/ELEN, and comprehensive
+architectural conformance remain outstanding.
 
 ### Compressed instructions
 
@@ -95,22 +139,30 @@ floating-point operations and stores until older FP results reach writeback.
 The FPU helper canonicalizes NaN results and implements signed-zero behavior
 for minimum/maximum.
 
-This is a deliberately partial F/D implementation. Only RNE is accepted for
-arithmetic; conversions, dynamic rounding modes, accrued `fflags`, fused
-operations, and the remaining F/D instruction families are not implemented.
-The MISA F/D extension bits are not advertised until architectural coverage is
-complete.
+This is a deliberately partial F/D implementation. Implemented operations
+include arithmetic, comparisons, sign injection, min/max, classification, bit
+moves, integer conversions, S/D format conversions, square root, and all four
+fused multiply-add/subtract sign variants. Static rounding modes RNE, RTZ, RDN,
+RUP, and RMM are supported; dynamic `rm=111` resolves through FRM in the
+interpreter, five-stage pipeline, and supported OoO paths. IEEE exception flags
+are accrued into FCSR/FFLAGS at architectural retirement in all three CPU
+engines. Remaining F/D instructions and full corner-case conformance are still
+outstanding.
+
+### Experimental out-of-order integer core
 
 ### Experimental out-of-order integer core
 
 A separate `OoOCore` execution model provides configurable dispatch, issue,
-and retirement widths; physical integer registers and register renaming;
+and retirement widths. It can be clocked as a component by the shared simulation
+scheduler for deterministic co-simulation with in-order and multicore pipelines; physical integer registers and register renaming;
 reservation stations with operand wakeup; variable multiply/divide latency;
 a reorder buffer; and in-order architectural retirement. Independent younger
 operations may complete before older long-latency operations. The micro-op
 interface includes integer arithmetic/logical operations, signed/unsigned DIV,
 conditional branches, direct JAL, register-indirect JALR, load/store operations,
-FENCE, and HALT.
+FENCE, atomics, partial binary32/binary64 arithmetic, CSR operations, ECALL,
+MRET, and HALT.
 
 Control flow uses a simple not-taken predictor. A younger branch cannot issue
 while an older branch remains unresolved. Taken branches restore a rename-map
@@ -121,47 +173,75 @@ registers are deferred from reuse while waiting reservation-station operands
 still reference them.
 
 The OoO core consumes an explicit micro-op program or a decoded RV64 instruction
-subset. JAL/JALR link destinations are retained across branch recovery. It does
-not yet connect to `PipelineCPU`; precise exceptions, interrupts, and independent
-functional-unit contention remain unimplemented. It is an experimental scheduler, not a complete OoO RV64 CPU.
+subset, including supported CSR operations, ECALL/MRET trap transitions,
+partial F/D arithmetic, FCLASS/FMV, FCVT conversions, and precise accrued flags, and RV64A operations when
+attached to coherent memory. Loads and retired stores use the attached
+`CoherentMemory` interface rather than bypassing it through flat backing memory.
+JAL/JALR link destinations are retained across branch recovery. It does not yet
+connect to `PipelineCPU`; full ISA coverage, comprehensive precise exception
+recovery, asynchronous interrupt delivery, independent functional-unit
+contention, and complete RVWMO behavior remain outstanding. It is an
+experimental OoO engine, not a complete OoO RV64 CPU.
 
 ### Multicore memory coherence
 
-`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model also exposes serialized 64-bit LR/SC and AMOADD operations. Reservations are tracked per core at an aligned 8-byte granule and invalidated by stores overlapping that granule. These operations provide an atomic-semantics substrate, not full RV64A instruction decoding or concurrent interleaving. The model does not yet schedule multiple CPU pipelines, model simultaneous requests, or model network-on-chip timing.
+`CoherentMemory` provides a deterministic shared-memory interface for multiple simulated core IDs. Each core has a bounded private cache; loads create Exclusive or Shared copies, stores acquire Modified ownership and invalidate peer copies, interventions transfer the newest line, and dirty evictions/flushes write data back to backing memory. Statistics expose hits, misses, invalidations, interventions, line transfers, and writebacks. The model exposes serialized LR/SC and the AMO.W/AMO.D operation family. Reservations are tracked per core at an aligned 8-byte granule and invalidated by stores overlapping that granule. The functional multicore executor schedules interpreter cores in deterministic round-robin order over this interface. The OoO core can also attach to the same coherent-memory model.
+
+A separate `MulticorePipelineSystem` advances multiple five-stage in-order cores once per global tick. Each core uses a private L1 in a shared L1/L2 `CacheHierarchy`, so data-access latency stalls that core while other cores continue to advance. This provides deterministic lockstep pipeline scheduling and cross-core store/load visibility; it is not a simultaneous-request interconnect, a full cache-coherence protocol combined with the MESI model, a complete RVWMO implementation, or a network-on-chip timing model.
 
 ### GPU
 
-- Configurable number of 32-lane warps at construction.
-- Per-lane 32-entry 32-bit register files with immutable register zero.
-- Warp-synchronous 32-bit integer ALU execution across active lanes.
-- Per-warp program counters; each resident warp can issue independently once
-  per simulation cycle.
-- Structured per-lane conditional branches with explicit reconvergence points,
-  a nested divergence stack, and lane-mask restoration.
-- Instruction, warp-issue, active-lane-operation, and divergence counters;
-  inactive lanes are masked.
-- Per-lane 64-bit address registers, shared-memory 32-bit loads/stores,
-  128-byte transaction coalescing, and 32-bank conflict counters.
-- Initial operations: immediate move/add, add, subtract, multiply, bitwise logic,
-  shifts, signed/unsigned less-than, load/store, NOP, and HALT.
+The simulator contains a standalone experimental SIMT GPU with configurable
+32-lane warps and compute units. Each lane has a 32-entry 32-bit scalar register
+file, a 32-entry 128-bit vector register file (four 32-bit elements per vector),
+and 64-bit address registers. Register zero is immutable in both register
+files.
 
-This is an experimental SIMT execution foundation, not a complete GPU. It does
-not yet implement predicated instruction variants, a full SIMT stack ABI,
-cache integration or compute-unit timing. Bank conflicts are counted with a
-single-ported 32-bank model. The GPU scheduler can convert each additional
-bank word conflict into a configurable per-warp stall penalty (one cycle per
-conflict by default); stalled warps do not issue while other resident warps
-remain eligible. This is a deliberately simple timing model, not a complete
-banked SRAM or memory-controller implementation.
-Branches use explicit post-dominator/reconvergence instruction indices supplied
-by the program author. Memory transactions are counted by unique 128-byte
-sectors per warp instruction; this is a simple coalescing model, not a detailed
-memory-controller or bank-conflict model.
+The implemented instruction subset includes scalar immediate and integer ALU
+operations, four-element vector add/subtract/multiply, bitwise operations and
+shifts, scalar and vector global-memory loads/stores, scalar and vector
+per-compute-unit shared-memory loads/stores, conditional branches, jumps, NOP,
+and HALT. Per-warp program counters support nested structured divergence and
+reconvergence using explicit post-dominator instruction indices supplied by
+the program author.
+
+Each compute unit owns a private scratchpad allocated for a kernel run. Warps
+are assigned to compute units and admitted in waves. The resident-warp limit is
+constrained by the configured maximum, the scalar register-file capacity, and
+the configured shared-memory allocation per warp. Compute-unit count,
+register-file size, shared-memory capacity, and per-warp shared-memory use are
+configurable. Shared-memory state is not shared between compute units.
+
+Global accesses use the backing `memory::Memory` supplied to `GPU::run`.
+An optional configurable write-through global cache can be enabled. A finite
+global-memory request queue models request capacity and per-cycle issue
+bandwidth; a full queue applies backpressure to issuing warps. Requests remain
+outstanding for the modeled cache/global-memory latency plus bank-conflict
+penalties. Global requests are counted per warp memory instruction, while
+coalesced memory transactions are counted separately as unique 128-byte
+sectors. This is a compact request/latency model, not a detailed DRAM
+controller or sector-level interconnect.
+
+The configurable bank model supports a bank count, ports per bank, and a
+per-conflict stall penalty. The round-robin warp scheduler supports a global
+warp issue width. Statistics include scalar/vector lane operations, global
+and shared transactions, bank conflicts, cache hits/misses/evictions, memory
+queue stalls and depth, request issue/completion, resident-warp cycles,
+active compute-unit cycles, and maximum resident warps. Trace events include
+warp issue, bank conflict, and global-memory request/completion.
+
+This completes the current experimental SIMT architecture milestone, not a
+general-purpose commercial GPU. The model still omits predicated instruction
+variants, warp barriers and atomics, a full SIMT stack ABI, multi-level GPU
+cache hierarchies, a detailed memory controller/interconnect, texture or
+graphics pipelines, and a CUDA-like runtime. Its timing is deterministic and
+configurable, but not a cycle-accurate model of a specific physical GPU.
 
 ### Benchmarks
 
 An optional `rvlabs_bench` target runs fixed-size workloads through the
-functional CPU interpreter, five-stage pipeline, and eight-warp SIMT engine.
+functional CPU interpreter, five-stage pipeline, experimental OoO core, and
+eight-warp SIMT engine.
 It reports host elapsed time alongside simulated cycles and operation counts.
 The benchmark is dependency-free and is built with
 `RVLABS_BUILD_BENCHMARKS=ON`. Results are useful for regression tracking within
@@ -173,7 +253,10 @@ the same environment; they are not cross-machine hardware performance claims.
 - Deterministic tick callbacks, invoked in registration order after the
   clock advances.
 - Cycle count and basic statistics container.
-- Deterministic in-memory `TraceRecorder` events with JSON Lines export.
+- Deterministic in-memory `TraceRecorder` events with JSON Lines and Chrome Trace
+Event export, including instant events and duration-based complete events. The
+repository includes an offline browser-based timeline viewer at
+`tools/trace_viewer.html`.
 - A small named-counter `Profiler` with stable, sorted snapshots.
 - Pipeline retirement, memory access, cache-wait, trap, and control-redirect events, plus GPU warp-issue and bank-conflict events, can be written to a caller-owned trace recorder.
 
@@ -182,46 +265,52 @@ make CPU or GPU execution cycle-accurate.
 
 ## Remaining advanced engineering targets
 
-The following items are intentionally tracked separately from the existing
-experimental foundations:
-
-1. The OoO engine now accepts a decoded RV64 integer subset, including arithmetic,
-   comparisons, branches, loads, stores, and FENCE. Full RV64I/RV64M coverage, precise
-   architectural traps, and all RV64M operations remain outstanding.
-2. An experimental LSQ now tracks loads/stores, forwards exact-width same-address
-   stores to younger loads, blocks unresolved older stores and partial-overlap
-   hazards conservatively, and commits stores in ROB order. It is not a complete
-   RVWMO implementation and does not yet integrate atomics into the OoO path.
-3. The OoO core has rename checkpoints and wrong-path recovery for the supported
-   conditional branch set. Stores are deferred until retirement so squashed
-   paths cannot update memory. JAL/JALR are now supported in the decoded OoO path; precise exception recovery remains.
-4. RV64A LR/SC and the full AMO.W/AMO.D operation family are decoded and executed
-   by the functional interpreter and in-order pipeline through coherent memory.
-   The model serializes atomics, so aq/rl receive stronger ordering than requested.
-5. RV64F/D register files, loads/stores, arithmetic, min/max, sign injection, and
-   comparisons are integrated into the functional interpreter and in-order pipeline.
-   Conversions, non-RNE rounding modes, accrued exception flags, and remaining F/D
-   instruction families are outstanding; RV64C decompression and variable-length fetch are now integrated in both the functional interpreter and five-stage pipeline for the compressed integer subset; remaining C encodings and corner cases are outstanding.
-6. A deterministic round-robin multicore functional executor runs interpreter
-   cores against shared coherent memory. It is not a cycle-accurate multicore
-   pipeline or a complete RVWMO concurrency simulator.
-7. GPU timing now supports configurable shared-memory bank counts, bank ports,
-   per-conflict penalties, and a configurable round-robin warp issue width.
-   GPU cache hierarchies, queues, and compute-unit occupancy/resource models remain.
-8. JSONL tracing, a named-counter profiler, CPU/GPU trace events, and dependency-
-   free CPU/GPU microbenchmarks exist. Trace analysis/visualization and a broad
-   representative benchmark suite remain.
+1. **ISA completeness and conformance:** RV64C corner cases and broader RV64F/D
+   coverage remain. RVV is now integrated as a bounded integer subset in the
+   functional interpreter, five-stage pipeline, and serialized OoO ROB-head
+   path; vector floating point,
+   widening/narrowing, saturating/fixed-point arithmetic, segmented memory,
+   broader instruction coverage, and full conformance remain outstanding.
+2. **OoO completeness:** The OoO engine is a separate experimental execution
+   model, not integrated into `PipelineCPU`. Full ISA coverage, comprehensive
+   precise exception/interrupt recovery, independent functional-unit contention,
+   vector register renaming/parallel issue, and complete RVWMO behavior remain.
+   The bounded RVV integer subset is supported through a serialized ROB-head
+   execution path.
+3. **Multicore consistency and memory hierarchy:** The deterministic multicore
+   models do not implement full RVWMO. The private-L1/shared-L2 timing hierarchy
+   and MESI-like coherent-memory substrate are separate models rather than one
+   unified hierarchy with a fully timed interconnect.
+4. **GPU architecture:** The current SIMT milestone has deterministic warp
+   scheduling, shared scratchpads, occupancy limits, cache support, bank
+   conflicts, and queued global-memory requests. Warp barriers/atomics,
+   predication, multi-level GPU caches, and detailed DRAM/interconnect behavior
+   remain.
+5. **Timing fidelity:** The simulator does not model every pipeline resource,
+   functional-unit initiation interval, cache/coherence message, or memory
+   controller. Cycle accuracy must be claimed per component only where latency,
+   contention, backpressure, and transition ordering are explicitly modeled.
+6. **Validation and tooling:** Add broader ISA differential/conformance tests,
+   sanitizer/static-analysis coverage, cross-platform CI completion, and
+   representative benchmark workloads. Keep installed-SDK consumer tests and
+   generated packages in the release gate.
 
 ## Planned implementation sequence
 
-1. Expand decoder legality, CSR privilege corner cases, and architectural tests.
-2. Add interrupt pending/enabled arbitration and automatic interrupt delivery.
-3. Expand GPU correctness coverage and add cache integration, bank-conflict modeling,
-   and more explicit execution-resource timing.
-4. Add multi-level cache hierarchy, memory ordering, and coherence.
-5. Add profiling, trace output, and more representative benchmark workloads.
-6. Consider speculative/out-of-order and multicore models after the in-order
-   timing model is well-tested.
+1. Complete and differentially validate the implemented RV64C, RV64F/D, and RVV
+   subsets; add missing instruction families only with directed architectural
+   tests across every execution engine that claims support.
+2. Expand OoO execution toward full RV64I/M/A/F/D coverage, precise exceptions,
+   atomic ordering, stronger LSQ/RVWMO tests, and vector register renaming/parallel issue; the bounded RVV integer subset
+   already runs through a serialized ROB-head path. Keep the supported ISA
+   boundary explicit until each extension is verified.
+3. Unify cache capacity, latency, and coherence semantics, then add timed
+   multicore arbitration and memory-consistency litmus tests.
+4. Extend GPU synchronization, atomics, predication, and multi-level memory
+   hierarchy while preserving deterministic queue and warp timing tests.
+5. Expand trace analysis, sanitizer/static-analysis coverage, and representative
+   benchmark workloads; require a complete CI matrix and installed-package
+   consumer test before publishing a new release.
 
 ## Timing-model rule
 
