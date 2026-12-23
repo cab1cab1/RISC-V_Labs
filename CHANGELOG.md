@@ -6,6 +6,24 @@ All notable project changes are documented here.
 
 ### Added
 
+- Integrated the bounded RVV integer subset into the experimental OoO core.
+  Vector instructions and vector CSR accesses serialize at the ROB boundary;
+  vector operations issue at the ROB head and block younger dispatch until
+  retirement. This preserves ordered architectural state without claiming
+  speculative vector execution or physical vector-register renaming.
+- Added RVV pipeline and OoO regression suites for configuration, arithmetic,
+  vector CSRs, vector memory, illegal configurations, and restartable memory
+  faults that preserve completed elements and `vstart`.
+- Corrected OoO scalar register renaming so vector destination indices cannot
+  be mistaken for integer-register destinations.
+- Added OoO vector-memory retirement accounting.
+
+### Validation
+
+- Latest CI run 51254720842: Ubuntu and Windows compiled, passed all 20 CTest
+  tests, and generated/uploaded packages. macOS was still queued at the time
+  this entry was written.
+
 - Added precise machine-level asynchronous interrupt delivery to the five-stage CPU pipeline. Pending interrupts stop new fetch, allow older instructions and outstanding memory operations to complete, then enter the handler with the correct resume PC; MRET resumes execution.
 - Added a dedicated pipeline interrupt regression test covering in-flight draining, handler entry, and MRET recovery.
 - Expanded the experimental SIMT GPU with per-lane 128-bit vector registers,
