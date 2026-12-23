@@ -5,6 +5,7 @@
 #include "rvlabs/cpu/rv64c.hpp"
 #include "rvlabs/memory/coherence.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <stdexcept>
@@ -177,6 +178,46 @@ namespace {
         return true;
     default: return false;
     }
+    case Opcode::Vle8:
+    case Opcode::Vle16:
+    case Opcode::Vle32:
+    case Opcode::Vle64:
+    case Opcode::Vle8Strided:
+    case Opcode::Vle16Strided:
+    case Opcode::Vle32Strided:
+    case Opcode::Vle64Strided:
+    case Opcode::Vse8:
+    case Opcode::Vse16:
+    case Opcode::Vse32:
+    case Opcode::Vse64:
+    case Opcode::Vse8Strided:
+    case Opcode::Vse16Strided:
+    case Opcode::Vse32Strided:
+    case Opcode::Vse64Strided:
+    case Opcode::Vle8IndexedUnordered:
+    case Opcode::Vle16IndexedUnordered:
+    case Opcode::Vle32IndexedUnordered:
+    case Opcode::Vle64IndexedUnordered:
+    case Opcode::Vle8IndexedOrdered:
+    case Opcode::Vle16IndexedOrdered:
+    case Opcode::Vle32IndexedOrdered:
+    case Opcode::Vle64IndexedOrdered:
+    case Opcode::Vse8IndexedUnordered:
+    case Opcode::Vse16IndexedUnordered:
+    case Opcode::Vse32IndexedUnordered:
+    case Opcode::Vse64IndexedUnordered:
+    case Opcode::Vse8IndexedOrdered:
+    case Opcode::Vse16IndexedOrdered:
+    case Opcode::Vse32IndexedOrdered:
+    case Opcode::Vse64IndexedOrdered:
+    case Opcode::VleMask:
+    case Opcode::VseMask:
+    case Opcode::VleWhole:
+    case Opcode::VseWhole:
+    case Opcode::Vle8FF:
+    case Opcode::Vle16FF:
+    case Opcode::Vle32FF:
+    case Opcode::Vle64FF:
 }
 
 [[nodiscard]] bool uses_scalar_rs1_for_rvv(Opcode op) noexcept {
@@ -194,6 +235,127 @@ namespace {
         case Opcode::VmsgtuVX: case Opcode::VmsgtVX:
             return true;
         default: return false;
+    }
+        case Opcode::Vle8:
+        case Opcode::Vle16:
+        case Opcode::Vle32:
+        case Opcode::Vle64:
+        case Opcode::Vle8Strided:
+        case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided:
+        case Opcode::Vle64Strided:
+        case Opcode::Vle8IndexedUnordered:
+        case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered:
+        case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered:
+        case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered:
+        case Opcode::Vle64IndexedOrdered:
+        case Opcode::VleMask:
+        case Opcode::VleWhole:
+        case Opcode::Vle8FF:
+        case Opcode::Vle16FF:
+        case Opcode::Vle32FF:
+        case Opcode::Vle64FF:
+        case Opcode::Vse8:
+        case Opcode::Vse16:
+        case Opcode::Vse32:
+        case Opcode::Vse64:
+        case Opcode::Vse8Strided:
+        case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided:
+        case Opcode::Vse64Strided:
+        case Opcode::Vse8IndexedUnordered:
+        case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered:
+        case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered:
+        case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered:
+        case Opcode::Vse64IndexedOrdered:
+        case Opcode::VseMask:
+        case Opcode::VseWhole:
+}
+
+[[nodiscard]] bool is_vector_load_opcode(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::Vle8:
+        case Opcode::Vle16:
+        case Opcode::Vle32:
+        case Opcode::Vle64:
+        case Opcode::Vle8Strided:
+        case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided:
+        case Opcode::Vle64Strided:
+        case Opcode::Vle8IndexedUnordered:
+        case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered:
+        case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered:
+        case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered:
+        case Opcode::Vle64IndexedOrdered:
+        case Opcode::VleMask:
+        case Opcode::VleWhole:
+        case Opcode::Vle8FF:
+        case Opcode::Vle16FF:
+        case Opcode::Vle32FF:
+        case Opcode::Vle64FF:
+        return true;
+    default: return false;
+    }
+}
+[[nodiscard]] bool is_vector_store_opcode(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::Vse8:
+        case Opcode::Vse16:
+        case Opcode::Vse32:
+        case Opcode::Vse64:
+        case Opcode::Vse8Strided:
+        case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided:
+        case Opcode::Vse64Strided:
+        case Opcode::Vse8IndexedUnordered:
+        case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered:
+        case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered:
+        case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered:
+        case Opcode::Vse64IndexedOrdered:
+        case Opcode::VseMask:
+        case Opcode::VseWhole:
+        return true;
+    default: return false;
+    }
+}
+[[nodiscard]] bool is_vector_indexed_load(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::Vle8IndexedUnordered:
+        case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered:
+        case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered:
+        case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered:
+        case Opcode::Vle64IndexedOrdered:
+        return true;
+    default: return false;
+    }
+}
+[[nodiscard]] bool is_vector_indexed_store(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::Vse8IndexedUnordered:
+        case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered:
+        case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered:
+        case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered:
+        case Opcode::Vse64IndexedOrdered:
+        return true;
+    default: return false;
     }
 }
 
@@ -300,6 +462,15 @@ bool PipelineCPU::uses_rs2(Opcode op) noexcept {
     case Opcode::FmvWX: case Opcode::FmvDX: return false;
     case Opcode::Atomic: return true;
     case Opcode::Vsetvl: return true;
+    case Opcode::Vle8Strided:
+    case Opcode::Vle16Strided:
+    case Opcode::Vle32Strided:
+    case Opcode::Vle64Strided:
+    case Opcode::Vse8Strided:
+    case Opcode::Vse16Strided:
+    case Opcode::Vse32Strided:
+    case Opcode::Vse64Strided:
+        return true;
     case Opcode::Beq: case Opcode::Bne: case Opcode::Blt: case Opcode::Bge:
     case Opcode::Bltu: case Opcode::Bgeu: case Opcode::Sb: case Opcode::Sh: case Opcode::Sw: case Opcode::Sd:
     case Opcode::Add: case Opcode::Sub: case Opcode::Sll: case Opcode::Slt: case Opcode::Sltu:
@@ -552,6 +723,7 @@ void PipelineCPU::tick() {
     if (ex_mem_.valid) {
         next_mem_wb = ex_mem_;
         const address_t address = ex_mem_.address;
+        address_t fault_address = address;
         const auto ensure_alignment = [&](std::size_t width) {
             if (width > 1U && (address & static_cast<address_t>(width - 1U)) != 0)
                 throw MemoryError(ErrorCode::MemoryAlignmentError, "Misaligned data access");
@@ -672,12 +844,129 @@ void PipelineCPU::tick() {
             break;
         }
 
+
+        case Opcode::Vle8:
+        case Opcode::Vle16:
+        case Opcode::Vle32:
+        case Opcode::Vle64:
+        case Opcode::Vle8Strided:
+        case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided:
+        case Opcode::Vle64Strided:
+        case Opcode::Vse8:
+        case Opcode::Vse16:
+        case Opcode::Vse32:
+        case Opcode::Vse64:
+        case Opcode::Vse8Strided:
+        case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided:
+        case Opcode::Vse64Strided:
+        case Opcode::Vle8IndexedUnordered:
+        case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered:
+        case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered:
+        case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered:
+        case Opcode::Vle64IndexedOrdered:
+        case Opcode::Vse8IndexedUnordered:
+        case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered:
+        case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered:
+        case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered:
+        case Opcode::Vse64IndexedOrdered:
+        case Opcode::VleMask:
+        case Opcode::VseMask:
+        case Opcode::VleWhole:
+        case Opcode::VseWhole:
+        case Opcode::Vle8FF:
+        case Opcode::Vle16FF:
+        case Opcode::Vle32FF:
+        case Opcode::Vle64FF: {
+            const Instruction& ins = ex_mem_.instruction;
+            const bool store = is_vector_store_opcode(ins.opcode);
+            const bool indexed = is_vector_indexed_load(ins.opcode) ||
+                is_vector_indexed_store(ins.opcode);
+            const bool whole = ins.opcode == Opcode::VleWhole || ins.opcode == Opcode::VseWhole;
+            const bool mask_memory = ins.opcode == Opcode::VleMask || ins.opcode == Opcode::VseMask;
+            const bool fault_first = ins.opcode == Opcode::Vle8FF || ins.opcode == Opcode::Vle16FF ||
+                ins.opcode == Opcode::Vle32FF || ins.opcode == Opcode::Vle64FF;
+            const bool strided = !indexed && (ins.opcode == Opcode::Vle8Strided ||
+                ins.opcode == Opcode::Vle16Strided || ins.opcode == Opcode::Vle32Strided ||
+                ins.opcode == Opcode::Vle64Strided || ins.opcode == Opcode::Vse8Strided ||
+                ins.opcode == Opcode::Vse16Strided || ins.opcode == Opcode::Vse32Strided ||
+                ins.opcode == Opcode::Vse64Strided);
+            const std::size_t encoded_width = ins.funct3 == 0U ? 1U :
+                ins.funct3 == 5U ? 2U : ins.funct3 == 6U ? 4U : 8U;
+            const std::size_t data_width = indexed ? vector_unit_.element_bytes() : encoded_width;
+            const i64 stride = strided ? std::bit_cast<i64>(ex_mem_.store_value) :
+                static_cast<i64>(data_width);
+            address_t fault_address = address;
+            auto read_element = [this, &fault_address, &access_latency]
+                (address_t at, std::size_t width) -> u64 {
+                fault_address = at;
+                if (width == 1U) { const auto r = read_data8(at); access_latency = std::max(access_latency, r.latency); return r.value; }
+                if (width == 2U) { const auto r = read_data16(at); access_latency = std::max(access_latency, r.latency); return r.value; }
+                if (width == 4U) { const auto r = read_data32(at); access_latency = std::max(access_latency, r.latency); return r.value; }
+                const auto r = read_data64(at); access_latency = std::max(access_latency, r.latency); return r.value;
+            };
+            auto write_element = [this, &fault_address, &access_latency]
+                (address_t at, u64 value, std::size_t width) {
+                fault_address = at;
+                if (width == 1U) access_latency = std::max(access_latency, write_data8(at, static_cast<u8>(value)));
+                else if (width == 2U) access_latency = std::max(access_latency, write_data16(at, static_cast<u16>(value)));
+                else if (width == 4U) access_latency = std::max(access_latency, write_data32(at, static_cast<u32>(value)));
+                else access_latency = std::max(access_latency, write_data64(at, value));
+            };
+            const bool unmasked = ((ins.raw >> 25U) & 1U) != 0;
+            if (whole || mask_memory) {
+                if (mask_memory) {
+                    if (!store) vector_unit_.load_mask(ins.rd, address, [this, &fault_address, &access_latency](address_t at) -> u8 {
+                        fault_address = at; const auto r = read_data8(at);
+                        access_latency = std::max(access_latency, r.latency); return r.value;
+                    });
+                    else vector_unit_.store_mask(ins.rd, address, [this, &fault_address, &access_latency](address_t at, u8 value) {
+                        fault_address = at; access_latency = std::max(access_latency, write_data8(at, value));
+                    });
+                } else {
+                    const std::size_t nregs = static_cast<std::size_t>((ins.raw >> 29U) & 7U) + 1U;
+                    if (!store) vector_unit_.load_whole_registers(ins.rd, address, nregs, encoded_width,
+                        [this, &fault_address, &access_latency](address_t at, std::size_t width) -> u64 {
+                            fault_address = at;
+                            if (width == 1U) { const auto r = read_data8(at); access_latency = std::max(access_latency, r.latency); return r.value; }
+                            if (width == 2U) { const auto r = read_data16(at); access_latency = std::max(access_latency, r.latency); return r.value; }
+                            if (width == 4U) { const auto r = read_data32(at); access_latency = std::max(access_latency, r.latency); return r.value; }
+                            const auto r = read_data64(at); access_latency = std::max(access_latency, r.latency); return r.value;
+                        });
+                    else vector_unit_.store_whole_registers(ins.rd, address, nregs, encoded_width,
+                        [this, &fault_address, &access_latency](address_t at, u64 value, std::size_t width) {
+                            fault_address = at;
+                            if (width == 1U) access_latency = std::max(access_latency, write_data8(at, static_cast<u8>(value)));
+                            else if (width == 2U) access_latency = std::max(access_latency, write_data16(at, static_cast<u16>(value)));
+                            else if (width == 4U) access_latency = std::max(access_latency, write_data32(at, static_cast<u32>(value)));
+                            else access_latency = std::max(access_latency, write_data64(at, value));
+                        });
+                }
+            } else if (indexed) {
+                if (!store) vector_unit_.load_indexed(ins.rd, address, ins.rs2, encoded_width, read_element, unmasked);
+                else vector_unit_.store_indexed(ins.rd, address, ins.rs2, encoded_width, write_element, unmasked);
+            } else if (fault_first) {
+                vector_unit_.load_fault_only_first(ins.rd, address, data_width, read_element, unmasked);
+            } else if (!store) {
+                vector_unit_.load_elements(ins.rd, address, stride, data_width, read_element, unmasked);
+            } else {
+                vector_unit_.store_elements(ins.rd, address, stride, data_width, write_element, unmasked);
+            }
+            break;
+        }
         default: break;
         }
         } catch (const Error& error) {
             const Opcode memory_op = ex_mem_.instruction.opcode;
-            const bool load = is_load(memory_op);
-            const bool store = is_store(memory_op);
+            const bool load = is_load(memory_op) || is_vector_load_opcode(memory_op);
+            const bool store = is_store(memory_op) || is_vector_store_opcode(memory_op);
             TrapCause cause = TrapCause::LoadAccessFault;
             if (error.code() == ErrorCode::MemoryAlignmentError) {
                 cause = load ? TrapCause::LoadAddressMisaligned :
@@ -689,24 +978,25 @@ void PipelineCPU::tick() {
             } else {
                 throw;
             }
-            redirect_target = csrs_.enter_trap(cause, ex_mem_.pc, address);
+            redirect_target = csrs_.enter_trap(cause, ex_mem_.pc, fault_address);
             redirect = true;
             trap_in_mem = true;
             ++stats_.traps;
             if (trace_ != nullptr) {
                 trace_->record({stats_.cycles, "cpu", "trap",
                     std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
-                    ex_mem_.pc, address, static_cast<u64>(cause)});
+                    ex_mem_.pc, fault_address, static_cast<u64>(cause)});
             }
             next_mem_wb = {};
         }
         if (!trap_in_mem && trace_ != nullptr &&
-            (is_load(ex_mem_.instruction.opcode) || is_store(ex_mem_.instruction.opcode))) {
+            (is_load(ex_mem_.instruction.opcode) || is_store(ex_mem_.instruction.opcode) ||
+             is_vector_load_opcode(ex_mem_.instruction.opcode) || is_vector_store_opcode(ex_mem_.instruction.opcode))) {
             trace_->record({stats_.cycles, "cpu",
-                is_load(ex_mem_.instruction.opcode) ? "memory_read" : "memory_write",
+                (is_load(ex_mem_.instruction.opcode) || is_vector_load_opcode(ex_mem_.instruction.opcode)) ? "memory_read" : "memory_write",
                 std::numeric_limits<u32>::max(), std::numeric_limits<u32>::max(),
-                ex_mem_.pc, address,
-                is_load(ex_mem_.instruction.opcode) ? next_mem_wb.result : ex_mem_.store_value});
+                ex_mem_.pc, fault_address,
+                (is_load(ex_mem_.instruction.opcode) || is_vector_load_opcode(ex_mem_.instruction.opcode)) ? next_mem_wb.result : ex_mem_.store_value});
         }
         if (!trap_in_mem && (data_cache_ || data_hierarchy_) && access_latency > 1) {
             pending_mem_wb_ = next_mem_wb;
@@ -1212,6 +1502,49 @@ void PipelineCPU::tick() {
             }
             break;
         }
+        case Opcode::Vle8:
+        case Opcode::Vle16:
+        case Opcode::Vle32:
+        case Opcode::Vle64:
+        case Opcode::Vle8Strided:
+        case Opcode::Vle16Strided:
+        case Opcode::Vle32Strided:
+        case Opcode::Vle64Strided:
+        case Opcode::Vse8:
+        case Opcode::Vse16:
+        case Opcode::Vse32:
+        case Opcode::Vse64:
+        case Opcode::Vse8Strided:
+        case Opcode::Vse16Strided:
+        case Opcode::Vse32Strided:
+        case Opcode::Vse64Strided:
+        case Opcode::Vle8IndexedUnordered:
+        case Opcode::Vle16IndexedUnordered:
+        case Opcode::Vle32IndexedUnordered:
+        case Opcode::Vle64IndexedUnordered:
+        case Opcode::Vle8IndexedOrdered:
+        case Opcode::Vle16IndexedOrdered:
+        case Opcode::Vle32IndexedOrdered:
+        case Opcode::Vle64IndexedOrdered:
+        case Opcode::Vse8IndexedUnordered:
+        case Opcode::Vse16IndexedUnordered:
+        case Opcode::Vse32IndexedUnordered:
+        case Opcode::Vse64IndexedUnordered:
+        case Opcode::Vse8IndexedOrdered:
+        case Opcode::Vse16IndexedOrdered:
+        case Opcode::Vse32IndexedOrdered:
+        case Opcode::Vse64IndexedOrdered:
+        case Opcode::VleMask:
+        case Opcode::VseMask:
+        case Opcode::VleWhole:
+        case Opcode::VseWhole:
+        case Opcode::Vle8FF:
+        case Opcode::Vle16FF:
+        case Opcode::Vle32FF:
+        case Opcode::Vle64FF:
+            next_ex_mem.address = lhs;
+            next_ex_mem.store_value = rhs_reg;
+            break;
         case Opcode::Invalid: throw DecodeError("Invalid instruction in pipeline");
         }
         next_ex_mem.result = result;
