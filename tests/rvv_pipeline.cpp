@@ -81,6 +81,22 @@ int main() {
     if (memory.read32(160) != 101U || memory.read32(164) != 202U ||
         memory.read32(168) != 303U || memory.read32(172) != 404U) return fail(9);
     if (pipeline.statistics().traps != 0U) return fail(7);
+    // A vector load fault after two completed elements must preserve vstart.
+    memory::Memory fault_memory(256);
+    fault_memory.write32(248, 501U);
+    fault_memory.write32(252, 502U);
+    fault_memory.write32(0, 0x0F800413U); // addi x8,x0,248
+    fault_memory.write32(4, vsetvli(2, 1, 0x10));
+    fault_memory.write32(8, vle32(8, 8));
+    cpu::PipelineCPU fault_pipeline(fault_memory);
+    fault_pipeline.write_register(1, 4U);
+    fault_pipeline.csrs().write(cpu::CSRFile::MTVEC, 0x1000U);
+    for (int i = 0; i < 6; ++i) fault_pipeline.tick();
+    if (fault_pipeline.statistics().traps == 0U ||
+        fault_pipeline.csrs().read(cpu::CSRFile::MCAUSE) != 5U ||
+        fault_pipeline.vector_unit().vstart() != 2U) return fail(11);
+    if (fault_pipeline.vector_unit().read(8) != std::array<u32,4>{501U,502U,0U,0U}) return fail(12);
+
     std::cout << "RVV integer pipeline tests passed.\n";
     return 0;
 }
